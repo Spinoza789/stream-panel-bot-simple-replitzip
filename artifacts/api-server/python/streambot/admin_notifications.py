@@ -36,6 +36,11 @@ def register_notification_routes(routes, service):
     def key():
         return 'nt_web_draft:' + digest(request.admin_actor)
 
+    def subscription_filter(value):
+        if value not in ('all','paid','trial','expired'):
+            raise CheckoutError('Choose a subscription filter.')
+        return value
+
     def public_campaigns():
         return [dict(id=c['id'], body=c['body'], audience=c['audience'], status=c['status'],
                      createdAt=c['created_at'], counts=c['counts'])
@@ -65,13 +70,19 @@ def register_notification_routes(routes, service):
         try: page=int(request.args.get('page','0'))
         except ValueError: raise CheckoutError('Invalid page.') from None
         if not 0<=page<=10000: raise CheckoutError('Invalid page.')
+        segment=subscription_filter(request.args.get('subscriptionFilter','all'))
         like='%'+q.replace('!','!!').replace('%','!%').replace('_','!_')+'%'
         where=""" WHERE (CAST(c.telegram_id AS TEXT) LIKE ? ESCAPE '!'
                    OR LOWER(COALESCE(m.value,'')) LIKE ? ESCAPE '!'
                    OR LOWER(COALESCE(r.username,'')) LIKE ? ESCAPE '!'
                    OR EXISTS(SELECT 1 FROM tk_tickets t WHERE t.telegram_id=c.telegram_id
                              AND LOWER(t.username) LIKE ? ESCAPE '!')) """
-        rows=contact_rows(where,(like,like,like,like,26,page*25),'LIMIT ? OFFSET ?')
+        if segment=='all':
+            rows=contact_rows(where,(like,like,like,like,26,page*25),'LIMIT ? OFFSET ?')
+        else:
+            matching=notifications.subscription_users(segment)
+            rows=[r for r in contact_rows(where,(like,like,like,like)) if r['telegram_id'] in matching]
+            rows=rows[page*25:page*25+26]
         return jsonify(items=[public_contact(r) for r in rows[:25]],more=len(rows)>25,page=page)
 
     @routes.get('/notifications')
@@ -85,6 +96,7 @@ def register_notification_routes(routes, service):
         require_ready()
         data = request.get_json(silent=True) or {}
         text, audience, image = data.get('body', ''), data.get('audience'), data.get('imageId', '')
+        segment=subscription_filter(data.get('subscriptionFilter','all'))
         if not isinstance(text, str) or len(text) > MAX_TEXT:
             raise CheckoutError('Messages can contain up to 20,000 characters.')
         if not text.strip() and not image: raise CheckoutError('Write a message or attach an image.')
@@ -99,23 +111,28 @@ def register_notification_routes(routes, service):
                 raise CheckoutError('Invalid Telegram ID.')
             selected=sorted({int(uid) for uid in selected})
         else: selected=[]
-        recipients = notifications.eligible(audience,selected if audience=='specific' else None,require_opt_in=False)
+        recipients = notifications.eligible(audience,selected if audience=='specific' else None,
+                                             require_opt_in=False,subscription_filter=segment)
         selected_users=[]
         if selected:
             marks=','.join('?' for _ in selected)
             selected_users=[public_contact(r) for r in contact_rows(' WHERE c.telegram_id IN ('+marks+')',tuple(selected))]
+            for user in selected_users:
+                if user['eligible'] and int(user['telegramId']) not in recipients:
+                    user.update(eligible=False,reason='Does not match the subscription filter')
         if len(recipients) > 5000: raise CheckoutError('Choose a smaller audience. Maximum 5,000 recipients.')
         parts = []
         if image:
             parts.append(dict(photo=service.config['public_url'] + '/api/notification-images/' + image))
         parts += [dict(text=chunk) for chunk in split_text(text.strip())]
         draft = dict(id=secrets.token_hex(16), body=text.strip(), audience=audience,
-                     recipients=recipients, expires=now() + 600, parts=parts, imageId=image,admin_notice=True)
+                     recipients=recipients, expires=now() + 600, parts=parts, imageId=image,admin_notice=True,
+                     subscriptionFilter=segment)
         store.metadata(key(), store.seal(draft))
         return jsonify(previewId=draft['id'], audience=audience, recipients=len(recipients),
                        partsPerRecipient=len(parts), expiresAt=draft['expires'],
                        body=draft['body'], imageId=image,selectedUsers=selected_users,
-                       skippedRecipients=len(selected)-len(recipients))
+                       skippedRecipients=max(0,len(selected)-len(recipients)),subscriptionFilter=segment)
 
     @routes.post('/notifications/send')
     def send_notification():

@@ -135,6 +135,36 @@ class AdminWebTests(unittest.TestCase):
         for ids in ([],['0'],['9223372036854775808'],[42],['42']*101):
             self.assertEqual(self.call('/notifications/preview',dict(body='No',audience='specific',recipientIds=ids)).status_code,400)
 
+    def test_announcement_subscription_filter_search_preview_and_confirm(self):
+        from streambot.notifications import Notifications,now
+        from types import SimpleNamespace
+        n=Notifications(SimpleNamespace(service=self.service,store=self.store))
+        for uid,kind,expiry in ((71,'paid',now()+3600),(72,'trial',now()+3600),(73,'paid',now()-3600)):
+            n.contact(uid)
+            oid='filter-'+str(uid)
+            with self.store.connection() as db:
+                db.execute("INSERT INTO orders(id,token_hash,kind,telegram_id,plan_json,asset_json,amount_units,created_at,expires_at,status,credentials) "
+                           "VALUES(?,?,?,?,?,?,'1',?,?,'fulfilled',?)",
+                           (oid,oid,kind,uid,'{}','{}',now(),now()+10,
+                            self.store.seal(dict(panel_id=oid,expires_at=expiry))))
+        for segment,uid in (('paid','71'),('trial','72'),('expired','73')):
+            found=self.call('/notifications/recipients?subscriptionFilter='+segment)
+            self.assertEqual(found.status_code,200,found.json)
+            self.assertEqual([u['telegramId'] for u in found.json['items']],[uid])
+            draft=self.call('/notifications/preview',dict(body='Status-specific message',
+                audience='specific',recipientIds=['71','72','73'],subscriptionFilter=segment)).json
+            self.assertEqual(draft['subscriptionFilter'],segment)
+            self.assertEqual(draft['recipients'],1)
+            self.assertEqual(draft['skippedRecipients'],2)
+            self.assertEqual([u['telegramId'] for u in draft['selectedUsers'] if u['eligible']],[uid])
+        result=self.call('/notifications/send',{'previewId':draft['previewId']})
+        self.assertEqual(result.status_code,200,result.json)
+        self.assertEqual(self.store.metadata('nt_subscription_filter:'+draft['previewId']),'expired')
+        with self.store.connection() as db:
+            self.assertEqual({r[0] for r in db.execute('SELECT telegram_id FROM nt_deliveries').fetchall()},{73})
+        self.assertEqual(self.call('/notifications/recipients?subscriptionFilter=invalid').status_code,400)
+        self.assertEqual(self.call('/notifications/preview',dict(body='No',audience='all',subscriptionFilter='invalid')).status_code,400)
+
     def test_owner_manages_resellers_reports_and_rate_card_through_the_bridge(self):
         finance = self.service.resellers.finance
         finance.register(777, 'shop_one'); finance.account_status(self.actor, 777, 'active', 'Approved from the website')

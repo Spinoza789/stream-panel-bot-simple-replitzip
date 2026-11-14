@@ -26,6 +26,7 @@ paths:
       parameters:
         - { name: q, in: query, schema: { type: string, maxLength: 80 } }
         - { name: page, in: query, schema: { type: integer, minimum: 0, maximum: 10000 } }
+        - { name: subscriptionFilter, in: query, schema: { $ref: "#/components/schemas/NotificationSubscriptionFilter" } }
       responses:
         "200":
           description: Known bot contacts matching a Telegram ID or username
@@ -612,12 +613,16 @@ paths:
                 $ref: "#/components/schemas/HealthStatus"
 components:
   schemas:
+    NotificationSubscriptionFilter:
+      type: string
+      enum: [all, paid, trial, expired]
     NotificationDraftInput:
       type: object
       required: [body, audience]
       properties:
         body: { type: string, maxLength: 20000 }
         audience: { type: string, enum: [retail, resellers, all, specific] }
+        subscriptionFilter: { $ref: "#/components/schemas/NotificationSubscriptionFilter" }
         imageId: { type: string, default: "" }
         recipientIds:
           type: array
@@ -650,6 +655,7 @@ components:
       properties:
         previewId: { type: string }
         audience: { type: string, enum: [retail, resellers, all, specific] }
+        subscriptionFilter: { $ref: "#/components/schemas/NotificationSubscriptionFilter" }
         recipients: { type: integer }
         selectedUsers: { type: array, items: { $ref: "#/components/schemas/NotificationRecipient" } }
         skippedRecipients: { type: integer }

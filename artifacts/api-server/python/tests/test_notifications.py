@@ -291,6 +291,66 @@ class NotificationScenarios:
         with self.assertRaises(Exception):
             self.n.queue_campaign(42,dict(draft,id='not-an-admin'))
 
+    def retail_subscription(self,uid,kind,expiry,*,linked=False,status='fulfilled'):
+        oid=f'filter-{uid}-{kind}-{expiry}'
+        with self.store.connection() as db:
+            db.execute("INSERT INTO orders(id,token_hash,kind,telegram_id,plan_json,asset_json,amount_units,created_at,expires_at,status,credentials) "
+                       "VALUES(?,?,?,?,?,?,'1',?,?,?,?)",
+                       (oid,'token-'+oid,kind,None if linked else uid,'{}','{}',self.clock-1,
+                        self.clock+30,status,self.store.seal(dict(panel_id=oid,expires_at=expiry))))
+            if linked:db.execute('INSERT INTO account_links(telegram_id,order_id) VALUES(?,?)',(uid,oid))
+        return oid
+
+    def test_subscription_filters_cover_retail_linked_accounts_and_resellers(self):
+        self.retail_subscription(71,'paid',self.clock+3600,linked=True)
+        self.retail_subscription(72,'trial',self.clock+3600)
+        self.retail_subscription(73,'paid',self.clock-3600)
+        self.retail_subscription(74,'trial',self.clock-3600)
+        self.retail_subscription(75,'trial',self.clock-3600)
+        self.retail_subscription(75,'paid',self.clock+3600,linked=True)
+        self.retail_subscription(76,'paid',0)
+        self.retail_subscription(77,'paid',self.clock-3600,status='pending')
+        self.retail_subscription(78,'paid','unknown')
+        bad=self.retail_subscription(79,'paid',self.clock+3600)
+        with self.store.connection() as db:
+            db.execute('UPDATE orders SET credentials=? WHERE id=?',('broken ciphertext',bad))
+        self.subscription(42,kind='paid',days=2,pid='filter-rs-paid')
+        self.subscription(43,kind='trial',days=1,pid='filter-rs-trial')
+        self.subscription(44,kind='paid',days=-2,pid='filter-rs-expired')
+        self.subscription(45,kind='paid',days=-2,pid='filter-rs-old')
+        self.subscription(45,kind='trial',days=1,pid='filter-rs-current')
+        for uid in list(range(71,80))+[42,43,44,45,80]:
+            self.n.contact(uid)
+        self.assertEqual(self.n.subscription_users('paid'),{71,75,42})
+        self.assertEqual(self.n.subscription_users('trial'),{72,43,45})
+        self.assertEqual(self.n.subscription_users('expired'),{73,74,44})
+        self.assertEqual(self.n.eligible('retail',require_opt_in=False,subscription_filter='paid'),[71,75])
+        self.assertEqual(self.n.eligible('resellers',require_opt_in=False,subscription_filter='trial'),[43,45])
+        self.assertEqual(self.n.eligible('specific',[71,72,73],require_opt_in=False,subscription_filter='expired'),[73])
+        self.assertIn(80,self.n.eligible('all',require_opt_in=False))
+        with self.assertRaises(ValueError):
+            self.n.eligible('all',require_opt_in=False,subscription_filter='invalid')
+        # A payment deadline passing must not make a service appear expired.
+        self.clock+=31
+        self.assertIn(71,self.n.subscription_users('paid'))
+        self.assertNotIn(71,self.n.subscription_users('expired'))
+
+    def test_subscription_filter_is_rechecked_at_confirmation_and_delivery(self):
+        for uid in (71,72,73):
+            self.n.contact(uid)
+            self.retail_subscription(uid,'paid',self.clock-3600)
+        draft=dict(id='expired-filter',body='Renewal notice',audience='all',
+                   recipients=[71,72],expires=self.clock+900,admin_notice=True,
+                   subscriptionFilter='expired',parts=[dict(text='Renewal notice')])
+        self.retail_subscription(71,'paid',self.clock+3600,linked=True)  # renewed before confirmation
+        self.n.queue_campaign(9001,draft)
+        self.assertEqual({d['telegram_id'] for d in self.deliveries()},{72})
+        self.retail_subscription(72,'paid',self.clock+3600,linked=True)  # renewed after confirmation
+        self.n.tick()
+        self.assertEqual(self.sent,[])
+        self.assertEqual(self.deliveries()[0]['status'],'cancelled')
+        self.assertNotIn(73,{d['telegram_id'] for d in self.deliveries()})
+
 
 class SQLiteNotificationTests(NotificationScenarios,unittest.TestCase):
     def setUp(self):

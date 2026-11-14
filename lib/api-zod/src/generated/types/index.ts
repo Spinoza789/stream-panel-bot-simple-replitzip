@@ -70,6 +70,7 @@ export * from "./notificationRecipient";
 export * from "./notificationRecipientKind";
 export * from "./notificationRecipientSearch";
 export * from "./notificationSendResult";
+export * from "./notificationSubscriptionFilter";
 export * from "./orderAccount";
 export * from "./passwordAccount";
 export * from "./passwordAccountInput";

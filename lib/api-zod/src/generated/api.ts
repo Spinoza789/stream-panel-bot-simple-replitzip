@@ -38,6 +38,7 @@ export const SearchAdminNotificationRecipientsQueryParams = zod.object({
     .min(searchAdminNotificationRecipientsQueryPageMin)
     .max(searchAdminNotificationRecipientsQueryPageMax)
     .optional(),
+  subscriptionFilter: zod.enum(["all", "paid", "trial", "expired"]).optional(),
 });
 
 export const SearchAdminNotificationRecipientsResponse = zod.object({
@@ -65,6 +66,7 @@ export const previewAdminNotificationBodyRecipientIdsMax = 100;
 export const PreviewAdminNotificationBody = zod.object({
   body: zod.string().max(previewAdminNotificationBodyBodyMax),
   audience: zod.enum(["retail", "resellers", "all", "specific"]),
+  subscriptionFilter: zod.enum(["all", "paid", "trial", "expired"]).optional(),
   imageId: zod.string().default(previewAdminNotificationBodyImageIdDefault),
   recipientIds: zod
     .array(
@@ -77,6 +79,7 @@ export const PreviewAdminNotificationBody = zod.object({
 export const PreviewAdminNotificationResponse = zod.object({
   previewId: zod.string(),
   audience: zod.enum(["retail", "resellers", "all", "specific"]),
+  subscriptionFilter: zod.enum(["all", "paid", "trial", "expired"]).optional(),
   recipients: zod.number().int(),
   selectedUsers: zod
     .array(

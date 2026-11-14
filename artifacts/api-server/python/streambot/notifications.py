@@ -96,24 +96,70 @@ class Notifications:
                            "VALUES(?,?,'expiry',?,'pending',?,?,?) ON CONFLICT(id) DO NOTHING",
                            (key,uid,json.dumps(subject),now(),now(),now()))
 
-    def eligible(self,audience,selected=None,*,require_opt_in=True):
+    def subscription_users(self,subscription_filter,uid=None):
+        """Classify stored service expiry, never the order's payment deadline.
+
+        Expired means at least one expired service and no active service. For
+        resellers these are the subscriptions they manage for their customers.
+        A single-chat lookup keeps delivery-time rechecks bounded.
+        """
+        if subscription_filter not in ('paid','trial','expired'):
+            raise ValueError('Invalid subscription filter')
+        with self.store.connection() as db:
+            orders=db.execute("SELECT o.kind,o.credentials,COALESCE(o.telegram_id,a.telegram_id) AS uid "
+                              "FROM orders o LEFT JOIN account_links a ON a.order_id=o.id "
+                              "WHERE o.status='fulfilled' AND o.credentials IS NOT NULL "
+                              "AND COALESCE(o.telegram_id,a.telegram_id) IS NOT NULL"+
+                              (" AND COALESCE(o.telegram_id,a.telegram_id)=?" if uid is not None else ''),
+                              (uid,) if uid is not None else ()).fetchall()
+            subscriptions=db.execute("SELECT r.telegram_id AS uid,s.kind,s.expires_at,s.status "
+                                     "FROM rs_subscriptions s JOIN rs_resellers r ON r.id=s.reseller_id "
+                                     "WHERE s.deleted_at IS NULL AND s.status IN ('active','expired')"+
+                                     (" AND r.telegram_id=?" if uid is not None else ''),
+                                     (uid,) if uid is not None else ()).fetchall() if self.service.resellers.ready else []
+        records=[]
+        for row in orders:
+            try:credentials=self.store.unseal(row['credentials'])
+            except Exception:continue
+            try:
+                expiry=int(credentials.get('expires_at',0))
+            except (ValueError,TypeError,AttributeError):
+                continue
+            records.append((row['uid'],row['kind'],expiry,True))
+        records.extend((r['uid'],r['kind'],r['expires_at'],r['status']=='active') for r in subscriptions)
+        active,matched,expired=set(),set(),set()
+        clock=now()
+        for contact,kind,expiry,enabled in records:
+            if not expiry or expiry<=0:continue
+            if expiry>clock and enabled:
+                active.add(contact)
+                if kind==subscription_filter:matched.add(contact)
+            elif expiry<=clock or not enabled:
+                expired.add(contact)
+        return expired-active if subscription_filter=='expired' else matched
+
+    def eligible(self,audience,selected=None,*,require_opt_in=True,subscription_filter='all'):
         if audience not in ('all','retail','resellers','specific'):raise ValueError('Invalid audience')
+        if subscription_filter not in ('all','paid','trial','expired'):raise ValueError('Invalid subscription filter')
         if audience=='specific' and selected is None:raise ValueError('Choose specific recipients')
         with self.store.connection() as db:
             rows=db.execute('SELECT c.telegram_id,r.status FROM nt_contacts c LEFT JOIN rs_resellers r ON r.telegram_id=c.telegram_id '
                             "WHERE c.blocked=0 AND (?=0 OR c.deals=1) AND (r.status IS NULL OR r.status='active') ORDER BY c.telegram_id",
                             (int(require_opt_in),)).fetchall()
         selection=set(selected or [])
-        return [r['telegram_id'] for r in rows
-                if (audience=='specific' and r['telegram_id'] in selection)
-                or audience=='all' or (audience in ('retail','resellers') and (audience=='retail')==(r['status'] is None))]
+        matching=self.subscription_users(subscription_filter) if subscription_filter!='all' else None
+        return [r['telegram_id'] for r in rows if (matching is None or r['telegram_id'] in matching)
+                and (
+                (audience=='specific' and r['telegram_id'] in selection)
+                or audience=='all' or (audience in ('retail','resellers') and (audience=='retail')==(r['status'] is None)))]
 
     def queue_campaign(self,actor,draft):
         self.service.resellers.finance.admin(actor)
         if draft['expires']<=now():raise ValueError('Preview expired')
         admin_notice=draft.get('admin_notice') is True
+        subscription_filter=draft.get('subscriptionFilter','all')
         eligible=set(self.eligible(draft['audience'],draft['recipients'] if draft['audience']=='specific' else None,
-                                   require_opt_in=not admin_notice))
+                                   require_opt_in=not admin_notice,subscription_filter=subscription_filter))
         recipients=[uid for uid in draft['recipients'] if uid in eligible]
         with self.store.connection() as db:
             db.execute('BEGIN IMMEDIATE')
@@ -123,6 +169,9 @@ class Notifications:
             if admin_notice:
                 db.execute('INSERT INTO metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
                            ('nt_admin_notice:'+draft['id'],'1'))
+            if subscription_filter!='all':
+                db.execute('INSERT INTO metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+                           ('nt_subscription_filter:'+draft['id'],subscription_filter))
             parts = draft.get('parts', [None])
             if draft.get('parts'):
                 db.execute('INSERT INTO metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
@@ -164,6 +213,8 @@ class Notifications:
             if not admin_notice and not prefs['deals']:return None
             with self.store.connection() as db:campaign=db.execute('SELECT * FROM nt_campaigns WHERE id=?',(row['campaign_id'],)).fetchone()
             if not campaign or campaign['status']=='cancelled' or uid not in self.eligible(campaign['audience'],[uid] if campaign['audience']=='specific' else None,require_opt_in=not admin_notice):return None
+            subscription_filter=self.store.metadata('nt_subscription_filter:'+campaign['id']) or 'all'
+            if subscription_filter!='all' and uid not in self.subscription_users(subscription_filter,uid):return None
             raw=self.store.metadata('nt_payload:'+campaign['id'])
             if raw:
                 part=json.loads(raw)[json.loads(row['subject']).get('part',0)]

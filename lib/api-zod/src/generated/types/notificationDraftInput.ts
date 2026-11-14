@@ -6,11 +6,13 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { NotificationDraftInputAudience } from "./notificationDraftInputAudience";
+import type { NotificationSubscriptionFilter } from "./notificationSubscriptionFilter";
 
 export interface NotificationDraftInput {
   /** @maxLength 20000 */
   body: string;
   audience: NotificationDraftInputAudience;
+  subscriptionFilter?: NotificationSubscriptionFilter;
   imageId?: string;
   /**
    * @maxItems 100

@@ -5,6 +5,16 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
+export type NotificationSubscriptionFilter =
+  (typeof NotificationSubscriptionFilter)[keyof typeof NotificationSubscriptionFilter];
+
+export const NotificationSubscriptionFilter = {
+  all: "all",
+  paid: "paid",
+  trial: "trial",
+  expired: "expired",
+} as const;
+
 export type NotificationDraftInputAudience =
   (typeof NotificationDraftInputAudience)[keyof typeof NotificationDraftInputAudience];
 
@@ -19,6 +29,7 @@ export interface NotificationDraftInput {
   /** @maxLength 20000 */
   body: string;
   audience: NotificationDraftInputAudience;
+  subscriptionFilter?: NotificationSubscriptionFilter;
   imageId?: string;
   /**
    * @maxItems 100
@@ -67,6 +78,7 @@ export const NotificationPreviewAudience = {
 export interface NotificationPreview {
   previewId: string;
   audience: NotificationPreviewAudience;
+  subscriptionFilter?: NotificationSubscriptionFilter;
   recipients: number;
   selectedUsers?: NotificationRecipient[];
   skippedRecipients?: number;
@@ -888,6 +900,7 @@ export type SearchAdminNotificationRecipientsParams = {
    * @maximum 10000
    */
   page?: number;
+  subscriptionFilter?: NotificationSubscriptionFilter;
 };
 
 export type ListAdminOrdersParams = {

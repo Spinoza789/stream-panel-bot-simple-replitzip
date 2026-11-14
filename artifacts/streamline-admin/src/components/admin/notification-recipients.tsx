@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
-import { useSearchAdminNotificationRecipients, type NotificationRecipient } from "@workspace/api-client-react";
+import { useSearchAdminNotificationRecipients, type NotificationRecipient, type NotificationSubscriptionFilter } from "@workspace/api-client-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { errorMessage } from "@/lib/format";
 
-export function NotificationRecipients({ selected, onChange }: {
+export function NotificationRecipients({ selected, onChange, subscriptionFilter }: {
   selected: NotificationRecipient[];
   onChange: (users: NotificationRecipient[]) => void;
+  subscriptionFilter: NotificationSubscriptionFilter;
 }) {
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
@@ -14,8 +15,8 @@ export function NotificationRecipients({ selected, onChange }: {
   useEffect(() => {
     const timer = setTimeout(() => { setQuery(search.trim()); setPage(0); }, 250);
     return () => clearTimeout(timer);
-  }, [search]);
-  const result = useSearchAdminNotificationRecipients({ q: query, page });
+  }, [search, subscriptionFilter]);
+  const result = useSearchAdminNotificationRecipients({ q: query, page, subscriptionFilter });
   const ids = new Set(selected.map((u) => u.telegramId));
   const toggle = (user: NotificationRecipient) => {
     if (ids.has(user.telegramId)) onChange(selected.filter((u) => u.telegramId !== user.telegramId));

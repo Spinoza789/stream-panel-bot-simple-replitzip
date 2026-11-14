@@ -5,6 +5,7 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
+import type { NotificationSubscriptionFilter } from "./notificationSubscriptionFilter";
 
 export type SearchAdminNotificationRecipientsParams = {
   /**
@@ -16,4 +17,5 @@ export type SearchAdminNotificationRecipientsParams = {
    * @maximum 10000
    */
   page?: number;
+  subscriptionFilter?: NotificationSubscriptionFilter;
 };
