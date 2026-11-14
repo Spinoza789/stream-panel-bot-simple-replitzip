@@ -26,7 +26,7 @@ export function NotificationRecipients({ selected, onChange }: {
       <label className="block text-sm font-medium" htmlFor="notification-recipient-search">Find specific users</label>
       <Input id="notification-recipient-search" value={search} onChange={(e) => setSearch(e.target.value)}
         maxLength={80} placeholder="Telegram ID or @username" data-testid="input-recipient-search" />
-      <p className="text-xs text-muted-foreground">Choose up to 100 known bot users. People who opted out, blocked the bot, or have an inactive reseller account cannot be selected.</p>
+      <p className="text-xs text-muted-foreground">Choose up to 100 known bot users. No announcement opt-in is required. People who blocked the bot or have an inactive reseller account cannot be selected.</p>
       <div className="flex items-center justify-between text-xs">
         <span data-testid="selected-recipient-count">{selected.length} selected</span>
         {selected.length > 0 && <Button size="sm" variant="ghost" onClick={() => onChange([])}>Clear selection</Button>}

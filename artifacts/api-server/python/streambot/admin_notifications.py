@@ -10,7 +10,6 @@ from .service import CheckoutError
 from .store import digest
 
 MAX_TEXT = 20000
-FOOTER = '\n\nYou opted in to announcements. Use /stopdeals to unsubscribe.'
 
 
 def split_text(text, limit=3500):
@@ -54,7 +53,7 @@ def register_notification_routes(routes, service):
                 """+where+' ORDER BY c.telegram_id '+limit, params).fetchall()
 
     def public_contact(row):
-        reason=('Blocked the bot' if row['blocked'] else 'Not opted in' if not row['deals']
+        reason=('Blocked the bot' if row['blocked']
                 else 'Reseller account is not active' if row['status'] not in (None,'active') else '')
         return dict(telegramId=str(row['telegram_id']),username=row['username'],
                     kind='retail' if row['status'] is None else 'reseller',eligible=not reason,reason=reason)
@@ -100,7 +99,7 @@ def register_notification_routes(routes, service):
                 raise CheckoutError('Invalid Telegram ID.')
             selected=sorted({int(uid) for uid in selected})
         else: selected=[]
-        recipients = notifications.eligible(audience,selected if audience=='specific' else None)
+        recipients = notifications.eligible(audience,selected if audience=='specific' else None,require_opt_in=False)
         selected_users=[]
         if selected:
             marks=','.join('?' for _ in selected)
@@ -109,9 +108,9 @@ def register_notification_routes(routes, service):
         parts = []
         if image:
             parts.append(dict(photo=service.config['public_url'] + '/api/notification-images/' + image))
-        parts += [dict(text=chunk) for chunk in split_text(text.strip() + FOOTER)]
+        parts += [dict(text=chunk) for chunk in split_text(text.strip())]
         draft = dict(id=secrets.token_hex(16), body=text.strip(), audience=audience,
-                     recipients=recipients, expires=now() + 600, parts=parts, imageId=image)
+                     recipients=recipients, expires=now() + 600, parts=parts, imageId=image,admin_notice=True)
         store.metadata(key(), store.seal(draft))
         return jsonify(previewId=draft['id'], audience=audience, recipients=len(recipients),
                        partsPerRecipient=len(parts), expiresAt=draft['expires'],
@@ -128,7 +127,7 @@ def register_notification_routes(routes, service):
         draft = store.unseal(raw) if raw else None
         if not draft or draft['id'] != data.get('previewId') or draft['expires'] <= now():
             raise CheckoutError('Preview expired or changed. Preview your message again.')
-        if not draft['recipients']: raise CheckoutError('There are no opted-in recipients in this audience.')
+        if not draft['recipients']: raise CheckoutError('There are no eligible recipients in this audience.')
         # The queue deduplicates confirmation retries by the preview/campaign id.
         cid = notifications.queue_campaign(request.admin_actor, draft)
         return jsonify(campaignId=cid, items=public_campaigns())

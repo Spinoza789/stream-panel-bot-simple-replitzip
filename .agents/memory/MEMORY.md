@@ -10,3 +10,4 @@
 - [Reseller credit policy](reseller-credit-policy.md) — credits accumulate without expiry; balance corrections retain financial history.
 - [Generated source formatting](openapi-formatting.md) — code generation must include formatting because whitespace validation applies to generated files too.
 - [App Storage project discovery](app-storage-project-discovery.md) — bucket-scoped Google Storage calls through the Replit sidecar need an explicit nonempty project ID.
+- [Admin announcement audience](admin-announcement-audience.md) — admin-panel Telegram announcements do not require opt-in; retain blocked-chat and audience safeguards.

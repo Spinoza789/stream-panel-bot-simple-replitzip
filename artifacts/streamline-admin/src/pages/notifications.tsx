@@ -24,7 +24,7 @@ const MAX_BYTES = 8 * 1024 * 1024;
 const AUDIENCES: { key: NotificationDraftInputAudience; label: string; hint: string }[] = [
   { key: "retail", label: "Customers", hint: "Retail buyers" },
   { key: "resellers", label: "Resellers", hint: "Reseller accounts" },
-  { key: "all", label: "Both", hint: "Everyone opted in" },
+  { key: "all", label: "Both", hint: "Customers and resellers" },
   { key: "specific", label: "Specific users", hint: "Choose individuals" },
 ];
 const audienceLabel = (a: string) => a === "retail" ? "Customers" : a === "resellers" ? "Resellers" : a === "all" ? "Both" : a === "specific" ? "Specific users" : a;
@@ -149,7 +149,7 @@ function Composer() {
 
   return (
     <>
-      <PageHeader title="Notifications" description="Write one announcement and the bot delivers it to everyone in the chosen audience who has opted in. Long messages are split into parts of up to 3,500 characters; an image goes first, then the text." />
+      <PageHeader title="Notifications" description="Write one announcement and the bot delivers it to eligible users in the chosen audience. No announcement opt-in is required. Long messages are split into parts of up to 3,500 characters; an image goes first, then the text." />
       {list.data && !telegram && (
         <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-[#ffd79d] bg-[#fff5e0] p-3 text-sm text-[#5e4200] dark:bg-[#ffd79d]/10 dark:text-[#ffd79d]" data-testid="status-telegram-disabled">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -212,11 +212,11 @@ function Composer() {
 
         <Panel title="Preview" aside={<span className="text-[11px] text-muted-foreground">Nothing is sent yet</span>}>
           {!preview ? (
-            <p className="text-sm text-muted-foreground">Preview counts the opted-in recipients and how the message splits. Any edit clears it.</p>
+            <p className="text-sm text-muted-foreground">Preview counts eligible recipients and how the message splits. Any edit clears it.</p>
           ) : (
             <div className="space-y-3" data-testid="panel-preview">
               <div className="grid grid-cols-2 gap-2">
-                <div className="rounded-lg bg-[#f1f1f1] p-2.5 dark:bg-white/5"><div className="num text-2xl font-semibold" data-testid="text-recipients">{preview.recipients.toLocaleString()}</div><div className="text-[11px] text-muted-foreground">opted-in {audienceRecipients(preview.audience)}</div></div>
+                <div className="rounded-lg bg-[#f1f1f1] p-2.5 dark:bg-white/5"><div className="num text-2xl font-semibold" data-testid="text-recipients">{preview.recipients.toLocaleString()}</div><div className="text-[11px] text-muted-foreground">{audienceRecipients(preview.audience)}</div></div>
                 <div className="rounded-lg bg-[#f1f1f1] p-2.5 dark:bg-white/5"><div className="num text-2xl font-semibold" data-testid="text-parts-preview">{preview.partsPerRecipient}</div><div className="text-[11px] text-muted-foreground">messages each</div></div>
               </div>
               <div className="max-h-56 overflow-y-auto rounded-xl bg-[#e7efe9] p-2.5 dark:bg-black/20">
@@ -224,7 +224,7 @@ function Composer() {
                 <div className="whitespace-pre-wrap break-words rounded-lg bg-card px-2.5 py-2 text-[13px] shadow-sm">{preview.body.length > 600 ? preview.body.slice(0, 600) + "…" : preview.body}</div>
               </div>
               <div className={cn("text-xs", expired ? "text-destructive" : "text-muted-foreground")}>{expired ? "Preview expired. Preview again." : `Valid for ${Math.floor(secsLeft / 60)}:${String(secsLeft % 60).padStart(2, "0")}`}</div>
-              {preview.recipients < 1 && <p className="text-xs text-destructive">No opted-in recipients in this audience.</p>}
+              {preview.recipients < 1 && <p className="text-xs text-destructive">No eligible recipients in this audience.</p>}
               {!!preview.skippedRecipients && <p className="text-xs text-destructive">{preview.skippedRecipients} selected user(s) are no longer eligible and will not receive this message.</p>}
               {preview.audience === "specific" && <ul className="max-h-40 overflow-y-auto text-xs" aria-label="Recipient preview">
                 {preview.selectedUsers?.map((user) => <li key={user.telegramId} className="break-all py-1">
@@ -279,7 +279,7 @@ function Composer() {
           <DialogHeader>
             <DialogTitle>Send this announcement?</DialogTitle>
             <DialogDescription>
-              {preview && <>The bot will message <b className="text-foreground">{preview.recipients.toLocaleString()}</b> opted-in {audienceRecipients(preview.audience)}, <b className="text-foreground">{preview.partsPerRecipient}</b> message{preview.partsPerRecipient === 1 ? "" : "s"} each. Once delivered, messages cannot be recalled.</>}
+              {preview && <>The bot will message <b className="text-foreground">{preview.recipients.toLocaleString()}</b> {audienceRecipients(preview.audience)}, <b className="text-foreground">{preview.partsPerRecipient}</b> message{preview.partsPerRecipient === 1 ? "" : "s"} each. Once delivered, messages cannot be recalled.</>}
             </DialogDescription>
           </DialogHeader>
           {expired && <p className="text-xs text-destructive">This preview has expired. Close and preview again.</p>}

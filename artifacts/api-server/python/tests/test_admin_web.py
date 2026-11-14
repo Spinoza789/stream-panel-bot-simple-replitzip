@@ -71,7 +71,7 @@ class AdminWebTests(unittest.TestCase):
         preview=self.call('/notifications/preview',{'body':text,'audience':'retail'})
         self.assertEqual(preview.status_code,200,preview.json)
         draft=preview.json
-        self.assertEqual(draft['recipients'],1)
+        self.assertEqual(draft['recipients'],2)
         self.assertGreater(draft['partsPerRecipient'],1)
         self.assertEqual(self.call('/notifications').json['items'],[])
         bad=self.call('/notifications/send',{'previewId':'0'*32})
@@ -84,15 +84,15 @@ class AdminWebTests(unittest.TestCase):
         self.assertEqual(self.call('/notifications/send',{'previewId':draft['previewId']}).status_code,200)
         with self.store.connection() as db:
             self.assertEqual(db.execute('SELECT COUNT(*) FROM nt_campaigns').fetchone()[0],1)
-            self.assertEqual(db.execute('SELECT COUNT(*) FROM nt_deliveries').fetchone()[0],draft['partsPerRecipient'])
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM nt_deliveries').fetchone()[0],draft['partsPerRecipient']*2)
         cancelled=self.call('/notifications/'+draft['previewId']+'/cancel',{})
         self.assertEqual(cancelled.status_code,200)
         self.assertEqual(cancelled.json['items'][0]['status'],'cancelled')
-        self.assertEqual(cancelled.json['items'][0]['counts'],{'cancelled':draft['partsPerRecipient']})
+        self.assertEqual(cancelled.json['items'][0]['counts'],{'cancelled':draft['partsPerRecipient']*2})
         resellers=self.call('/notifications/preview',{'body':'For resellers','audience':'resellers'}).json
         self.assertEqual(resellers['recipients'],1)
         both=self.call('/notifications/preview',{'body':'For both','audience':'all'}).json
-        self.assertEqual(both['recipients'],2)
+        self.assertEqual(both['recipients'],3)
 
     def test_announcement_invalid_preview_and_expiry(self):
         for payload in ({'body':'','audience':'all'},{'body':'x'*20001,'audience':'all'},
@@ -119,19 +119,19 @@ class AdminWebTests(unittest.TestCase):
         self.assertEqual(by_id['items'][0]['kind'],'reseller')
         self.assertTrue(by_id['items'][0]['eligible'])
         self.assertEqual(self.call('/notifications/recipients?q=%25').json['items'],[])
-        disabled=self.call('/notifications/recipients?q=opted_out').json['items'][0]
-        self.assertFalse(disabled['eligible'])
-        self.assertEqual(disabled['reason'],'Not opted in')
-        draft=self.call('/notifications/preview',dict(body='Only these two',audience='specific',
+        without_opt_in=self.call('/notifications/recipients?q=opted_out').json['items'][0]
+        self.assertTrue(without_opt_in['eligible'])
+        self.assertEqual(without_opt_in['reason'],'')
+        draft=self.call('/notifications/preview',dict(body='Only these users',audience='specific',
             recipientIds=['42','44','42','45','99999'])).json
-        self.assertEqual(draft['recipients'],2)
-        self.assertEqual(draft['skippedRecipients'],2)
+        self.assertEqual(draft['recipients'],3)
+        self.assertEqual(draft['skippedRecipients'],1)
         self.assertEqual({u['telegramId'] for u in draft['selectedUsers']},{'42','44','45'})
         sent=self.call('/notifications/send',{'previewId':draft['previewId']})
         self.assertEqual(sent.status_code,200,sent.json)
         with self.store.connection() as db:
             ids={r[0] for r in db.execute('SELECT telegram_id FROM nt_deliveries').fetchall()}
-        self.assertEqual(ids,{42,44})
+        self.assertEqual(ids,{42,44,45})
         for ids in ([],['0'],['9223372036854775808'],[42],['42']*101):
             self.assertEqual(self.call('/notifications/preview',dict(body='No',audience='specific',recipientIds=ids)).status_code,400)
 

@@ -96,12 +96,13 @@ class Notifications:
                            "VALUES(?,?,'expiry',?,'pending',?,?,?) ON CONFLICT(id) DO NOTHING",
                            (key,uid,json.dumps(subject),now(),now(),now()))
 
-    def eligible(self,audience,selected=None):
+    def eligible(self,audience,selected=None,*,require_opt_in=True):
         if audience not in ('all','retail','resellers','specific'):raise ValueError('Invalid audience')
         if audience=='specific' and selected is None:raise ValueError('Choose specific recipients')
         with self.store.connection() as db:
             rows=db.execute('SELECT c.telegram_id,r.status FROM nt_contacts c LEFT JOIN rs_resellers r ON r.telegram_id=c.telegram_id '
-                            "WHERE c.deals=1 AND c.blocked=0 AND (r.status IS NULL OR r.status='active') ORDER BY c.telegram_id").fetchall()
+                            "WHERE c.blocked=0 AND (?=0 OR c.deals=1) AND (r.status IS NULL OR r.status='active') ORDER BY c.telegram_id",
+                            (int(require_opt_in),)).fetchall()
         selection=set(selected or [])
         return [r['telegram_id'] for r in rows
                 if (audience=='specific' and r['telegram_id'] in selection)
@@ -110,13 +111,18 @@ class Notifications:
     def queue_campaign(self,actor,draft):
         self.service.resellers.finance.admin(actor)
         if draft['expires']<=now():raise ValueError('Preview expired')
-        eligible=set(self.eligible(draft['audience'],draft['recipients'] if draft['audience']=='specific' else None))
+        admin_notice=draft.get('admin_notice') is True
+        eligible=set(self.eligible(draft['audience'],draft['recipients'] if draft['audience']=='specific' else None,
+                                   require_opt_in=not admin_notice))
         recipients=[uid for uid in draft['recipients'] if uid in eligible]
         with self.store.connection() as db:
             db.execute('BEGIN IMMEDIATE')
             existing=db.execute('SELECT id FROM nt_campaigns WHERE id=?',(draft['id'],)).fetchone()
             if existing:return draft['id']
             db.execute("INSERT INTO nt_campaigns VALUES(?,?,?,?,'queued',?)",(draft['id'],0 if isinstance(actor,str) else actor,draft['body'],draft['audience'],now()))
+            if admin_notice:
+                db.execute('INSERT INTO metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+                           ('nt_admin_notice:'+draft['id'],'1'))
             parts = draft.get('parts', [None])
             if draft.get('parts'):
                 db.execute('INSERT INTO metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
@@ -154,14 +160,15 @@ class Notifications:
         if prefs['blocked']:return None
         settings={'text':'Notification settings','callback_data':'nt:settings'}
         if row['kind']=='deal':
-            if not prefs['deals']:return None
+            admin_notice=self.store.metadata('nt_admin_notice:'+row['campaign_id'])=='1'
+            if not admin_notice and not prefs['deals']:return None
             with self.store.connection() as db:campaign=db.execute('SELECT * FROM nt_campaigns WHERE id=?',(row['campaign_id'],)).fetchone()
-            if not campaign or campaign['status']=='cancelled' or uid not in self.eligible(campaign['audience'],[uid] if campaign['audience']=='specific' else None):return None
+            if not campaign or campaign['status']=='cancelled' or uid not in self.eligible(campaign['audience'],[uid] if campaign['audience']=='specific' else None,require_opt_in=not admin_notice):return None
             raw=self.store.metadata('nt_payload:'+campaign['id'])
             if raw:
                 part=json.loads(raw)[json.loads(row['subject']).get('part',0)]
                 return part,{'inline_keyboard':[[settings]]}
-            return campaign['body']+'\n\nYou opted in to deals. Use /stopdeals to unsubscribe.',{'inline_keyboard':[[settings]]}
+            return campaign['body']+('' if admin_notice else '\n\nYou opted in to deals. Use /stopdeals to unsubscribe.'),{'inline_keyboard':[[settings]]}
         if not prefs['alerts']:return None
         subject=json.loads(row['subject']);actual=statuses.get(subject['provider_id'])
         owner=next((r for r in self.sources() if r['uid']==uid and r['provider_id']==subject['provider_id'] and r['kind']==subject['kind']),None)

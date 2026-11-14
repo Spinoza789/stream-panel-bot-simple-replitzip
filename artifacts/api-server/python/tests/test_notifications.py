@@ -260,6 +260,37 @@ class NotificationScenarios:
         self.assertEqual({d['telegram_id'] for d in self.deliveries()},{42,44})
         self.assertNotIn(43,{d['telegram_id'] for d in self.deliveries()})
 
+    def test_admin_notices_do_not_require_opt_in_but_keep_delivery_safeguards(self):
+        for uid in (42,43,44,45,46):
+            self.n.preference(uid,'deals',0)
+        self.service.resellers.finance.account_status(9001,46,'active','Admin notification fixture')
+        with self.store.connection() as db:
+            db.execute('UPDATE nt_contacts SET blocked=1 WHERE telegram_id=44')
+            db.execute("UPDATE rs_resellers SET status='suspended' WHERE telegram_id=46")
+        self.assertEqual(self.n.eligible('all'),[])
+        self.assertEqual(self.n.eligible('all',require_opt_in=False),[42,43,45])
+        self.assertEqual(self.n.eligible('specific',[42,44,46],require_opt_in=False),[42])
+        draft=dict(id='admin-notice',body='Admin message',audience='specific',
+                   recipients=[42,43,44,46],expires=self.clock+900,admin_notice=True,
+                   parts=[dict(text='Admin message')])
+        self.n.queue_campaign(9001,draft)
+        # New contacts cannot expand the confirmed audience; a later block still wins.
+        self.n.contact(47)
+        with self.store.connection() as db:
+            db.execute('UPDATE nt_contacts SET blocked=1 WHERE telegram_id=43')
+        self.n.tick()
+        self.assertEqual([m['chat_id'] for m in self.sent],[42])
+        self.assertEqual(self.sent[0]['text'],'Admin message')
+        self.assertEqual({d['telegram_id'] for d in self.deliveries()},{42,43})
+        self.assertEqual(self.n.preferences(42)['deals'],0)
+        # Campaign cancellation and owner authorization still apply.
+        self.n.queue_campaign(9001,dict(draft,id='cancelled-notice',recipients=[45]))
+        self.n.cancel(9001,'cancelled-notice')
+        self.clock+=4;self.n.tick()
+        self.assertEqual([m['chat_id'] for m in self.sent],[42])
+        with self.assertRaises(Exception):
+            self.n.queue_campaign(42,dict(draft,id='not-an-admin'))
+
 
 class SQLiteNotificationTests(NotificationScenarios,unittest.TestCase):
     def setUp(self):
