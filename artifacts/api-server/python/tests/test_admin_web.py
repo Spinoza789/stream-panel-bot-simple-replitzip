@@ -101,6 +101,40 @@ class AdminWebTests(unittest.TestCase):
         draft=self.call('/notifications/preview',{'body':'hello','audience':'all'}).json
         self.assertEqual(self.call('/notifications/send',{'previewId':draft['previewId']}).status_code,400)
 
+    def test_specific_announcement_search_preview_and_selection(self):
+        from streambot.notifications import Notifications
+        from types import SimpleNamespace
+        n=Notifications(SimpleNamespace(service=self.service,store=self.store))
+        for uid in (42,43,44): n.preference(uid,'deals',1)
+        n.preference(45,'deals',0)
+        self.store.metadata('tg_username:42','retail_user')
+        self.store.metadata('tg_username:45','opted_out')
+        self.service.resellers.finance.account_status(self.actor,44,'active','Selected recipient fixture')
+        with self.store.connection() as db:
+            db.execute("UPDATE rs_resellers SET username='reseller_user' WHERE telegram_id=44")
+        search=self.call('/notifications/recipients?q=%40RETAIL_USER')
+        self.assertEqual(search.status_code,200,search.json)
+        self.assertEqual([u['telegramId'] for u in search.json['items']],['42'])
+        by_id=self.call('/notifications/recipients?q=44').json
+        self.assertEqual(by_id['items'][0]['kind'],'reseller')
+        self.assertTrue(by_id['items'][0]['eligible'])
+        self.assertEqual(self.call('/notifications/recipients?q=%25').json['items'],[])
+        disabled=self.call('/notifications/recipients?q=opted_out').json['items'][0]
+        self.assertFalse(disabled['eligible'])
+        self.assertEqual(disabled['reason'],'Not opted in')
+        draft=self.call('/notifications/preview',dict(body='Only these two',audience='specific',
+            recipientIds=['42','44','42','45','99999'])).json
+        self.assertEqual(draft['recipients'],2)
+        self.assertEqual(draft['skippedRecipients'],2)
+        self.assertEqual({u['telegramId'] for u in draft['selectedUsers']},{'42','44','45'})
+        sent=self.call('/notifications/send',{'previewId':draft['previewId']})
+        self.assertEqual(sent.status_code,200,sent.json)
+        with self.store.connection() as db:
+            ids={r[0] for r in db.execute('SELECT telegram_id FROM nt_deliveries').fetchall()}
+        self.assertEqual(ids,{42,44})
+        for ids in ([],['0'],['9223372036854775808'],[42],['42']*101):
+            self.assertEqual(self.call('/notifications/preview',dict(body='No',audience='specific',recipientIds=ids)).status_code,400)
+
     def test_owner_manages_resellers_reports_and_rate_card_through_the_bridge(self):
         finance = self.service.resellers.finance
         finance.register(777, 'shop_one'); finance.account_status(self.actor, 777, 'active', 'Approved from the website')

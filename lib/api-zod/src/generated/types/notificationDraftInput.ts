@@ -12,4 +12,9 @@ export interface NotificationDraftInput {
   body: string;
   audience: NotificationDraftInputAudience;
   imageId?: string;
+  /**
+   * @maxItems 100
+   * @items.pattern ^[1-9][0-9]{0,18}$
+   */
+  recipientIds?: string[];
 }

@@ -20,6 +20,18 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/NotificationCampaignList" }
+  /admin/notifications/recipients:
+    get:
+      operationId: searchAdminNotificationRecipients
+      parameters:
+        - { name: q, in: query, schema: { type: string, maxLength: 80 } }
+        - { name: page, in: query, schema: { type: integer, minimum: 0, maximum: 10000 } }
+      responses:
+        "200":
+          description: Known bot contacts matching a Telegram ID or username
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NotificationRecipientSearch" }
   /admin/notifications/preview:
     post:
       operationId: previewAdminNotification
@@ -605,8 +617,28 @@ components:
       required: [body, audience]
       properties:
         body: { type: string, maxLength: 20000 }
-        audience: { type: string, enum: [retail, resellers, all] }
+        audience: { type: string, enum: [retail, resellers, all, specific] }
         imageId: { type: string, default: "" }
+        recipientIds:
+          type: array
+          maxItems: 100
+          items: { type: string, pattern: "^[1-9][0-9]{0,18}$" }
+    NotificationRecipient:
+      type: object
+      required: [telegramId, username, kind, eligible, reason]
+      properties:
+        telegramId: { type: string }
+        username: { type: string }
+        kind: { type: string, enum: [retail, reseller] }
+        eligible: { type: boolean }
+        reason: { type: string }
+    NotificationRecipientSearch:
+      type: object
+      required: [items, more, page]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/NotificationRecipient" } }
+        more: { type: boolean }
+        page: { type: integer }
     NotificationConfirmation:
       type: object
       required: [previewId]
@@ -617,8 +649,10 @@ components:
       required: [previewId, audience, recipients, partsPerRecipient, expiresAt, body, imageId]
       properties:
         previewId: { type: string }
-        audience: { type: string, enum: [retail, resellers, all] }
+        audience: { type: string, enum: [retail, resellers, all, specific] }
         recipients: { type: integer }
+        selectedUsers: { type: array, items: { $ref: "#/components/schemas/NotificationRecipient" } }
+        skippedRecipients: { type: integer }
         partsPerRecipient: { type: integer }
         expiresAt: { type: integer }
         body: { type: string }

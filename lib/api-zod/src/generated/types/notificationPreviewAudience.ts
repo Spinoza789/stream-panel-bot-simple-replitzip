@@ -13,4 +13,5 @@ export const NotificationPreviewAudience = {
   retail: "retail",
   resellers: "resellers",
   all: "all",
+  specific: "specific",
 } as const;

@@ -42,6 +42,39 @@ def register_notification_routes(routes, service):
                      createdAt=c['created_at'], counts=c['counts'])
                 for c in notifications.campaigns(request.admin_actor)]
 
+    def contact_rows(where='', params=(), limit=''):
+        with store.connection() as db:
+            return db.execute("""
+                SELECT c.telegram_id,c.deals,c.blocked,r.status,
+                       COALESCE(NULLIF(m.value,''),NULLIF(r.username,''),
+                           (SELECT t.username FROM tk_tickets t WHERE t.telegram_id=c.telegram_id
+                            AND t.username!='' ORDER BY t.updated_at DESC,t.id DESC LIMIT 1),'') AS username
+                FROM nt_contacts c LEFT JOIN rs_resellers r ON r.telegram_id=c.telegram_id
+                LEFT JOIN metadata m ON m.key='tg_username:'||CAST(c.telegram_id AS TEXT)
+                """+where+' ORDER BY c.telegram_id '+limit, params).fetchall()
+
+    def public_contact(row):
+        reason=('Blocked the bot' if row['blocked'] else 'Not opted in' if not row['deals']
+                else 'Reseller account is not active' if row['status'] not in (None,'active') else '')
+        return dict(telegramId=str(row['telegram_id']),username=row['username'],
+                    kind='retail' if row['status'] is None else 'reseller',eligible=not reason,reason=reason)
+
+    @routes.get('/notifications/recipients')
+    def search_recipients():
+        require_ready()
+        q=request.args.get('q','').strip().lstrip('@')[:80].lower()
+        try: page=int(request.args.get('page','0'))
+        except ValueError: raise CheckoutError('Invalid page.') from None
+        if not 0<=page<=10000: raise CheckoutError('Invalid page.')
+        like='%'+q.replace('!','!!').replace('%','!%').replace('_','!_')+'%'
+        where=""" WHERE (CAST(c.telegram_id AS TEXT) LIKE ? ESCAPE '!'
+                   OR LOWER(COALESCE(m.value,'')) LIKE ? ESCAPE '!'
+                   OR LOWER(COALESCE(r.username,'')) LIKE ? ESCAPE '!'
+                   OR EXISTS(SELECT 1 FROM tk_tickets t WHERE t.telegram_id=c.telegram_id
+                             AND LOWER(t.username) LIKE ? ESCAPE '!')) """
+        rows=contact_rows(where,(like,like,like,like,26,page*25),'LIMIT ? OFFSET ?')
+        return jsonify(items=[public_contact(r) for r in rows[:25]],more=len(rows)>25,page=page)
+
     @routes.get('/notifications')
     def list_notifications():
         require_ready()
@@ -56,10 +89,22 @@ def register_notification_routes(routes, service):
         if not isinstance(text, str) or len(text) > MAX_TEXT:
             raise CheckoutError('Messages can contain up to 20,000 characters.')
         if not text.strip() and not image: raise CheckoutError('Write a message or attach an image.')
-        if audience not in ('retail', 'resellers', 'all'): raise CheckoutError('Choose an audience.')
+        if audience not in ('retail', 'resellers', 'all', 'specific'): raise CheckoutError('Choose an audience.')
         if not isinstance(image, str) or (image and not re.fullmatch(r'[a-f0-9-]{36}', image)):
             raise CheckoutError('Invalid image.')
-        recipients = notifications.eligible(audience)
+        selected=data.get('recipientIds',[])
+        if audience=='specific':
+            if not isinstance(selected,list) or not 1<=len(selected)<=100:
+                raise CheckoutError('Select between 1 and 100 users.')
+            if any(not isinstance(uid,str) or not re.fullmatch(r'[1-9][0-9]{0,18}',uid) or int(uid)>=2**63 for uid in selected):
+                raise CheckoutError('Invalid Telegram ID.')
+            selected=sorted({int(uid) for uid in selected})
+        else: selected=[]
+        recipients = notifications.eligible(audience,selected if audience=='specific' else None)
+        selected_users=[]
+        if selected:
+            marks=','.join('?' for _ in selected)
+            selected_users=[public_contact(r) for r in contact_rows(' WHERE c.telegram_id IN ('+marks+')',tuple(selected))]
         if len(recipients) > 5000: raise CheckoutError('Choose a smaller audience. Maximum 5,000 recipients.')
         parts = []
         if image:
@@ -70,7 +115,8 @@ def register_notification_routes(routes, service):
         store.metadata(key(), store.seal(draft))
         return jsonify(previewId=draft['id'], audience=audience, recipients=len(recipients),
                        partsPerRecipient=len(parts), expiresAt=draft['expires'],
-                       body=draft['body'], imageId=image)
+                       body=draft['body'], imageId=image,selectedUsers=selected_users,
+                       skippedRecipients=len(selected)-len(recipients))
 
     @routes.post('/notifications/send')
     def send_notification():

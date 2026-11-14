@@ -12,6 +12,7 @@ export const NotificationDraftInputAudience = {
   retail: "retail",
   resellers: "resellers",
   all: "all",
+  specific: "specific",
 } as const;
 
 export interface NotificationDraftInput {
@@ -19,6 +20,33 @@ export interface NotificationDraftInput {
   body: string;
   audience: NotificationDraftInputAudience;
   imageId?: string;
+  /**
+   * @maxItems 100
+   * @items.pattern ^[1-9][0-9]{0,18}$
+   */
+  recipientIds?: string[];
+}
+
+export type NotificationRecipientKind =
+  (typeof NotificationRecipientKind)[keyof typeof NotificationRecipientKind];
+
+export const NotificationRecipientKind = {
+  retail: "retail",
+  reseller: "reseller",
+} as const;
+
+export interface NotificationRecipient {
+  telegramId: string;
+  username: string;
+  kind: NotificationRecipientKind;
+  eligible: boolean;
+  reason: string;
+}
+
+export interface NotificationRecipientSearch {
+  items: NotificationRecipient[];
+  more: boolean;
+  page: number;
 }
 
 export interface NotificationConfirmation {
@@ -33,12 +61,15 @@ export const NotificationPreviewAudience = {
   retail: "retail",
   resellers: "resellers",
   all: "all",
+  specific: "specific",
 } as const;
 
 export interface NotificationPreview {
   previewId: string;
   audience: NotificationPreviewAudience;
   recipients: number;
+  selectedUsers?: NotificationRecipient[];
+  skippedRecipients?: number;
   partsPerRecipient: number;
   expiresAt: number;
   body: string;
@@ -846,6 +877,18 @@ export interface RecoveryResult {
 export interface HealthStatus {
   status: string;
 }
+
+export type SearchAdminNotificationRecipientsParams = {
+  /**
+   * @maxLength 80
+   */
+  q?: string;
+  /**
+   * @minimum 0
+   * @maximum 10000
+   */
+  page?: number;
+};
 
 export type ListAdminOrdersParams = {
   /**

@@ -22,20 +22,74 @@ export const GetAdminNotificationsResponse = zod.object({
   maxCharacters: zod.number().int().optional(),
 });
 
+export const searchAdminNotificationRecipientsQueryQMax = 80;
+
+export const searchAdminNotificationRecipientsQueryPageMin = 0;
+export const searchAdminNotificationRecipientsQueryPageMax = 10000;
+
+export const SearchAdminNotificationRecipientsQueryParams = zod.object({
+  q: zod.coerce
+    .string()
+    .max(searchAdminNotificationRecipientsQueryQMax)
+    .optional(),
+  page: zod.coerce
+    .number()
+    .int()
+    .min(searchAdminNotificationRecipientsQueryPageMin)
+    .max(searchAdminNotificationRecipientsQueryPageMax)
+    .optional(),
+});
+
+export const SearchAdminNotificationRecipientsResponse = zod.object({
+  items: zod.array(
+    zod.object({
+      telegramId: zod.string(),
+      username: zod.string(),
+      kind: zod.enum(["retail", "reseller"]),
+      eligible: zod.boolean(),
+      reason: zod.string(),
+    }),
+  ),
+  more: zod.boolean(),
+  page: zod.number().int(),
+});
+
 export const previewAdminNotificationBodyBodyMax = 20000;
 
 export const previewAdminNotificationBodyImageIdDefault = ``;
+export const previewAdminNotificationBodyRecipientIdsItemRegExp = new RegExp(
+  "^[1-9][0-9]{0,18}$",
+);
+export const previewAdminNotificationBodyRecipientIdsMax = 100;
 
 export const PreviewAdminNotificationBody = zod.object({
   body: zod.string().max(previewAdminNotificationBodyBodyMax),
-  audience: zod.enum(["retail", "resellers", "all"]),
+  audience: zod.enum(["retail", "resellers", "all", "specific"]),
   imageId: zod.string().default(previewAdminNotificationBodyImageIdDefault),
+  recipientIds: zod
+    .array(
+      zod.string().regex(previewAdminNotificationBodyRecipientIdsItemRegExp),
+    )
+    .max(previewAdminNotificationBodyRecipientIdsMax)
+    .optional(),
 });
 
 export const PreviewAdminNotificationResponse = zod.object({
   previewId: zod.string(),
-  audience: zod.enum(["retail", "resellers", "all"]),
+  audience: zod.enum(["retail", "resellers", "all", "specific"]),
   recipients: zod.number().int(),
+  selectedUsers: zod
+    .array(
+      zod.object({
+        telegramId: zod.string(),
+        username: zod.string(),
+        kind: zod.enum(["retail", "reseller"]),
+        eligible: zod.boolean(),
+        reason: zod.string(),
+      }),
+    )
+    .optional(),
+  skippedRecipients: zod.number().int().optional(),
   partsPerRecipient: zod.number().int(),
   expiresAt: zod.number().int(),
   body: zod.string(),

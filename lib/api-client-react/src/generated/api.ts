@@ -55,6 +55,7 @@ import type {
   NotificationImageReady,
   NotificationImageUpload,
   NotificationPreview,
+  NotificationRecipientSearch,
   NotificationSendResult,
   PasswordAccount,
   PasswordAccountInput,
@@ -71,6 +72,7 @@ import type {
   ResellerCreditsInput,
   ResellerStatusInput,
   ResellerTrialLimitsInput,
+  SearchAdminNotificationRecipientsParams,
   SubscriptionAddInput,
   SubscriptionAddResult,
   SubscriptionDeleteInput,
@@ -251,6 +253,191 @@ export function useGetAdminNotifications<
   queryKey: DataTag<QueryKey, TData, TError>;
 } {
   const queryOptions = getGetAdminNotificationsQueryOptions(options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<
+    TData,
+    TError
+  > & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export const getSearchAdminNotificationRecipientsUrl = (
+  params?: SearchAdminNotificationRecipientsParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/admin/notifications/recipients?${stringifiedParams}`
+    : `/api/admin/notifications/recipients`;
+};
+
+export const searchAdminNotificationRecipients = async (
+  params?: SearchAdminNotificationRecipientsParams,
+  options?: Parameters<typeof customFetch>[1],
+): Promise<NotificationRecipientSearch> => {
+  return customFetch<NotificationRecipientSearch>(
+    getSearchAdminNotificationRecipientsUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export const getSearchAdminNotificationRecipientsQueryKey = (
+  params?: SearchAdminNotificationRecipientsParams,
+) => {
+  return [
+    `/api/admin/notifications/recipients`,
+    ...(params ? [params] : []),
+  ] as const;
+};
+
+export const getSearchAdminNotificationRecipientsQueryOptions = <
+  TData = Awaited<ReturnType<typeof searchAdminNotificationRecipients>>,
+  TError = ErrorType<unknown>,
+>(
+  params?: SearchAdminNotificationRecipientsParams,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof searchAdminNotificationRecipients>>,
+        TError,
+        TData
+      >
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey =
+    queryOptions?.queryKey ??
+    getSearchAdminNotificationRecipientsQueryKey(params);
+
+  const queryFn: QueryFunction<
+    Awaited<ReturnType<typeof searchAdminNotificationRecipients>>
+  > = ({ signal }) =>
+    searchAdminNotificationRecipients(params, { signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof searchAdminNotificationRecipients>>,
+    TError,
+    TData
+  > & { queryKey: DataTag<QueryKey, TData, TError> };
+};
+
+export type SearchAdminNotificationRecipientsQueryResult = NonNullable<
+  Awaited<ReturnType<typeof searchAdminNotificationRecipients>>
+>;
+export type SearchAdminNotificationRecipientsQueryError = ErrorType<unknown>;
+
+export function useSearchAdminNotificationRecipients<
+  TData = Awaited<ReturnType<typeof searchAdminNotificationRecipients>>,
+  TError = ErrorType<unknown>,
+>(
+  params: undefined | SearchAdminNotificationRecipientsParams,
+  options: {
+    query: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof searchAdminNotificationRecipients>>,
+        TError,
+        TData
+      >
+    > &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof searchAdminNotificationRecipients>>,
+          TError,
+          Awaited<ReturnType<typeof searchAdminNotificationRecipients>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & {
+  queryKey: DataTag<QueryKey, TData, TError>;
+};
+export function useSearchAdminNotificationRecipients<
+  TData = Awaited<ReturnType<typeof searchAdminNotificationRecipients>>,
+  TError = ErrorType<unknown>,
+>(
+  params?: SearchAdminNotificationRecipientsParams,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof searchAdminNotificationRecipients>>,
+        TError,
+        TData
+      >
+    > &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof searchAdminNotificationRecipients>>,
+          TError,
+          Awaited<ReturnType<typeof searchAdminNotificationRecipients>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & {
+  queryKey: DataTag<QueryKey, TData, TError>;
+};
+export function useSearchAdminNotificationRecipients<
+  TData = Awaited<ReturnType<typeof searchAdminNotificationRecipients>>,
+  TError = ErrorType<unknown>,
+>(
+  params?: SearchAdminNotificationRecipientsParams,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof searchAdminNotificationRecipients>>,
+        TError,
+        TData
+      >
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & {
+  queryKey: DataTag<QueryKey, TData, TError>;
+};
+
+export function useSearchAdminNotificationRecipients<
+  TData = Awaited<ReturnType<typeof searchAdminNotificationRecipients>>,
+  TError = ErrorType<unknown>,
+>(
+  params?: SearchAdminNotificationRecipientsParams,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof searchAdminNotificationRecipients>>,
+        TError,
+        TData
+      >
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & {
+  queryKey: DataTag<QueryKey, TData, TError>;
+} {
+  const queryOptions = getSearchAdminNotificationRecipientsQueryOptions(
+    params,
+    options,
+  );
 
   const query = useQuery(queryOptions, queryClient) as UseQueryResult<
     TData,

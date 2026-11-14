@@ -96,17 +96,21 @@ class Notifications:
                            "VALUES(?,?,'expiry',?,'pending',?,?,?) ON CONFLICT(id) DO NOTHING",
                            (key,uid,json.dumps(subject),now(),now(),now()))
 
-    def eligible(self,audience):
-        if audience not in ('all','retail','resellers'):raise ValueError('Invalid audience')
+    def eligible(self,audience,selected=None):
+        if audience not in ('all','retail','resellers','specific'):raise ValueError('Invalid audience')
+        if audience=='specific' and selected is None:raise ValueError('Choose specific recipients')
         with self.store.connection() as db:
             rows=db.execute('SELECT c.telegram_id,r.status FROM nt_contacts c LEFT JOIN rs_resellers r ON r.telegram_id=c.telegram_id '
                             "WHERE c.deals=1 AND c.blocked=0 AND (r.status IS NULL OR r.status='active') ORDER BY c.telegram_id").fetchall()
-        return [r['telegram_id'] for r in rows if audience=='all' or (audience=='retail')==(r['status'] is None)]
+        selection=set(selected or [])
+        return [r['telegram_id'] for r in rows
+                if (audience=='specific' and r['telegram_id'] in selection)
+                or audience=='all' or (audience in ('retail','resellers') and (audience=='retail')==(r['status'] is None))]
 
     def queue_campaign(self,actor,draft):
         self.service.resellers.finance.admin(actor)
         if draft['expires']<=now():raise ValueError('Preview expired')
-        eligible=set(self.eligible(draft['audience']))
+        eligible=set(self.eligible(draft['audience'],draft['recipients'] if draft['audience']=='specific' else None))
         recipients=[uid for uid in draft['recipients'] if uid in eligible]
         with self.store.connection() as db:
             db.execute('BEGIN IMMEDIATE')
@@ -152,7 +156,7 @@ class Notifications:
         if row['kind']=='deal':
             if not prefs['deals']:return None
             with self.store.connection() as db:campaign=db.execute('SELECT * FROM nt_campaigns WHERE id=?',(row['campaign_id'],)).fetchone()
-            if not campaign or campaign['status']=='cancelled' or uid not in self.eligible(campaign['audience']):return None
+            if not campaign or campaign['status']=='cancelled' or uid not in self.eligible(campaign['audience'],[uid] if campaign['audience']=='specific' else None):return None
             raw=self.store.metadata('nt_payload:'+campaign['id'])
             if raw:
                 part=json.loads(raw)[json.loads(row['subject']).get('part',0)]

@@ -13,4 +13,5 @@ export const NotificationDraftInputAudience = {
   retail: "retail",
   resellers: "resellers",
   all: "all",
+  specific: "specific",
 } as const;

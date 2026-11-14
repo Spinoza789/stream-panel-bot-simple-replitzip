@@ -247,6 +247,19 @@ class NotificationScenarios:
         self.assertEqual(calls[0][1]['photo'],'https://example.test/image.png')
         self.assertEqual(calls[1][1]['text'],'Photo caption text')
 
+    def test_specific_campaign_never_expands_to_unselected_contacts(self):
+        for uid in (42,43,44):self.n.preference(uid,'deals',1)
+        with self.assertRaises(ValueError):self.n.eligible('specific')
+        self.assertEqual(self.n.eligible('specific',[]),[])
+        self.assertEqual(self.n.eligible('specific',[42,44]),[42,44])
+        self.n.queue_campaign(9001,dict(id='d'*32,body='Selected users only',audience='specific',
+            recipients=[42,44],expires=self.clock+900,parts=[dict(text='Selected users only')]))
+        self.n.preference(44,'deals',0)  # opt-out after confirmation still wins
+        self.n.tick()
+        self.assertEqual([m['chat_id'] for m in self.sent],[42])
+        self.assertEqual({d['telegram_id'] for d in self.deliveries()},{42,44})
+        self.assertNotIn(43,{d['telegram_id'] for d in self.deliveries()})
+
 
 class SQLiteNotificationTests(NotificationScenarios,unittest.TestCase):
     def setUp(self):

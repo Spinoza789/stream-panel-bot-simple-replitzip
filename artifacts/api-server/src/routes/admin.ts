@@ -18,6 +18,7 @@ import {
   GetAdminNotificationsResponse, PreviewAdminNotificationBody, PreviewAdminNotificationResponse,
   SendAdminNotificationBody, SendAdminNotificationResponse, CancelAdminNotificationResponse,
   RequestAdminNotificationImageBody,
+  SearchAdminNotificationRecipientsQueryParams, SearchAdminNotificationRecipientsResponse,
 } from "@workspace/api-zod";
 import { requestNotificationUpload, completeNotificationUpload, requireNotificationImage } from "../lib/notification-images";
 
@@ -164,6 +165,11 @@ router.use(async (req, res) => {
       target = "/faq"; schema = GetAdminFaqResponse; body = parsed.data;
     } else if (req.method === "GET" && req.path === "/notifications") {
       target = req.path; schema = GetAdminNotificationsResponse;
+    } else if (req.method === "GET" && req.path === "/notifications/recipients") {
+      const parsed = SearchAdminNotificationRecipientsQueryParams.safeParse(req.query);
+      if (!parsed.success) { res.status(400).json({ error: "Invalid recipient search." }); return; }
+      const params = new URLSearchParams({ q: parsed.data.q || "", page: String(parsed.data.page || 0) });
+      target = req.path + "?" + params; schema = SearchAdminNotificationRecipientsResponse;
     } else if (req.method === "POST" && req.path === "/notifications/images/upload") {
       const parsed = RequestAdminNotificationImageBody.safeParse(req.body);
       if (!parsed.success) { res.status(400).json({ error: "Choose a JPEG or PNG up to 8 MB." }); return; }

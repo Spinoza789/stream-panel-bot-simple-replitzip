@@ -204,6 +204,25 @@ class PostgresIntegrationTests(unittest.TestCase):
         self.assertEqual(restarted.pricing.plan('month-12')['gbp_price'], '45.00')
         self.assertEqual(restarted.pricing.plan('month-12-2')['gbp_price'], '55.00')
 
+    def test_notification_recipient_search_on_postgres(self):
+        from flask import request
+        from streambot.web import create_app
+        from streambot.notifications import Notifications
+        from types import SimpleNamespace
+        actor='local:recipient_test:'+'1'*64
+        notifications=Notifications(SimpleNamespace(service=self.service,store=self.store))
+        notifications.preference(self.owner,'deals',1)
+        username='recipient_'+uuid.uuid4().hex[:16]
+        self.store.metadata('tg_username:'+str(self.owner),username)
+        app=create_app(self.service)
+        with app.test_request_context('/api/_admin/notifications/recipients?q='+username.upper()):
+            request.admin_actor=actor
+            data=app.view_functions['admin_internal.search_recipients']().get_json()
+        self.assertEqual(len(data['items']),1)
+        self.assertEqual(data['items'][0]['telegramId'],str(self.owner))
+        self.assertTrue(data['items'][0]['eligible'])
+        self.assertEqual(data['items'][0]['username'],username)
+
     def test_reseller_ticket_list_counts_on_postgres(self):
         from streambot.web import create_app
 

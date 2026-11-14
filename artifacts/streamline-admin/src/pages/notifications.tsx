@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   useGetAdminNotifications, getGetAdminNotificationsQueryKey, usePreviewAdminNotification, useSendAdminNotification,
   useCancelAdminNotification, useRequestAdminNotificationImage, useCompleteAdminNotificationImage,
-  type NotificationPreview, type NotificationCampaign, type NotificationDraftInputAudience,
+  type NotificationPreview, type NotificationCampaign, type NotificationDraftInputAudience, type NotificationRecipient,
 } from "@workspace/api-client-react";
 import { AlertTriangle, ImagePlus, Megaphone, Send, Trash2, Eye } from "lucide-react";
 import { AdminShell } from "@/components/admin/shell";
@@ -16,6 +16,7 @@ import { useToast } from "@/hooks/use-toast";
 import { errorMessage, formatDateTime, relativeTime, statusTone } from "@/lib/format";
 import { usePageMeta } from "@/lib/meta";
 import { cn } from "@/lib/utils";
+import { NotificationRecipients } from "@/components/admin/notification-recipients";
 
 const MAX_CHARS = 20000;
 const PART = 3500;
@@ -24,9 +25,10 @@ const AUDIENCES: { key: NotificationDraftInputAudience; label: string; hint: str
   { key: "retail", label: "Customers", hint: "Retail buyers" },
   { key: "resellers", label: "Resellers", hint: "Reseller accounts" },
   { key: "all", label: "Both", hint: "Everyone opted in" },
+  { key: "specific", label: "Specific users", hint: "Choose individuals" },
 ];
-const audienceLabel = (a: string) => a === "retail" ? "Customers" : a === "resellers" ? "Resellers" : a === "all" ? "Both" : a;
-const audienceRecipients = (a: string) => a === "retail" ? "customers" : a === "resellers" ? "resellers" : "customers and resellers";
+const audienceLabel = (a: string) => a === "retail" ? "Customers" : a === "resellers" ? "Resellers" : a === "all" ? "Both" : a === "specific" ? "Specific users" : a;
+const audienceRecipients = (a: string) => a === "retail" ? "customers" : a === "resellers" ? "resellers" : a === "specific" ? "selected users" : "customers and resellers";
 const DONE = new Set(["sent", "done", "completed", "complete", "cancelled", "canceled", "failed", "finished"]);
 const toMs = (t: number) => (t < 1e12 ? t * 1000 : t);
 
@@ -39,6 +41,7 @@ function Composer() {
   const { toast } = useToast();
   const [body, setBody] = useState("");
   const [audience, setAudience] = useState<NotificationDraftInputAudience>("retail");
+  const [selected, setSelected] = useState<NotificationRecipient[]>([]);
   const [img, setImg] = useState<Img | null>(null);
   const [imgError, setImgError] = useState<string | null>(null);
   const [preview, setPreview] = useState<NotificationPreview | null>(null);
@@ -101,17 +104,17 @@ function Composer() {
   const removeImg = () => { gen.current++; setImg(null); setImgError(null); invalidate(); };
 
   const doPreview = () => {
-    if ((!body.trim() && img?.state !== "ready") || busy) return;
+    if ((!body.trim() && img?.state !== "ready") || busy || (audience === "specific" && !selected.length)) return;
     const requestedRevision = revision.current;
     previewM.mutate(
-      { data: { body, audience, ...(img?.state === "ready" ? { imageId: img.imageId } : {}) } },
+      { data: { body, audience, ...(audience === "specific" ? { recipientIds: selected.map((u) => u.telegramId) } : {}), ...(img?.state === "ready" ? { imageId: img.imageId } : {}) } },
       { onSuccess: (p) => { if (revision.current === requestedRevision) setPreview(p); } },
     );
   };
   const sentSnapshot = useRef<string>("");
   const doSend = () => {
     if (!preview || expired || sendM.isPending || !telegram || preview.recipients < 1) return;
-    const snap = JSON.stringify([body, audience, img?.state === "ready" ? img.imageId : null]);
+    const snap = JSON.stringify([body, audience, img?.state === "ready" ? img.imageId : null, selected.map((u) => u.telegramId)]);
     sentSnapshot.current = snap;
     sendM.mutate({ data: { previewId: preview.previewId } }, {
       onSuccess: (r) => {
@@ -119,8 +122,8 @@ function Composer() {
         qc.invalidateQueries({ queryKey: getGetAdminNotificationsQueryKey() });
         toast({ title: "Queued for delivery", description: `Campaign ${r.campaignId.slice(0, 8)} is sending. Progress updates below.` });
         setConfirming(false); setPreview(null);
-        const nowSnap = JSON.stringify([bodyRef.current, audRef.current, imgRef.current?.state === "ready" ? imgRef.current.imageId : null]);
-        if (nowSnap === sentSnapshot.current) { setBody(""); gen.current++; setImg(null); }
+        const nowSnap = JSON.stringify([bodyRef.current, audRef.current, imgRef.current?.state === "ready" ? imgRef.current.imageId : null, selectedRef.current.map((u) => u.telegramId)]);
+        if (nowSnap === sentSnapshot.current) { setBody(""); gen.current++; setImg(null); setSelected([]); }
       },
       onError: () => setConfirming(false),
     });
@@ -128,6 +131,7 @@ function Composer() {
   const bodyRef = useRef(body); bodyRef.current = body;
   const audRef = useRef(audience); audRef.current = audience;
   const imgRef = useRef(img); imgRef.current = img;
+  const selectedRef = useRef(selected); selectedRef.current = selected;
 
   const doCancel = () => {
     if (!cancelling || cancelM.isPending) return;
@@ -157,7 +161,7 @@ function Composer() {
           <div className="space-y-4">
             <div>
               <div className="mb-1.5 text-xs font-medium text-muted-foreground">Audience</div>
-              <div className="grid grid-cols-3 gap-1 rounded-lg bg-[#f1f1f1] p-1 dark:bg-white/5" role="radiogroup">
+              <div className="grid grid-cols-2 gap-1 rounded-lg bg-[#f1f1f1] p-1 dark:bg-white/5 sm:grid-cols-4" role="radiogroup">
                 {AUDIENCES.map((a) => (
                   <button key={a.key} type="button" role="radio" aria-checked={audience === a.key} data-testid={`button-audience-${a.key}`}
                     onClick={() => { if (audience !== a.key) { setAudience(a.key); invalidate(); } }}
@@ -168,6 +172,7 @@ function Composer() {
                 ))}
               </div>
             </div>
+            {audience === "specific" && <NotificationRecipients selected={selected} onChange={(users) => { setSelected(users); invalidate(); }} />}
             <div>
               <Textarea value={body} maxLength={max} rows={10} data-testid="input-notification-body"
                 onChange={(e) => { setBody(e.target.value); invalidate(); }}
@@ -198,7 +203,7 @@ function Composer() {
             {previewM.isError && <p className="text-xs text-destructive">{errorMessage(previewM.error)}</p>}
             {sendM.isError && <p className="text-xs text-destructive" data-testid="text-send-error">{errorMessage(sendM.error)} Your draft is kept.</p>}
             <div className="flex justify-end border-t border-border pt-3">
-              <Button onClick={doPreview} disabled={!ready || (!body.trim() && img?.state !== "ready") || busy || len > max} data-testid="button-preview">
+              <Button onClick={doPreview} disabled={!ready || (!body.trim() && img?.state !== "ready") || busy || len > max || (audience === "specific" && !selected.length)} data-testid="button-preview">
                 <Eye className="mr-1.5 h-4 w-4" />{previewM.isPending ? "Checking…" : uploading ? "Waiting for image…" : "Preview"}
               </Button>
             </div>
@@ -220,6 +225,12 @@ function Composer() {
               </div>
               <div className={cn("text-xs", expired ? "text-destructive" : "text-muted-foreground")}>{expired ? "Preview expired. Preview again." : `Valid for ${Math.floor(secsLeft / 60)}:${String(secsLeft % 60).padStart(2, "0")}`}</div>
               {preview.recipients < 1 && <p className="text-xs text-destructive">No opted-in recipients in this audience.</p>}
+              {!!preview.skippedRecipients && <p className="text-xs text-destructive">{preview.skippedRecipients} selected user(s) are no longer eligible and will not receive this message.</p>}
+              {preview.audience === "specific" && <ul className="max-h-40 overflow-y-auto text-xs" aria-label="Recipient preview">
+                {preview.selectedUsers?.map((user) => <li key={user.telegramId} className="break-all py-1">
+                  {user.username ? "@" + user.username + " · " : ""}{user.telegramId}{!user.eligible ? " · Excluded: " + user.reason : ""}
+                </li>)}
+              </ul>}
               <Button className="w-full" disabled={expired || preview.recipients < 1 || !telegram || sendM.isPending} onClick={() => setConfirming(true)} data-testid="button-review-send">
                 <Send className="mr-1.5 h-4 w-4" /> Send…
               </Button>

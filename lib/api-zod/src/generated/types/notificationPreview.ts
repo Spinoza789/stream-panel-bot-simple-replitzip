@@ -6,11 +6,14 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { NotificationPreviewAudience } from "./notificationPreviewAudience";
+import type { NotificationRecipient } from "./notificationRecipient";
 
 export interface NotificationPreview {
   previewId: string;
   audience: NotificationPreviewAudience;
   recipients: number;
+  selectedUsers?: NotificationRecipient[];
+  skippedRecipients?: number;
   partsPerRecipient: number;
   expiresAt: number;
   body: string;
