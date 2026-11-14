@@ -11,6 +11,79 @@ tags:
   - name: health
     description: Health operations
 paths:
+  /admin/notifications:
+    get:
+      operationId: getAdminNotifications
+      responses:
+        "200":
+          description: Recent announcements
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NotificationCampaignList" }
+  /admin/notifications/preview:
+    post:
+      operationId: previewAdminNotification
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NotificationDraftInput" }
+      responses:
+        "200":
+          description: Preview only; nothing sent
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NotificationPreview" }
+  /admin/notifications/send:
+    post:
+      operationId: sendAdminNotification
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NotificationConfirmation" }
+      responses:
+        "200":
+          description: Queued deliveries
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NotificationSendResult" }
+  /admin/notifications/{campaignId}/cancel:
+    post:
+      operationId: cancelAdminNotification
+      parameters:
+        - { name: campaignId, in: path, required: true, schema: { type: string, pattern: "^[a-f0-9]{16,32}$" } }
+      responses:
+        "200":
+          description: Pending deliveries cancelled; sent messages cannot be recalled
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NotificationCampaignList" }
+  /admin/notifications/images/upload:
+    post:
+      operationId: requestAdminNotificationImage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NotificationImageInput" }
+      responses:
+        "200":
+          description: Upload directly to this temporary App Storage URL
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NotificationImageUpload" }
+  /admin/notifications/images/{imageId}/complete:
+    post:
+      operationId: completeAdminNotificationImage
+      parameters:
+        - { name: imageId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Image validated and ready
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NotificationImageReady" }
   /auth/user:
     get:
       operationId: getCurrentAuthUser
@@ -527,6 +600,72 @@ paths:
                 $ref: "#/components/schemas/HealthStatus"
 components:
   schemas:
+    NotificationDraftInput:
+      type: object
+      required: [body, audience]
+      properties:
+        body: { type: string, maxLength: 20000 }
+        audience: { type: string, enum: [retail, resellers, all] }
+        imageId: { type: string, default: "" }
+    NotificationConfirmation:
+      type: object
+      required: [previewId]
+      properties:
+        previewId: { type: string, pattern: "^[a-f0-9]{32}$" }
+    NotificationPreview:
+      type: object
+      required: [previewId, audience, recipients, partsPerRecipient, expiresAt, body, imageId]
+      properties:
+        previewId: { type: string }
+        audience: { type: string, enum: [retail, resellers, all] }
+        recipients: { type: integer }
+        partsPerRecipient: { type: integer }
+        expiresAt: { type: integer }
+        body: { type: string }
+        imageId: { type: string }
+    NotificationCampaign:
+      type: object
+      required: [id, body, audience, status, createdAt, counts]
+      properties:
+        id: { type: string }
+        body: { type: string }
+        audience: { type: string }
+        status: { type: string }
+        createdAt: { type: integer }
+        counts:
+          type: object
+          additionalProperties: { type: integer }
+    NotificationCampaignList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/NotificationCampaign" } }
+        telegramEnabled: { type: boolean }
+        maxCharacters: { type: integer }
+    NotificationSendResult:
+      type: object
+      required: [campaignId, items]
+      properties:
+        campaignId: { type: string }
+        items: { type: array, items: { $ref: "#/components/schemas/NotificationCampaign" } }
+    NotificationImageInput:
+      type: object
+      required: [size, contentType]
+      properties:
+        size: { type: integer, minimum: 1, maximum: 8388608 }
+        contentType: { type: string, enum: [image/jpeg, image/png] }
+    NotificationImageUpload:
+      type: object
+      required: [imageId, uploadURL]
+      properties:
+        imageId: { type: string }
+        uploadURL: { type: string }
+    NotificationImageReady:
+      type: object
+      required: [imageId, url]
+      properties:
+        imageId: { type: string }
+        url: { type: string }
     AuthUser:
       type: object
       required: [id, email, firstName, lastName, profileImageUrl]

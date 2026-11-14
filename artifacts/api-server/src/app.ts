@@ -6,6 +6,7 @@ import authRouter from "./routes/auth";
 import adminRouter from "./routes/admin";
 import { legacyProxy } from "./lib/python-bridge";
 import { logger } from "./lib/logger";
+import { serveNotificationImage } from "./lib/notification-images";
 
 const app: Express = express();
 app.disable("x-powered-by");
@@ -22,6 +23,7 @@ app.use((req, res, next) => {
   next();
 });
 // Existing checkout stays byte-for-byte proxied BEFORE body parsing.
+app.get("/api/notification-images/:imageId", serveNotificationImage);
 app.use((req, res, next) => {
   if (req.path === "/api/admin" || req.path.startsWith("/api/admin/") ||
       req.path.startsWith("/api/auth/") ||
@@ -29,6 +31,7 @@ app.use((req, res, next) => {
   else legacyProxy(req, res);
 });
 app.use(cookieParser());
+app.use("/api/admin/notifications/preview", express.json({ limit: "128kb" }));
 app.use(express.json({ limit: "4kb" }));
 app.use(authMiddleware);
 app.use("/api", authRouter);

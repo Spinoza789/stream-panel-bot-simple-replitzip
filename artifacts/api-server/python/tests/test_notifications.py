@@ -206,6 +206,47 @@ class NotificationScenarios:
         self.service.resellers.finance.account_status(9001,42,'suspended','Test suspension')
         self.assertEqual(self.n.eligible('all'),[43])
 
+    def test_long_emoji_campaign_parts_are_ordered_and_not_replayed(self):
+        from streambot.admin_notifications import split_text
+        text = 'A message with emoji \U0001f389\n' * 400
+        chunks = split_text(text)
+        self.assertEqual(''.join(chunks), text)
+        self.assertTrue(all(len(c.encode('utf-16-le')) // 2 <= 3500 for c in chunks))
+        self.n.preference(42,'deals',1)
+        draft=dict(id='a'*32,body=text,audience='all',recipients=[42],expires=self.clock+900,
+                   parts=[dict(text=c) for c in chunks])
+        actor='local:notification_test:'+'1'*64
+        self.n.queue_campaign(actor,draft)
+        self.n.queue_campaign(actor,draft)
+        self.assertEqual(len(self.deliveries()),len(chunks))
+        for _ in chunks:
+            self.n.tick(); self.clock+=4
+        self.assertEqual(''.join(m['text'] for m in self.sent),text)
+        self.n.recover();self.n.tick()
+        self.assertEqual(len(self.sent),len(chunks))
+        self.assertTrue(all(d['status']=='sent' for d in self.deliveries()))
+
+    def test_uncertain_first_part_stops_the_remaining_parts(self):
+        self.n.preference(42,'deals',1)
+        self.n.queue_campaign(9001,dict(id='b'*32,body='one two',audience='all',
+            recipients=[42],expires=self.clock+900,parts=[dict(text='one'),dict(text='two')]))
+        self.error=TelegramError();self.n.tick()
+        self.error=None;self.clock+=4;self.n.tick()
+        self.assertEqual(self.sent,[])
+        self.assertEqual({d['status'] for d in self.deliveries()},{'uncertain','cancelled'})
+
+    def test_campaign_photo_uses_send_photo_before_text(self):
+        calls=[]
+        self.bot.api=lambda method,payload: calls.append((method,payload)) or {}
+        self.n.preference(42,'deals',1)
+        self.n.queue_campaign(9001,dict(id='c'*32,body='Photo caption text',audience='all',
+            recipients=[42],expires=self.clock+900,
+            parts=[dict(photo='https://example.test/image.png'),dict(text='Photo caption text')]))
+        self.n.tick();self.clock+=4;self.n.tick()
+        self.assertEqual([m for m,p in calls],['sendPhoto','sendMessage'])
+        self.assertEqual(calls[0][1]['photo'],'https://example.test/image.png')
+        self.assertEqual(calls[1][1]['text'],'Photo caption text')
+
 
 class SQLiteNotificationTests(NotificationScenarios,unittest.TestCase):
     def setUp(self):

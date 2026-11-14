@@ -61,6 +61,8 @@ def register_admin(app, service):
     seen_lock = threading.Lock()
     from .web_password_auth import register_password_routes
     register_password_routes(routes, store)
+    from .admin_notifications import register_notification_routes
+    register_notification_routes(routes, service)
 
     @routes.before_request
     def authenticate():

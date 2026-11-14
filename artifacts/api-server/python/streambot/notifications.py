@@ -112,18 +112,27 @@ class Notifications:
             db.execute('BEGIN IMMEDIATE')
             existing=db.execute('SELECT id FROM nt_campaigns WHERE id=?',(draft['id'],)).fetchone()
             if existing:return draft['id']
-            db.execute("INSERT INTO nt_campaigns VALUES(?,?,?,?,'queued',?)",(draft['id'],actor,draft['body'],draft['audience'],now()))
+            db.execute("INSERT INTO nt_campaigns VALUES(?,?,?,?,'queued',?)",(draft['id'],0 if isinstance(actor,str) else actor,draft['body'],draft['audience'],now()))
+            parts = draft.get('parts', [None])
+            if draft.get('parts'):
+                db.execute('INSERT INTO metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+                           ('nt_payload:'+draft['id'],json.dumps(parts)))
+            if isinstance(actor,str):
+                self.service.resellers.finance.audit(db,actor,'announcement_send',draft['id'],
+                                                     'Confirmed announcement',dict(audience=draft['audience'],recipients=len(recipients)))
             for uid in recipients:
-                db.execute("INSERT INTO nt_deliveries(id,telegram_id,kind,subject,campaign_id,status,due_at,created_at,updated_at) "
-                           "VALUES(?,?,'deal','{}',?,'pending',?,?,?)",
-                           (digest('deal:'+draft['id']+':'+str(uid)),uid,draft['id'],now(),now(),now()))
+                for index, _ in enumerate(parts):
+                    db.execute("INSERT INTO nt_deliveries(id,telegram_id,kind,subject,campaign_id,status,due_at,created_at,updated_at) "
+                               "VALUES(?,?,'deal',?,?,'pending',?,?,?)",
+                               (digest('deal:'+draft['id']+':'+str(uid)+(':'+str(index) if draft.get('parts') else '')),
+                                uid,json.dumps(dict(part=index)),draft['id'],now()+index*3,now(),now()))
             db.execute('DELETE FROM metadata WHERE key=?',('nt_draft:'+str(actor),))
         return draft['id']
 
     def campaigns(self,actor):
         self.service.resellers.finance.admin(actor)
         with self.store.connection() as db:
-            rows=db.execute('SELECT * FROM nt_campaigns ORDER BY created_at DESC,id DESC LIMIT 5').fetchall()
+            rows=db.execute('SELECT * FROM nt_campaigns ORDER BY created_at DESC,id DESC LIMIT 20').fetchall()
             result=[]
             for row in rows:
                 counts={r['status']:r['n'] for r in db.execute('SELECT status,COUNT(*) AS n FROM nt_deliveries WHERE campaign_id=? GROUP BY status',(row['id'],)).fetchall()}
@@ -144,6 +153,10 @@ class Notifications:
             if not prefs['deals']:return None
             with self.store.connection() as db:campaign=db.execute('SELECT * FROM nt_campaigns WHERE id=?',(row['campaign_id'],)).fetchone()
             if not campaign or campaign['status']=='cancelled' or uid not in self.eligible(campaign['audience']):return None
+            raw=self.store.metadata('nt_payload:'+campaign['id'])
+            if raw:
+                part=json.loads(raw)[json.loads(row['subject']).get('part',0)]
+                return part,{'inline_keyboard':[[settings]]}
             return campaign['body']+'\n\nYou opted in to deals. Use /stopdeals to unsubscribe.',{'inline_keyboard':[[settings]]}
         if not prefs['alerts']:return None
         subject=json.loads(row['subject']);actual=statuses.get(subject['provider_id'])
@@ -192,6 +205,16 @@ class Notifications:
             try:statuses=self.provider_status([json.loads(r['subject']) for r in rows if r['kind']=='expiry'])
             except Exception:statuses=None
         for row in rows:
+            if row['kind']=='deal':
+                index=json.loads(row['subject']).get('part',0)
+                if index:
+                    previous=digest('deal:'+row['campaign_id']+':'+str(row['telegram_id'])+':'+str(index-1))
+                    with self.store.connection() as db:
+                        prior=db.execute('SELECT status FROM nt_deliveries WHERE id=?',(previous,)).fetchone()
+                        if prior and prior['status']!='sent':
+                            if prior['status'] in ('failed','uncertain','blocked','cancelled'):
+                                db.execute("UPDATE nt_deliveries SET status='cancelled',updated_at=? WHERE id=?",(now(),row['id']))
+                            continue
             last=int(self.store.metadata('nt_last_send:'+str(row['telegram_id'])) or 0)
             if last and now()-last<2:
                 with self.store.connection() as db:db.execute('UPDATE nt_deliveries SET due_at=? WHERE id=?',(last+2,row['id']))
@@ -206,7 +229,12 @@ class Notifications:
             try:
                 message=self._message(row,statuses or {})
                 if message:
-                    self.bot.send(row['telegram_id'],*message)
+                    content,markup=message
+                    if isinstance(content,dict):
+                        method='sendPhoto' if 'photo' in content else 'sendMessage'
+                        self.bot.api(method,dict(chat_id=row['telegram_id'],reply_markup=markup,**content))
+                    else:
+                        self.bot.send(row['telegram_id'],*message,keep=True)
                     self.store.metadata('nt_last_send:'+str(row['telegram_id']),now())
                 else:status='cancelled'
             except Exception as exc:

@@ -7,6 +7,109 @@
  */
 import * as zod from "zod";
 
+export const GetAdminNotificationsResponse = zod.object({
+  items: zod.array(
+    zod.object({
+      id: zod.string(),
+      body: zod.string(),
+      audience: zod.string(),
+      status: zod.string(),
+      createdAt: zod.number().int(),
+      counts: zod.record(zod.string(), zod.number().int()),
+    }),
+  ),
+  telegramEnabled: zod.boolean().optional(),
+  maxCharacters: zod.number().int().optional(),
+});
+
+export const previewAdminNotificationBodyBodyMax = 20000;
+
+export const previewAdminNotificationBodyImageIdDefault = ``;
+
+export const PreviewAdminNotificationBody = zod.object({
+  body: zod.string().max(previewAdminNotificationBodyBodyMax),
+  audience: zod.enum(["retail", "resellers", "all"]),
+  imageId: zod.string().default(previewAdminNotificationBodyImageIdDefault),
+});
+
+export const PreviewAdminNotificationResponse = zod.object({
+  previewId: zod.string(),
+  audience: zod.enum(["retail", "resellers", "all"]),
+  recipients: zod.number().int(),
+  partsPerRecipient: zod.number().int(),
+  expiresAt: zod.number().int(),
+  body: zod.string(),
+  imageId: zod.string(),
+});
+
+export const sendAdminNotificationBodyPreviewIdRegExp = new RegExp(
+  "^[a-f0-9]{32}$",
+);
+
+export const SendAdminNotificationBody = zod.object({
+  previewId: zod.string().regex(sendAdminNotificationBodyPreviewIdRegExp),
+});
+
+export const SendAdminNotificationResponse = zod.object({
+  campaignId: zod.string(),
+  items: zod.array(
+    zod.object({
+      id: zod.string(),
+      body: zod.string(),
+      audience: zod.string(),
+      status: zod.string(),
+      createdAt: zod.number().int(),
+      counts: zod.record(zod.string(), zod.number().int()),
+    }),
+  ),
+});
+
+export const cancelAdminNotificationPathCampaignIdRegExp = new RegExp(
+  "^[a-f0-9]{16,32}$",
+);
+
+export const CancelAdminNotificationParams = zod.object({
+  campaignId: zod.coerce
+    .string()
+    .regex(cancelAdminNotificationPathCampaignIdRegExp),
+});
+
+export const CancelAdminNotificationResponse = zod.object({
+  items: zod.array(
+    zod.object({
+      id: zod.string(),
+      body: zod.string(),
+      audience: zod.string(),
+      status: zod.string(),
+      createdAt: zod.number().int(),
+      counts: zod.record(zod.string(), zod.number().int()),
+    }),
+  ),
+  telegramEnabled: zod.boolean().optional(),
+  maxCharacters: zod.number().int().optional(),
+});
+
+export const requestAdminNotificationImageBodySizeMax = 8388608;
+
+export const RequestAdminNotificationImageBody = zod.object({
+  size: zod.number().int().min(1).max(requestAdminNotificationImageBodySizeMax),
+  contentType: zod.enum(["image/jpeg", "image/png"]),
+});
+
+export const RequestAdminNotificationImageResponse = zod.object({
+  imageId: zod.string(),
+  uploadURL: zod.string(),
+});
+
+export const CompleteAdminNotificationImageParams = zod.object({
+  imageId: zod.coerce.string(),
+});
+
+export const CompleteAdminNotificationImageResponse = zod.object({
+  imageId: zod.string(),
+  url: zod.string(),
+});
+
 export const GetCurrentAuthUserResponse = zod.object({
   user: zod.union([
     zod.object({

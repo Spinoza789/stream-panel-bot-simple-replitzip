@@ -59,6 +59,48 @@ class AdminWebTests(unittest.TestCase):
         self.assertEqual(result.status_code, 200)
         return result.json['nonce']
 
+    def test_announcement_preview_confirmation_and_actor_isolation(self):
+        from streambot.notifications import Notifications
+        from types import SimpleNamespace
+        n=Notifications(SimpleNamespace(service=self.service,store=self.store))
+        n.preference(42,'deals',1)
+        n.preference(43,'deals',0)
+        self.service.resellers.finance.account_status(self.actor,44,'active','Notification fixture')
+        n.preference(44,'deals',1)
+        text='Long announcement \U0001f389\n'*500
+        preview=self.call('/notifications/preview',{'body':text,'audience':'retail'})
+        self.assertEqual(preview.status_code,200,preview.json)
+        draft=preview.json
+        self.assertEqual(draft['recipients'],1)
+        self.assertGreater(draft['partsPerRecipient'],1)
+        self.assertEqual(self.call('/notifications').json['items'],[])
+        bad=self.call('/notifications/send',{'previewId':'0'*32})
+        self.assertEqual(bad.status_code,400)
+        other='local:another_owner:'+'2'*64
+        self.assertEqual(self.call('/notifications/send',{'previewId':draft['previewId']},actor=other).status_code,400)
+        sent=self.call('/notifications/send',{'previewId':draft['previewId']})
+        self.assertEqual(sent.status_code,200,sent.json)
+        self.assertEqual(sent.json['campaignId'],draft['previewId'])
+        self.assertEqual(self.call('/notifications/send',{'previewId':draft['previewId']}).status_code,200)
+        with self.store.connection() as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM nt_campaigns').fetchone()[0],1)
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM nt_deliveries').fetchone()[0],draft['partsPerRecipient'])
+        cancelled=self.call('/notifications/'+draft['previewId']+'/cancel',{})
+        self.assertEqual(cancelled.status_code,200)
+        self.assertEqual(cancelled.json['items'][0]['status'],'cancelled')
+        self.assertEqual(cancelled.json['items'][0]['counts'],{'cancelled':draft['partsPerRecipient']})
+        resellers=self.call('/notifications/preview',{'body':'For resellers','audience':'resellers'}).json
+        self.assertEqual(resellers['recipients'],1)
+        both=self.call('/notifications/preview',{'body':'For both','audience':'all'}).json
+        self.assertEqual(both['recipients'],2)
+
+    def test_announcement_invalid_preview_and_expiry(self):
+        for payload in ({'body':'','audience':'all'},{'body':'x'*20001,'audience':'all'},
+                        {'body':'hello','audience':'invalid'},{'body':'hello','audience':'all','imageId':'bad'}):
+            self.assertEqual(self.call('/notifications/preview',payload).status_code,400)
+        draft=self.call('/notifications/preview',{'body':'hello','audience':'all'}).json
+        self.assertEqual(self.call('/notifications/send',{'previewId':draft['previewId']}).status_code,400)
+
     def test_owner_manages_resellers_reports_and_rate_card_through_the_bridge(self):
         finance = self.service.resellers.finance
         finance.register(777, 'shop_one'); finance.account_status(self.actor, 777, 'active', 'Approved from the website')

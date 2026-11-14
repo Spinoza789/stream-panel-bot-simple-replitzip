@@ -16,6 +16,7 @@ import ResellerDetailPage from '@/pages/reseller-detail';
 import LogsPage from '@/pages/logs';
 import ReportsPage from '@/pages/reports';
 import TicketsPage from '@/pages/tickets';
+import NotificationsPage from '@/pages/notifications';
 import { SetupPage, SignInPage, SignUpRedirect } from '@/pages/auth';
 import { Bar, Logo } from '@/components/admin/bits';
 import { AuthProvider, useAuth } from '@/lib/auth';
@@ -76,6 +77,7 @@ function Routes() {
         <Route path="/reports"><Protected><ReportsPage /></Protected></Route>
         <Route path="/logs"><Protected><LogsPage /></Protected></Route>
         <Route path="/tickets"><Protected><TicketsPage /></Protected></Route>
+        <Route path="/notifications"><Protected><NotificationsPage /></Protected></Route>
         <Route path="/settings"><Protected><SettingsPage /></Protected></Route>
         <Route component={NotFound} />
       </Switch>

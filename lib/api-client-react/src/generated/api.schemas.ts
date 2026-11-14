@@ -5,6 +5,95 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
+export type NotificationDraftInputAudience =
+  (typeof NotificationDraftInputAudience)[keyof typeof NotificationDraftInputAudience];
+
+export const NotificationDraftInputAudience = {
+  retail: "retail",
+  resellers: "resellers",
+  all: "all",
+} as const;
+
+export interface NotificationDraftInput {
+  /** @maxLength 20000 */
+  body: string;
+  audience: NotificationDraftInputAudience;
+  imageId?: string;
+}
+
+export interface NotificationConfirmation {
+  /** @pattern ^[a-f0-9]{32}$ */
+  previewId: string;
+}
+
+export type NotificationPreviewAudience =
+  (typeof NotificationPreviewAudience)[keyof typeof NotificationPreviewAudience];
+
+export const NotificationPreviewAudience = {
+  retail: "retail",
+  resellers: "resellers",
+  all: "all",
+} as const;
+
+export interface NotificationPreview {
+  previewId: string;
+  audience: NotificationPreviewAudience;
+  recipients: number;
+  partsPerRecipient: number;
+  expiresAt: number;
+  body: string;
+  imageId: string;
+}
+
+export type NotificationCampaignCounts = { [key: string]: number };
+
+export interface NotificationCampaign {
+  id: string;
+  body: string;
+  audience: string;
+  status: string;
+  createdAt: number;
+  counts: NotificationCampaignCounts;
+}
+
+export interface NotificationCampaignList {
+  items: NotificationCampaign[];
+  telegramEnabled?: boolean;
+  maxCharacters?: number;
+}
+
+export interface NotificationSendResult {
+  campaignId: string;
+  items: NotificationCampaign[];
+}
+
+export type NotificationImageInputContentType =
+  (typeof NotificationImageInputContentType)[keyof typeof NotificationImageInputContentType];
+
+export const NotificationImageInputContentType = {
+  "image/jpeg": "image/jpeg",
+  "image/png": "image/png",
+} as const;
+
+export interface NotificationImageInput {
+  /**
+   * @minimum 1
+   * @maximum 8388608
+   */
+  size: number;
+  contentType: NotificationImageInputContentType;
+}
+
+export interface NotificationImageUpload {
+  imageId: string;
+  uploadURL: string;
+}
+
+export interface NotificationImageReady {
+  imageId: string;
+  url: string;
+}
+
 export interface AuthUser {
   id: string;
   /** @nullable */

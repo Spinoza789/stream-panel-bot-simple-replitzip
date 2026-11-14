@@ -9,3 +9,4 @@
 - [Reseller duration rule](reseller-duration-rule.md) — user confirmed that the provider's 12-month term means 12 calendar months, not a fixed 365 days.
 - [Reseller credit policy](reseller-credit-policy.md) — credits accumulate without expiry; balance corrections retain financial history.
 - [Generated source formatting](openapi-formatting.md) — code generation must include formatting because whitespace validation applies to generated files too.
+- [App Storage project discovery](app-storage-project-discovery.md) — bucket-scoped Google Storage calls through the Replit sidecar need an explicit nonempty project ID.

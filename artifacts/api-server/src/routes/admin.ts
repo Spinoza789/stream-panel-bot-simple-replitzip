@@ -14,6 +14,12 @@ import {
 } from "@workspace/api-zod";
 import { authConfigured, sessionActor, ownerState, requireOwner } from "../lib/admin-auth";
 import { adminRequest } from "../lib/python-bridge";
+import {
+  GetAdminNotificationsResponse, PreviewAdminNotificationBody, PreviewAdminNotificationResponse,
+  SendAdminNotificationBody, SendAdminNotificationResponse, CancelAdminNotificationResponse,
+  RequestAdminNotificationImageBody,
+} from "@workspace/api-zod";
+import { requestNotificationUpload, completeNotificationUpload, requireNotificationImage } from "../lib/notification-images";
 
 const router: IRouter = Router();
 router.use((_req, res, next) => {
@@ -156,6 +162,30 @@ router.use(async (req, res) => {
       const parsed = UpdateAdminFaqBody.safeParse(req.body);
       if (!parsed.success) { res.status(400).json({ error: "Each FAQ entry needs a question (up to 120 characters) and an answer (up to 1500)." }); return; }
       target = "/faq"; schema = GetAdminFaqResponse; body = parsed.data;
+    } else if (req.method === "GET" && req.path === "/notifications") {
+      target = req.path; schema = GetAdminNotificationsResponse;
+    } else if (req.method === "POST" && req.path === "/notifications/images/upload") {
+      const parsed = RequestAdminNotificationImageBody.safeParse(req.body);
+      if (!parsed.success) { res.status(400).json({ error: "Choose a JPEG or PNG up to 8 MB." }); return; }
+      res.json(await requestNotificationUpload(res.locals.adminActor)); return;
+    } else if (req.method === "POST" && /^\/notifications\/images\/[^/]+\/complete$/.test(req.path)) {
+      try { res.json(await completeNotificationUpload(res.locals.adminActor, req.path.split("/")[3])); }
+      catch { res.status(400).json({ error: "Image could not be verified. Upload a JPEG or PNG up to 8 MB again." }); }
+      return;
+    } else if (req.method === "POST" && req.path === "/notifications/preview") {
+      const parsed = PreviewAdminNotificationBody.safeParse(req.body);
+      if (!parsed.success) { res.status(400).json({ error: "Choose an audience and a message up to 20,000 characters." }); return; }
+      if (parsed.data.imageId) {
+        try { await requireNotificationImage(parsed.data.imageId); }
+        catch { res.status(400).json({ error: "Finish uploading the image before previewing." }); return; }
+      }
+      target = req.path; schema = PreviewAdminNotificationResponse; body = parsed.data;
+    } else if (req.method === "POST" && req.path === "/notifications/send") {
+      const parsed = SendAdminNotificationBody.safeParse(req.body);
+      if (!parsed.success) { res.status(400).json({ error: "Preview the announcement first." }); return; }
+      target = req.path; schema = SendAdminNotificationResponse; body = parsed.data;
+    } else if (req.method === "POST" && /^\/notifications\/[a-f0-9]{16,32}\/cancel$/.test(req.path)) {
+      target = req.path; schema = CancelAdminNotificationResponse;
     } else if (req.method === "GET" && req.path === "/ratecard") {
       target = "/ratecard"; schema = GetAdminRateCardResponse;
     } else if (req.method === "POST" && req.path === "/ratecard") {

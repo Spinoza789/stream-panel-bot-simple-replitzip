@@ -48,6 +48,14 @@ import type {
   ListAdminSubscriptionGroupsParams,
   ListAdminSubscriptionsParams,
   ListAdminTicketsParams,
+  NotificationCampaignList,
+  NotificationConfirmation,
+  NotificationDraftInput,
+  NotificationImageInput,
+  NotificationImageReady,
+  NotificationImageUpload,
+  NotificationPreview,
+  NotificationSendResult,
   PasswordAccount,
   PasswordAccountInput,
   PasswordAuthStatus,
@@ -101,6 +109,693 @@ const withQueryKey = <T extends object, K>(
     });
   }
   return result;
+};
+
+export const getGetAdminNotificationsUrl = () => {
+  return `/api/admin/notifications`;
+};
+
+export const getAdminNotifications = async (
+  options?: Parameters<typeof customFetch>[1],
+): Promise<NotificationCampaignList> => {
+  return customFetch<NotificationCampaignList>(getGetAdminNotificationsUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetAdminNotificationsQueryKey = () => {
+  return [`/api/admin/notifications`] as const;
+};
+
+export const getGetAdminNotificationsQueryOptions = <
+  TData = Awaited<ReturnType<typeof getAdminNotifications>>,
+  TError = ErrorType<unknown>,
+>(options?: {
+  query?: Partial<
+    UseQueryOptions<
+      Awaited<ReturnType<typeof getAdminNotifications>>,
+      TError,
+      TData
+    >
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getGetAdminNotificationsQueryKey();
+
+  const queryFn: QueryFunction<
+    Awaited<ReturnType<typeof getAdminNotifications>>
+  > = ({ signal }) => getAdminNotifications({ signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof getAdminNotifications>>,
+    TError,
+    TData
+  > & { queryKey: DataTag<QueryKey, TData, TError> };
+};
+
+export type GetAdminNotificationsQueryResult = NonNullable<
+  Awaited<ReturnType<typeof getAdminNotifications>>
+>;
+export type GetAdminNotificationsQueryError = ErrorType<unknown>;
+
+export function useGetAdminNotifications<
+  TData = Awaited<ReturnType<typeof getAdminNotifications>>,
+  TError = ErrorType<unknown>,
+>(
+  options: {
+    query: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof getAdminNotifications>>,
+        TError,
+        TData
+      >
+    > &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAdminNotifications>>,
+          TError,
+          Awaited<ReturnType<typeof getAdminNotifications>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & {
+  queryKey: DataTag<QueryKey, TData, TError>;
+};
+export function useGetAdminNotifications<
+  TData = Awaited<ReturnType<typeof getAdminNotifications>>,
+  TError = ErrorType<unknown>,
+>(
+  options?: {
+    query?: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof getAdminNotifications>>,
+        TError,
+        TData
+      >
+    > &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAdminNotifications>>,
+          TError,
+          Awaited<ReturnType<typeof getAdminNotifications>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & {
+  queryKey: DataTag<QueryKey, TData, TError>;
+};
+export function useGetAdminNotifications<
+  TData = Awaited<ReturnType<typeof getAdminNotifications>>,
+  TError = ErrorType<unknown>,
+>(
+  options?: {
+    query?: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof getAdminNotifications>>,
+        TError,
+        TData
+      >
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & {
+  queryKey: DataTag<QueryKey, TData, TError>;
+};
+
+export function useGetAdminNotifications<
+  TData = Awaited<ReturnType<typeof getAdminNotifications>>,
+  TError = ErrorType<unknown>,
+>(
+  options?: {
+    query?: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof getAdminNotifications>>,
+        TError,
+        TData
+      >
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & {
+  queryKey: DataTag<QueryKey, TData, TError>;
+} {
+  const queryOptions = getGetAdminNotificationsQueryOptions(options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<
+    TData,
+    TError
+  > & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export const getPreviewAdminNotificationUrl = () => {
+  return `/api/admin/notifications/preview`;
+};
+
+export const previewAdminNotification = async (
+  notificationDraftInput: NotificationDraftInput,
+  options?: Parameters<typeof customFetch>[1],
+): Promise<NotificationPreview> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<
+      string | readonly string[] | undefined
+    >(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return customFetch<NotificationPreview>(getPreviewAdminNotificationUrl(), {
+    ...options,
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...getHeaders(options?.headers),
+    },
+    body: JSON.stringify(notificationDraftInput),
+  });
+};
+
+export const getPreviewAdminNotificationMutationKey = () =>
+  ["previewAdminNotification"] as const;
+
+export const getPreviewAdminNotificationMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof previewAdminNotification>>,
+    TError,
+    PreviewAdminNotificationMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof previewAdminNotification>>,
+  TError,
+  PreviewAdminNotificationMutationVariables,
+  TContext
+> => {
+  const mutationKey = getPreviewAdminNotificationMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof previewAdminNotification>>,
+    PreviewAdminNotificationMutationVariables
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return previewAdminNotification(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type PreviewAdminNotificationMutationResult = NonNullable<
+  Awaited<ReturnType<typeof previewAdminNotification>>
+>;
+export type PreviewAdminNotificationMutationBody =
+  BodyType<NotificationDraftInput>;
+export type PreviewAdminNotificationMutationError = ErrorType<unknown>;
+export type PreviewAdminNotificationMutationVariables = {
+  data: BodyType<NotificationDraftInput>;
+};
+
+export const usePreviewAdminNotification = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof previewAdminNotification>>,
+      TError,
+      PreviewAdminNotificationMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof previewAdminNotification>>,
+  TError,
+  PreviewAdminNotificationMutationVariables,
+  TContext
+> => {
+  return useMutation(
+    getPreviewAdminNotificationMutationOptions(options),
+    queryClient,
+  );
+};
+
+export const getSendAdminNotificationUrl = () => {
+  return `/api/admin/notifications/send`;
+};
+
+export const sendAdminNotification = async (
+  notificationConfirmation: NotificationConfirmation,
+  options?: Parameters<typeof customFetch>[1],
+): Promise<NotificationSendResult> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<
+      string | readonly string[] | undefined
+    >(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return customFetch<NotificationSendResult>(getSendAdminNotificationUrl(), {
+    ...options,
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...getHeaders(options?.headers),
+    },
+    body: JSON.stringify(notificationConfirmation),
+  });
+};
+
+export const getSendAdminNotificationMutationKey = () =>
+  ["sendAdminNotification"] as const;
+
+export const getSendAdminNotificationMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof sendAdminNotification>>,
+    TError,
+    SendAdminNotificationMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof sendAdminNotification>>,
+  TError,
+  SendAdminNotificationMutationVariables,
+  TContext
+> => {
+  const mutationKey = getSendAdminNotificationMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof sendAdminNotification>>,
+    SendAdminNotificationMutationVariables
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return sendAdminNotification(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type SendAdminNotificationMutationResult = NonNullable<
+  Awaited<ReturnType<typeof sendAdminNotification>>
+>;
+export type SendAdminNotificationMutationBody =
+  BodyType<NotificationConfirmation>;
+export type SendAdminNotificationMutationError = ErrorType<unknown>;
+export type SendAdminNotificationMutationVariables = {
+  data: BodyType<NotificationConfirmation>;
+};
+
+export const useSendAdminNotification = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof sendAdminNotification>>,
+      TError,
+      SendAdminNotificationMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof sendAdminNotification>>,
+  TError,
+  SendAdminNotificationMutationVariables,
+  TContext
+> => {
+  return useMutation(
+    getSendAdminNotificationMutationOptions(options),
+    queryClient,
+  );
+};
+
+export const getCancelAdminNotificationUrl = (campaignId: string) => {
+  return `/api/admin/notifications/${campaignId}/cancel`;
+};
+
+export const cancelAdminNotification = async (
+  campaignId: string,
+  options?: Parameters<typeof customFetch>[1],
+): Promise<NotificationCampaignList> => {
+  return customFetch<NotificationCampaignList>(
+    getCancelAdminNotificationUrl(campaignId),
+    {
+      ...options,
+      method: "POST",
+    },
+  );
+};
+
+export const getCancelAdminNotificationMutationKey = () =>
+  ["cancelAdminNotification"] as const;
+
+export const getCancelAdminNotificationMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof cancelAdminNotification>>,
+    TError,
+    CancelAdminNotificationMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof cancelAdminNotification>>,
+  TError,
+  CancelAdminNotificationMutationVariables,
+  TContext
+> => {
+  const mutationKey = getCancelAdminNotificationMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof cancelAdminNotification>>,
+    CancelAdminNotificationMutationVariables
+  > = (props) => {
+    const { campaignId } = props ?? {};
+
+    return cancelAdminNotification(campaignId, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type CancelAdminNotificationMutationResult = NonNullable<
+  Awaited<ReturnType<typeof cancelAdminNotification>>
+>;
+
+export type CancelAdminNotificationMutationError = ErrorType<unknown>;
+export type CancelAdminNotificationMutationVariables = { campaignId: string };
+
+export const useCancelAdminNotification = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof cancelAdminNotification>>,
+      TError,
+      CancelAdminNotificationMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof cancelAdminNotification>>,
+  TError,
+  CancelAdminNotificationMutationVariables,
+  TContext
+> => {
+  return useMutation(
+    getCancelAdminNotificationMutationOptions(options),
+    queryClient,
+  );
+};
+
+export const getRequestAdminNotificationImageUrl = () => {
+  return `/api/admin/notifications/images/upload`;
+};
+
+export const requestAdminNotificationImage = async (
+  notificationImageInput: NotificationImageInput,
+  options?: Parameters<typeof customFetch>[1],
+): Promise<NotificationImageUpload> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<
+      string | readonly string[] | undefined
+    >(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return customFetch<NotificationImageUpload>(
+    getRequestAdminNotificationImageUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...getHeaders(options?.headers),
+      },
+      body: JSON.stringify(notificationImageInput),
+    },
+  );
+};
+
+export const getRequestAdminNotificationImageMutationKey = () =>
+  ["requestAdminNotificationImage"] as const;
+
+export const getRequestAdminNotificationImageMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof requestAdminNotificationImage>>,
+    TError,
+    RequestAdminNotificationImageMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof requestAdminNotificationImage>>,
+  TError,
+  RequestAdminNotificationImageMutationVariables,
+  TContext
+> => {
+  const mutationKey = getRequestAdminNotificationImageMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof requestAdminNotificationImage>>,
+    RequestAdminNotificationImageMutationVariables
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return requestAdminNotificationImage(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type RequestAdminNotificationImageMutationResult = NonNullable<
+  Awaited<ReturnType<typeof requestAdminNotificationImage>>
+>;
+export type RequestAdminNotificationImageMutationBody =
+  BodyType<NotificationImageInput>;
+export type RequestAdminNotificationImageMutationError = ErrorType<unknown>;
+export type RequestAdminNotificationImageMutationVariables = {
+  data: BodyType<NotificationImageInput>;
+};
+
+export const useRequestAdminNotificationImage = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof requestAdminNotificationImage>>,
+      TError,
+      RequestAdminNotificationImageMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof requestAdminNotificationImage>>,
+  TError,
+  RequestAdminNotificationImageMutationVariables,
+  TContext
+> => {
+  return useMutation(
+    getRequestAdminNotificationImageMutationOptions(options),
+    queryClient,
+  );
+};
+
+export const getCompleteAdminNotificationImageUrl = (imageId: string) => {
+  return `/api/admin/notifications/images/${imageId}/complete`;
+};
+
+export const completeAdminNotificationImage = async (
+  imageId: string,
+  options?: Parameters<typeof customFetch>[1],
+): Promise<NotificationImageReady> => {
+  return customFetch<NotificationImageReady>(
+    getCompleteAdminNotificationImageUrl(imageId),
+    {
+      ...options,
+      method: "POST",
+    },
+  );
+};
+
+export const getCompleteAdminNotificationImageMutationKey = () =>
+  ["completeAdminNotificationImage"] as const;
+
+export const getCompleteAdminNotificationImageMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof completeAdminNotificationImage>>,
+    TError,
+    CompleteAdminNotificationImageMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof completeAdminNotificationImage>>,
+  TError,
+  CompleteAdminNotificationImageMutationVariables,
+  TContext
+> => {
+  const mutationKey = getCompleteAdminNotificationImageMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof completeAdminNotificationImage>>,
+    CompleteAdminNotificationImageMutationVariables
+  > = (props) => {
+    const { imageId } = props ?? {};
+
+    return completeAdminNotificationImage(imageId, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type CompleteAdminNotificationImageMutationResult = NonNullable<
+  Awaited<ReturnType<typeof completeAdminNotificationImage>>
+>;
+
+export type CompleteAdminNotificationImageMutationError = ErrorType<unknown>;
+export type CompleteAdminNotificationImageMutationVariables = {
+  imageId: string;
+};
+
+export const useCompleteAdminNotificationImage = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof completeAdminNotificationImage>>,
+      TError,
+      CompleteAdminNotificationImageMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof completeAdminNotificationImage>>,
+  TError,
+  CompleteAdminNotificationImageMutationVariables,
+  TContext
+> => {
+  return useMutation(
+    getCompleteAdminNotificationImageMutationOptions(options),
+    queryClient,
+  );
 };
 
 export const getGetCurrentAuthUserUrl = () => {
