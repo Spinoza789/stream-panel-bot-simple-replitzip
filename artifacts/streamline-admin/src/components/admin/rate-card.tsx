@@ -23,8 +23,25 @@ export function RateCardPanel() {
   const value = (key: string, fallback: number | string) => (key in draft ? draft[key] : String(fallback));
   const save = (category: "package" | "package_add" | "package_delete" | "plan" | "cost" | "trials", values: (string | number | boolean)[]) => {
     if (reason.trim().length < 3) { toast({ title: "Give a reason first", description: "A short note goes into the audit log with every price change.", variant: "destructive" }); return; }
+    const savedKeys = category === "plan" ? [`pl-price-${values[0]}`, `pl-active-${values[0]}`]
+      : category === "package" || category === "package_delete" ? [`p-price-${values[0]}`, `p-credits-${values[0]}`, `p-active-${values[0]}`]
+      : category === "package_add" ? ["np-price", "np-credits"]
+      : category === "cost" ? [`c-${values[0]}-${values[1]}`] : [];
+    const submittedDraft = { ...draft };
+    const submittedLimits = limits;
     upd.mutate({ data: { category, values, reason: reason.trim() } }, {
-      onSuccess: (card: AdminRateCard) => { qc.setQueryData(getGetAdminRateCardQueryKey(), card); setDraft({}); setLimits(null); toast({ title: "Rate card updated" }); },
+      onSuccess: (card: AdminRateCard) => {
+        qc.setQueryData(getGetAdminRateCardQueryKey(), card);
+        setDraft((current) => {
+          const next = { ...current };
+          for (const key of savedKeys) {
+            if (current[key] === submittedDraft[key]) delete next[key];
+          }
+          return next;
+        });
+        if (category === "trials") setLimits((current) => current === submittedLimits ? null : current);
+        toast({ title: "Saved this change", description: "Other edited rows are still unsaved. Use Save beside each row." });
+      },
       onError: (e) => toast({ title: "Not saved", description: errorMessage(e), variant: "destructive" }),
     });
   };
@@ -48,6 +65,7 @@ export function RateCardPanel() {
           <div>
             <h3 className="mb-1 font-semibold">Subscription prices</h3>
             <p className="mb-2 text-xs text-muted-foreground">What customers pay in the bot and on the website, in pounds. Hidden plans disappear from the menus; existing customers are not affected.</p>
+            <p className="mb-2 text-xs text-muted-foreground">Save each edited row separately. Saving one row keeps your other unsaved edits.</p>
             <div className="overflow-x-auto">
               <table className="w-full min-w-[520px]">
                 <thead><tr className="text-left text-xs text-muted-foreground"><th className="py-1 pr-2 font-medium">Plan</th><th className="py-1 pr-2 font-medium">Devices</th><th className="py-1 pr-2 font-medium">Price (£)</th><th className="py-1 pr-2 font-medium">Per month</th><th className="py-1 pr-2 font-medium">On sale</th><th /></tr></thead>

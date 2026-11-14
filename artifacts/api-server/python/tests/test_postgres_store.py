@@ -194,6 +194,16 @@ class PostgresIntegrationTests(unittest.TestCase):
         self.assertIsInstance(row['credits_bought'], int)
         self.assertEqual(finance.summary(actor, prefix, 2), [])
 
+    def test_twelve_month_prices_survive_another_save_and_restart(self):
+        actor = 'replit:pricing_test:' + '1' * 64
+        self.service.pricing.set_plan(actor, 'month-12', '45.00', True, 'Price regression')
+        self.service.pricing.set_plan(actor, 'month-12-2', '55.00', True, 'Price regression')
+        self.assertEqual(self.service.pricing.plan('month-12')['gbp_price'], '45.00')
+        config = load_config(env={'APP_MODE': 'demo'})
+        restarted = CheckoutService(config, self.store, self.verifier, self.panel, rates=Rates(demo=True))
+        self.assertEqual(restarted.pricing.plan('month-12')['gbp_price'], '45.00')
+        self.assertEqual(restarted.pricing.plan('month-12-2')['gbp_price'], '55.00')
+
     def test_reseller_ticket_list_counts_on_postgres(self):
         from streambot.web import create_app
 
