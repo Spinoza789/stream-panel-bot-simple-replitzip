@@ -7,12 +7,14 @@
  */
 import type { NotificationDraftInputAudience } from "./notificationDraftInputAudience";
 import type { NotificationSubscriptionFilter } from "./notificationSubscriptionFilter";
+import type { NotificationSubscriptionGroups } from "./notificationSubscriptionGroups";
 
 export interface NotificationDraftInput {
   /** @maxLength 20000 */
   body: string;
   audience: NotificationDraftInputAudience;
   subscriptionFilter?: NotificationSubscriptionFilter;
+  subscriptionGroups?: NotificationSubscriptionGroups;
   imageId?: string;
   /**
    * @maxItems 100

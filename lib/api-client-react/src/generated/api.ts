@@ -48,6 +48,7 @@ import type {
   ListAdminSubscriptionGroupsParams,
   ListAdminSubscriptionsParams,
   ListAdminTicketsParams,
+  NotificationActionInput,
   NotificationCampaignList,
   NotificationConfirmation,
   NotificationDraftInput,
@@ -687,13 +688,40 @@ export const getCancelAdminNotificationUrl = (campaignId: string) => {
 
 export const cancelAdminNotification = async (
   campaignId: string,
+  notificationActionInput: NotificationActionInput,
   options?: Parameters<typeof customFetch>[1],
 ): Promise<NotificationCampaignList> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<
+      string | readonly string[] | undefined
+    >(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
   return customFetch<NotificationCampaignList>(
     getCancelAdminNotificationUrl(campaignId),
     {
       ...options,
       method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...getHeaders(options?.headers),
+      },
+      body: JSON.stringify(notificationActionInput),
     },
   );
 };
@@ -731,9 +759,9 @@ export const getCancelAdminNotificationMutationOptions = <
     Awaited<ReturnType<typeof cancelAdminNotification>>,
     CancelAdminNotificationMutationVariables
   > = (props) => {
-    const { campaignId } = props ?? {};
+    const { campaignId, data } = props ?? {};
 
-    return cancelAdminNotification(campaignId, requestOptions);
+    return cancelAdminNotification(campaignId, data, requestOptions);
   };
 
   return { mutationFn, ...mutationOptions };
@@ -742,9 +770,13 @@ export const getCancelAdminNotificationMutationOptions = <
 export type CancelAdminNotificationMutationResult = NonNullable<
   Awaited<ReturnType<typeof cancelAdminNotification>>
 >;
-
+export type CancelAdminNotificationMutationBody =
+  BodyType<NotificationActionInput>;
 export type CancelAdminNotificationMutationError = ErrorType<unknown>;
-export type CancelAdminNotificationMutationVariables = { campaignId: string };
+export type CancelAdminNotificationMutationVariables = {
+  campaignId: string;
+  data: BodyType<NotificationActionInput>;
+};
 
 export const useCancelAdminNotification = <
   TError = ErrorType<unknown>,
@@ -898,13 +930,40 @@ export const getCompleteAdminNotificationImageUrl = (imageId: string) => {
 
 export const completeAdminNotificationImage = async (
   imageId: string,
+  notificationActionInput: NotificationActionInput,
   options?: Parameters<typeof customFetch>[1],
 ): Promise<NotificationImageReady> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<
+      string | readonly string[] | undefined
+    >(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
   return customFetch<NotificationImageReady>(
     getCompleteAdminNotificationImageUrl(imageId),
     {
       ...options,
       method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...getHeaders(options?.headers),
+      },
+      body: JSON.stringify(notificationActionInput),
     },
   );
 };
@@ -942,9 +1001,9 @@ export const getCompleteAdminNotificationImageMutationOptions = <
     Awaited<ReturnType<typeof completeAdminNotificationImage>>,
     CompleteAdminNotificationImageMutationVariables
   > = (props) => {
-    const { imageId } = props ?? {};
+    const { imageId, data } = props ?? {};
 
-    return completeAdminNotificationImage(imageId, requestOptions);
+    return completeAdminNotificationImage(imageId, data, requestOptions);
   };
 
   return { mutationFn, ...mutationOptions };
@@ -953,10 +1012,12 @@ export const getCompleteAdminNotificationImageMutationOptions = <
 export type CompleteAdminNotificationImageMutationResult = NonNullable<
   Awaited<ReturnType<typeof completeAdminNotificationImage>>
 >;
-
+export type CompleteAdminNotificationImageMutationBody =
+  BodyType<NotificationActionInput>;
 export type CompleteAdminNotificationImageMutationError = ErrorType<unknown>;
 export type CompleteAdminNotificationImageMutationVariables = {
   imageId: string;
+  data: BodyType<NotificationActionInput>;
 };
 
 export const useCompleteAdminNotificationImage = <

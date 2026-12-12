@@ -170,6 +170,7 @@ router.use(async (req, res) => {
       if (!parsed.success) { res.status(400).json({ error: "Invalid recipient search." }); return; }
       const params = new URLSearchParams({ q: parsed.data.q || "", page: String(parsed.data.page || 0) });
       if (parsed.data.subscriptionFilter) params.set("subscriptionFilter", parsed.data.subscriptionFilter);
+      if (parsed.data.subscriptionGroups) params.set("subscriptionGroups", parsed.data.subscriptionGroups);
       target = req.path + "?" + params; schema = SearchAdminNotificationRecipientsResponse;
     } else if (req.method === "POST" && req.path === "/notifications/images/upload") {
       const parsed = RequestAdminNotificationImageBody.safeParse(req.body);

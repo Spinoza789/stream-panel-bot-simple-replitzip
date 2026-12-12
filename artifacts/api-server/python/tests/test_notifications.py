@@ -324,6 +324,13 @@ class NotificationScenarios:
         self.assertEqual(self.n.subscription_users('paid'),{71,75,42})
         self.assertEqual(self.n.subscription_users('trial'),{72,43,45})
         self.assertEqual(self.n.subscription_users('expired'),{73,74,44})
+        self.assertEqual(self.n.subscription_users(['expired_paid']),{73,44})
+        self.assertEqual(self.n.subscription_users(['expired_trial']),{74})
+        self.assertEqual(self.n.subscription_users(['paid','expired_trial']),{71,75,42,74})
+        self.assertEqual(self.n.subscription_users(['paid','trial','expired_paid','expired_trial']),
+                         {71,72,73,74,75,42,43,44,45})
+        self.assertEqual(self.n.eligible('retail',require_opt_in=False,subscription_groups=['trial','expired_trial']),[72,74])
+        self.assertEqual(self.n.eligible('resellers',require_opt_in=False,subscription_groups=['paid','expired_paid']),[42,44])
         self.assertEqual(self.n.eligible('retail',require_opt_in=False,subscription_filter='paid'),[71,75])
         self.assertEqual(self.n.eligible('resellers',require_opt_in=False,subscription_filter='trial'),[43,45])
         self.assertEqual(self.n.eligible('specific',[71,72,73],require_opt_in=False,subscription_filter='expired'),[73])
@@ -350,6 +357,27 @@ class NotificationScenarios:
         self.assertEqual(self.sent,[])
         self.assertEqual(self.deliveries()[0]['status'],'cancelled')
         self.assertNotIn(73,{d['telegram_id'] for d in self.deliveries()})
+
+    def test_subscription_groups_are_rechecked_without_expanding_the_preview(self):
+        for uid,kind in ((71,'trial'),(72,'paid'),(73,'trial'),(74,'paid')):
+            self.n.contact(uid)
+            self.retail_subscription(uid,kind,self.clock-3600)
+        # A renewal after preview removes this customer before queuing.
+        self.retail_subscription(71,'paid',self.clock+3600,linked=True)
+        draft=dict(id='expired-groups',body='Renewal notice',audience='all',
+                   recipients=[71,72,73],expires=self.clock+900,admin_notice=True,
+                   subscriptionGroups=['expired_paid','expired_trial'],parts=[dict(text='Renewal notice')])
+        self.n.queue_campaign(9001,draft)
+        self.assertEqual({d['telegram_id'] for d in self.deliveries()},{72,73})
+        self.assertEqual(json.loads(self.store.metadata('nt_subscription_groups:expired-groups')),
+                         ['expired_paid','expired_trial'])
+        # A later renewal removes this customer at delivery, too. The eligible
+        # customer 74 was absent from the preview and must never be added.
+        self.retail_subscription(72,'paid',self.clock+3600,linked=True)
+        self.n.tick()
+        self.assertEqual([message['chat_id'] for message in self.sent],[73])
+        self.assertEqual({d['telegram_id']:d['status'] for d in self.deliveries()},
+                         {72:'cancelled',73:'sent'})
 
 
 class SQLiteNotificationTests(NotificationScenarios,unittest.TestCase):

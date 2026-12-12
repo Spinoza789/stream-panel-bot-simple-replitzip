@@ -27,6 +27,11 @@ export const searchAdminNotificationRecipientsQueryQMax = 80;
 export const searchAdminNotificationRecipientsQueryPageMin = 0;
 export const searchAdminNotificationRecipientsQueryPageMax = 10000;
 
+export const searchAdminNotificationRecipientsQuerySubscriptionGroupsRegExp =
+  new RegExp(
+    "^(paid|trial|expired_paid|expired_trial)(,(paid|trial|expired_paid|expired_trial)){0,3}$",
+  );
+
 export const SearchAdminNotificationRecipientsQueryParams = zod.object({
   q: zod.coerce
     .string()
@@ -39,6 +44,13 @@ export const SearchAdminNotificationRecipientsQueryParams = zod.object({
     .max(searchAdminNotificationRecipientsQueryPageMax)
     .optional(),
   subscriptionFilter: zod.enum(["all", "paid", "trial", "expired"]).optional(),
+  subscriptionGroups: zod.coerce
+    .string()
+    .regex(searchAdminNotificationRecipientsQuerySubscriptionGroupsRegExp)
+    .optional()
+    .describe(
+      "Comma-separated subscription groups; matches any selected group",
+    ),
 });
 
 export const SearchAdminNotificationRecipientsResponse = zod.object({
@@ -57,6 +69,8 @@ export const SearchAdminNotificationRecipientsResponse = zod.object({
 
 export const previewAdminNotificationBodyBodyMax = 20000;
 
+export const previewAdminNotificationBodySubscriptionGroupsMax = 4;
+
 export const previewAdminNotificationBodyImageIdDefault = ``;
 export const previewAdminNotificationBodyRecipientIdsItemRegExp = new RegExp(
   "^[1-9][0-9]{0,18}$",
@@ -67,6 +81,11 @@ export const PreviewAdminNotificationBody = zod.object({
   body: zod.string().max(previewAdminNotificationBodyBodyMax),
   audience: zod.enum(["retail", "resellers", "all", "specific"]),
   subscriptionFilter: zod.enum(["all", "paid", "trial", "expired"]).optional(),
+  subscriptionGroups: zod
+    .array(zod.enum(["paid", "trial", "expired_paid", "expired_trial"]))
+    .min(1)
+    .max(previewAdminNotificationBodySubscriptionGroupsMax)
+    .optional(),
   imageId: zod.string().default(previewAdminNotificationBodyImageIdDefault),
   recipientIds: zod
     .array(
@@ -76,10 +95,17 @@ export const PreviewAdminNotificationBody = zod.object({
     .optional(),
 });
 
+export const previewAdminNotificationResponseSubscriptionGroupsMax = 4;
+
 export const PreviewAdminNotificationResponse = zod.object({
   previewId: zod.string(),
   audience: zod.enum(["retail", "resellers", "all", "specific"]),
   subscriptionFilter: zod.enum(["all", "paid", "trial", "expired"]).optional(),
+  subscriptionGroups: zod
+    .array(zod.enum(["paid", "trial", "expired_paid", "expired_trial"]))
+    .min(1)
+    .max(previewAdminNotificationResponseSubscriptionGroupsMax)
+    .optional(),
   recipients: zod.number().int(),
   selectedUsers: zod
     .array(
@@ -131,6 +157,8 @@ export const CancelAdminNotificationParams = zod.object({
     .regex(cancelAdminNotificationPathCampaignIdRegExp),
 });
 
+export const CancelAdminNotificationBody = zod.object({});
+
 export const CancelAdminNotificationResponse = zod.object({
   items: zod.array(
     zod.object({
@@ -161,6 +189,8 @@ export const RequestAdminNotificationImageResponse = zod.object({
 export const CompleteAdminNotificationImageParams = zod.object({
   imageId: zod.coerce.string(),
 });
+
+export const CompleteAdminNotificationImageBody = zod.object({});
 
 export const CompleteAdminNotificationImageResponse = zod.object({
   imageId: zod.string(),

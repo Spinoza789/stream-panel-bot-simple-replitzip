@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 from flask import jsonify, request
 
-from .notifications import Notifications, now
+from .notifications import Notifications, now, normalize_subscription_groups
 from .service import CheckoutError
 from .store import digest
 
@@ -41,6 +41,10 @@ def register_notification_routes(routes, service):
             raise CheckoutError('Choose a subscription filter.')
         return value
 
+    def subscription_groups(value):
+        try:return normalize_subscription_groups(value)
+        except ValueError as exc:raise CheckoutError(str(exc)) from None
+
     def public_campaigns():
         return [dict(id=c['id'], body=c['body'], audience=c['audience'], status=c['status'],
                      createdAt=c['created_at'], counts=c['counts'])
@@ -71,16 +75,17 @@ def register_notification_routes(routes, service):
         except ValueError: raise CheckoutError('Invalid page.') from None
         if not 0<=page<=10000: raise CheckoutError('Invalid page.')
         segment=subscription_filter(request.args.get('subscriptionFilter','all'))
+        groups=subscription_groups(request.args['subscriptionGroups'].split(',') if 'subscriptionGroups' in request.args else None)
         like='%'+q.replace('!','!!').replace('%','!%').replace('_','!_')+'%'
         where=""" WHERE (CAST(c.telegram_id AS TEXT) LIKE ? ESCAPE '!'
                    OR LOWER(COALESCE(m.value,'')) LIKE ? ESCAPE '!'
                    OR LOWER(COALESCE(r.username,'')) LIKE ? ESCAPE '!'
                    OR EXISTS(SELECT 1 FROM tk_tickets t WHERE t.telegram_id=c.telegram_id
                              AND LOWER(t.username) LIKE ? ESCAPE '!')) """
-        if segment=='all':
+        if segment=='all' and groups is None:
             rows=contact_rows(where,(like,like,like,like,26,page*25),'LIMIT ? OFFSET ?')
         else:
-            matching=notifications.subscription_users(segment)
+            matching=notifications.subscription_users(groups if groups is not None else segment)
             rows=[r for r in contact_rows(where,(like,like,like,like)) if r['telegram_id'] in matching]
             rows=rows[page*25:page*25+26]
         return jsonify(items=[public_contact(r) for r in rows[:25]],more=len(rows)>25,page=page)
@@ -97,6 +102,7 @@ def register_notification_routes(routes, service):
         data = request.get_json(silent=True) or {}
         text, audience, image = data.get('body', ''), data.get('audience'), data.get('imageId', '')
         segment=subscription_filter(data.get('subscriptionFilter','all'))
+        groups=subscription_groups(data.get('subscriptionGroups'))
         if not isinstance(text, str) or len(text) > MAX_TEXT:
             raise CheckoutError('Messages can contain up to 20,000 characters.')
         if not text.strip() and not image: raise CheckoutError('Write a message or attach an image.')
@@ -112,7 +118,7 @@ def register_notification_routes(routes, service):
             selected=sorted({int(uid) for uid in selected})
         else: selected=[]
         recipients = notifications.eligible(audience,selected if audience=='specific' else None,
-                                             require_opt_in=False,subscription_filter=segment)
+                                             require_opt_in=False,subscription_filter=segment,subscription_groups=groups)
         selected_users=[]
         if selected:
             marks=','.join('?' for _ in selected)
@@ -127,12 +133,13 @@ def register_notification_routes(routes, service):
         parts += [dict(text=chunk) for chunk in split_text(text.strip())]
         draft = dict(id=secrets.token_hex(16), body=text.strip(), audience=audience,
                      recipients=recipients, expires=now() + 600, parts=parts, imageId=image,admin_notice=True,
-                     subscriptionFilter=segment)
+                     subscriptionFilter=segment,subscriptionGroups=groups)
         store.metadata(key(), store.seal(draft))
         return jsonify(previewId=draft['id'], audience=audience, recipients=len(recipients),
                        partsPerRecipient=len(parts), expiresAt=draft['expires'],
                        body=draft['body'], imageId=image,selectedUsers=selected_users,
-                       skippedRecipients=max(0,len(selected)-len(recipients)),subscriptionFilter=segment)
+                       skippedRecipients=max(0,len(selected)-len(recipients)),subscriptionFilter=segment,
+                       **(dict(subscriptionGroups=groups) if groups is not None else {}))
 
     @routes.post('/notifications/send')
     def send_notification():

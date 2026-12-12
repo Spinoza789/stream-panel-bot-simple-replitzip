@@ -165,6 +165,49 @@ class AdminWebTests(unittest.TestCase):
         self.assertEqual(self.call('/notifications/recipients?subscriptionFilter=invalid').status_code,400)
         self.assertEqual(self.call('/notifications/preview',dict(body='No',audience='all',subscriptionFilter='invalid')).status_code,400)
 
+    def test_subscription_group_combinations_search_preview_and_validation(self):
+        from streambot.notifications import Notifications,now
+        from types import SimpleNamespace
+        from itertools import combinations
+        n=Notifications(SimpleNamespace(service=self.service,store=self.store))
+        records=[(71,'paid',3600),(72,'trial',3600),(73,'paid',-3600),(74,'trial',-3600),
+                 (75,'trial',-3600),(75,'paid',3600),(76,'paid',-3600),(76,'trial',-3600),
+                 (77,'trial',-3600)]
+        for index,(uid,kind,offset) in enumerate(records):
+            n.contact(uid)
+            oid='group-'+str(index)
+            with self.store.connection() as db:
+                db.execute("INSERT INTO orders(id,token_hash,kind,telegram_id,plan_json,asset_json,amount_units,created_at,expires_at,status,credentials) "
+                           "VALUES(?,?,?,?,?,?,'1',?,?,'fulfilled',?)",
+                           (oid,oid,kind,None,'{}','{}',now(),now()+10,
+                            self.store.seal(dict(panel_id=oid,expires_at=now()+offset))))
+                db.execute('INSERT INTO account_links(telegram_id,order_id) VALUES(?,?)',(uid,oid))
+        n.contact(78)  # No subscription: outside the four named groups.
+        with self.store.connection() as db:db.execute('UPDATE nt_contacts SET blocked=1 WHERE telegram_id=77')
+        groups={'paid':{71,75},'trial':{72},'expired_paid':{73,76},'expired_trial':{74,76}}
+        for size in range(1,5):
+            for selected in combinations(groups,size):
+                with self.subTest(groups=selected):
+                    expected=set().union(*(groups[group] for group in selected))
+                    found=self.call('/notifications/recipients?subscriptionGroups='+','.join(selected))
+                    self.assertEqual(found.status_code,200,found.json)
+                    # The picker shows blocked users as unavailable; preview excludes them.
+                    self.assertEqual({int(u['telegramId']) for u in found.json['items'] if u['eligible']},expected)
+                    preview=self.call('/notifications/preview',dict(body='Group announcement',audience='all',
+                                                                   subscriptionGroups=list(selected)))
+                    self.assertEqual(preview.status_code,200,preview.json)
+                    self.assertEqual(preview.json['recipients'],len(expected))
+                    self.assertEqual(preview.json['subscriptionGroups'],list(selected))
+        specific=self.call('/notifications/preview',dict(body='Specific expired users',audience='specific',
+            recipientIds=['71','73','74','76'],subscriptionGroups=['expired_paid','expired_trial'])).json
+        self.assertEqual(specific['recipients'],3)
+        self.assertEqual(specific['skippedRecipients'],1)
+        for value in ([],['unknown'],['paid']*5,'paid',{},[None]):
+            self.assertEqual(self.call('/notifications/preview',dict(body='Invalid',audience='all',
+                subscriptionGroups=value)).status_code,400)
+        for query in ('','unknown','paid,unknown','paid,trial,expired_paid,expired_trial,paid'):
+            self.assertEqual(self.call('/notifications/recipients?subscriptionGroups='+query).status_code,400)
+
     def test_owner_manages_resellers_reports_and_rate_card_through_the_bridge(self):
         finance = self.service.resellers.finance
         finance.register(777, 'shop_one'); finance.account_status(self.actor, 777, 'active', 'Approved from the website')

@@ -1,23 +1,34 @@
 import { useEffect, useState } from "react";
-import { useSearchAdminNotificationRecipients, type NotificationRecipient, type NotificationSubscriptionFilter } from "@workspace/api-client-react";
+import { useSearchAdminNotificationRecipients, type NotificationRecipient, type NotificationSubscriptionGroup } from "@workspace/api-client-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { errorMessage } from "@/lib/format";
 
-export function NotificationRecipients({ selected, onChange, subscriptionFilter }: {
+export function NotificationRecipients({ selected, onChange, subscriptionGroups }: {
   selected: NotificationRecipient[];
   onChange: (users: NotificationRecipient[]) => void;
-  subscriptionFilter: NotificationSubscriptionFilter;
+  subscriptionGroups: NotificationSubscriptionGroup[];
 }) {
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
   useEffect(() => {
+    if (search.trim() === query) return;
     const timer = setTimeout(() => { setQuery(search.trim()); setPage(0); }, 250);
     return () => clearTimeout(timer);
-  }, [search, subscriptionFilter]);
-  const result = useSearchAdminNotificationRecipients({ q: query, page, subscriptionFilter });
+  }, [search, query]);
+  const result = useSearchAdminNotificationRecipients({ q: query, page, subscriptionGroups: subscriptionGroups.join(",") });
   const ids = new Set(selected.map((u) => u.telegramId));
+  const eligibleOnPage = result.data?.items.filter((user) => user.eligible) ?? [];
+  const unselectedOnPage = eligibleOnPage.filter((user) => !ids.has(user.telegramId));
+  const pageSelected = eligibleOnPage.length > 0 && unselectedOnPage.length === 0;
+  const pageExceedsLimit = selected.length + unselectedOnPage.length > 100;
+  const togglePage = () => {
+    if (pageSelected) {
+      const pageIds = new Set(eligibleOnPage.map((user) => user.telegramId));
+      onChange(selected.filter((user) => !pageIds.has(user.telegramId)));
+    } else if (!pageExceedsLimit) onChange([...selected, ...unselectedOnPage]);
+  };
   const toggle = (user: NotificationRecipient) => {
     if (ids.has(user.telegramId)) onChange(selected.filter((u) => u.telegramId !== user.telegramId));
     else if (user.eligible && selected.length < 100) onChange([...selected, user]);
@@ -28,10 +39,16 @@ export function NotificationRecipients({ selected, onChange, subscriptionFilter 
       <Input id="notification-recipient-search" value={search} onChange={(e) => setSearch(e.target.value)}
         maxLength={80} placeholder="Telegram ID or @username" data-testid="input-recipient-search" />
       <p className="text-xs text-muted-foreground">Choose up to 100 known bot users. No announcement opt-in is required. People who blocked the bot or have an inactive reseller account cannot be selected.</p>
-      <div className="flex items-center justify-between text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <span data-testid="selected-recipient-count">{selected.length} selected</span>
-        {selected.length > 0 && <Button size="sm" variant="ghost" onClick={() => onChange([])}>Clear selection</Button>}
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" size="sm" variant="outline" onClick={togglePage}
+            disabled={result.isFetching || result.isError || search.trim() !== query || eligibleOnPage.length === 0 || (!pageSelected && pageExceedsLimit)}
+            data-testid="button-select-page">{pageSelected ? "Deselect this page" : "Select this page"}</Button>
+          {selected.length > 0 && <Button type="button" size="sm" variant="ghost" onClick={() => onChange([])}>Clear selection</Button>}
+        </div>
       </div>
+      {!pageSelected && pageExceedsLimit && <p className="text-xs text-muted-foreground">Selecting this page would exceed 100 individual users. Choose fewer people, or choose Customers, Resellers or Both to target the selected subscription groups.</p>}
       {selected.length > 0 && (
         <div className="flex max-h-36 flex-wrap gap-1 overflow-y-auto" aria-label="Selected recipients">
           {selected.map((user) => <button key={user.telegramId} type="button" onClick={() => toggle(user)}

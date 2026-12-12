@@ -8,11 +8,13 @@
 import type { NotificationPreviewAudience } from "./notificationPreviewAudience";
 import type { NotificationRecipient } from "./notificationRecipient";
 import type { NotificationSubscriptionFilter } from "./notificationSubscriptionFilter";
+import type { NotificationSubscriptionGroups } from "./notificationSubscriptionGroups";
 
 export interface NotificationPreview {
   previewId: string;
   audience: NotificationPreviewAudience;
   subscriptionFilter?: NotificationSubscriptionFilter;
+  subscriptionGroups?: NotificationSubscriptionGroups;
   recipients: number;
   selectedUsers?: NotificationRecipient[];
   skippedRecipients?: number;

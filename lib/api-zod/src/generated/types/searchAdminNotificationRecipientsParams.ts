@@ -18,4 +18,9 @@ export type SearchAdminNotificationRecipientsParams = {
    */
   page?: number;
   subscriptionFilter?: NotificationSubscriptionFilter;
+  /**
+   * Comma-separated subscription groups; matches any selected group
+   * @pattern ^(paid|trial|expired_paid|expired_trial)(,(paid|trial|expired_paid|expired_trial)){0,3}$
+   */
+  subscriptionGroups?: string;
 };

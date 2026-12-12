@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   useGetAdminNotifications, getGetAdminNotificationsQueryKey, usePreviewAdminNotification, useSendAdminNotification,
   useCancelAdminNotification, useRequestAdminNotificationImage, useCompleteAdminNotificationImage,
-  type NotificationPreview, type NotificationCampaign, type NotificationDraftInputAudience, type NotificationRecipient, type NotificationSubscriptionFilter,
+  type NotificationPreview, type NotificationCampaign, type NotificationDraftInputAudience, type NotificationRecipient, type NotificationSubscriptionFilter, type NotificationSubscriptionGroup,
 } from "@workspace/api-client-react";
 import { AlertTriangle, ImagePlus, Megaphone, Send, Trash2, Eye } from "lucide-react";
 import { AdminShell } from "@/components/admin/shell";
@@ -29,13 +29,19 @@ const AUDIENCES: { key: NotificationDraftInputAudience; label: string; hint: str
 ];
 const audienceLabel = (a: string) => a === "retail" ? "Customers" : a === "resellers" ? "Resellers" : a === "all" ? "Both" : a === "specific" ? "Specific users" : a;
 const audienceRecipients = (a: string) => a === "retail" ? "customers" : a === "resellers" ? "resellers" : a === "specific" ? "selected users" : "customers and resellers";
-const SUBSCRIPTION_FILTERS: { key: NotificationSubscriptionFilter; label: string }[] = [
-  { key: "all", label: "All subscription statuses" },
+const SUBSCRIPTION_GROUPS: { key: NotificationSubscriptionGroup; label: string }[] = [
   { key: "paid", label: "Active paid subscriptions" },
   { key: "trial", label: "Active trials" },
-  { key: "expired", label: "Expired subscriptions" },
+  { key: "expired_paid", label: "Expired paid subscriptions" },
+  { key: "expired_trial", label: "Expired trials" },
 ];
-const subscriptionLabel = (key?: NotificationSubscriptionFilter) => SUBSCRIPTION_FILTERS.find((f) => f.key === (key ?? "all"))!.label;
+const ALL_GROUPS = SUBSCRIPTION_GROUPS.map((group) => group.key);
+const subscriptionLabel = (groups?: NotificationSubscriptionGroup[], legacy?: NotificationSubscriptionFilter) => {
+  if (groups) return groups.length === ALL_GROUPS.length ? "All four subscription groups" :
+    groups.length ? SUBSCRIPTION_GROUPS.filter((group) => groups.includes(group.key)).map((group) => group.label).join(", ") : "No groups selected";
+  return legacy === "paid" ? "Active paid subscriptions" : legacy === "trial" ? "Active trials" :
+    legacy === "expired" ? "Expired subscriptions and trials" : "All subscription statuses";
+};
 const DONE = new Set(["sent", "done", "completed", "complete", "cancelled", "canceled", "failed", "finished"]);
 const toMs = (t: number) => (t < 1e12 ? t * 1000 : t);
 
@@ -49,7 +55,7 @@ function Composer() {
   const [body, setBody] = useState("");
   const [audience, setAudience] = useState<NotificationDraftInputAudience>("retail");
   const [selected, setSelected] = useState<NotificationRecipient[]>([]);
-  const [subscriptionFilter, setSubscriptionFilter] = useState<NotificationSubscriptionFilter>("all");
+  const [subscriptionGroups, setSubscriptionGroups] = useState<NotificationSubscriptionGroup[]>(ALL_GROUPS);
   const [img, setImg] = useState<Img | null>(null);
   const [imgError, setImgError] = useState<string | null>(null);
   const [preview, setPreview] = useState<NotificationPreview | null>(null);
@@ -77,6 +83,12 @@ function Composer() {
   useEffect(() => () => { if (localUrl) URL.revokeObjectURL(localUrl); }, [localUrl]);
 
   const invalidate = () => { revision.current++; setPreview(null); setConfirming(false); previewM.reset(); };
+  const changeGroups = (groups: NotificationSubscriptionGroup[]) => {
+    setSubscriptionGroups(groups); setSelected([]); invalidate();
+  };
+  const selectAudience = (next: NotificationDraftInputAudience) => {
+    if (next !== audience) { setAudience(next); setSelected([]); invalidate(); }
+  };
   const telegram = list.data?.telegramEnabled !== false;
   const max = Math.min(list.data?.maxCharacters ?? MAX_CHARS, MAX_CHARS);
   const len = body.length;
@@ -100,7 +112,7 @@ function Composer() {
       const up = await requestImg.mutateAsync({ data: { size: f.size, contentType: f.type } });
       const res = await fetch(up.uploadURL, { method: "PUT", body: f, headers: { "Content-Type": f.type }, credentials: "omit" });
       if (!res.ok) throw new Error(`Upload failed (${res.status})`);
-      const done = await completeImg.mutateAsync({ imageId: up.imageId });
+      const done = await completeImg.mutateAsync({ imageId: up.imageId, data: {} });
       if (gen.current !== my) return;
       setImg({ state: "ready", name: f.name, local, imageId: done.imageId, url: done.url });
     } catch (err) {
@@ -112,17 +124,17 @@ function Composer() {
   const removeImg = () => { gen.current++; setImg(null); setImgError(null); invalidate(); };
 
   const doPreview = () => {
-    if ((!body.trim() && img?.state !== "ready") || busy || (audience === "specific" && !selected.length)) return;
+    if (!subscriptionGroups.length || (!body.trim() && img?.state !== "ready") || busy || (audience === "specific" && !selected.length)) return;
     const requestedRevision = revision.current;
     previewM.mutate(
-      { data: { body, audience, subscriptionFilter, ...(audience === "specific" ? { recipientIds: selected.map((u) => u.telegramId) } : {}), ...(img?.state === "ready" ? { imageId: img.imageId } : {}) } },
+      { data: { body, audience, subscriptionGroups, ...(audience === "specific" ? { recipientIds: selected.map((u) => u.telegramId) } : {}), ...(img?.state === "ready" ? { imageId: img.imageId } : {}) } },
       { onSuccess: (p) => { if (revision.current === requestedRevision) setPreview(p); } },
     );
   };
   const sentSnapshot = useRef<string>("");
   const doSend = () => {
     if (!preview || expired || sendM.isPending || !telegram || preview.recipients < 1) return;
-    const snap = JSON.stringify([body, audience, img?.state === "ready" ? img.imageId : null, selected.map((u) => u.telegramId), subscriptionFilter]);
+    const snap = JSON.stringify([body, audience, img?.state === "ready" ? img.imageId : null, selected.map((u) => u.telegramId), subscriptionGroups]);
     sentSnapshot.current = snap;
     sendM.mutate({ data: { previewId: preview.previewId } }, {
       onSuccess: (r) => {
@@ -140,11 +152,11 @@ function Composer() {
   const audRef = useRef(audience); audRef.current = audience;
   const imgRef = useRef(img); imgRef.current = img;
   const selectedRef = useRef(selected); selectedRef.current = selected;
-  const filterRef = useRef(subscriptionFilter); filterRef.current = subscriptionFilter;
+  const filterRef = useRef(subscriptionGroups); filterRef.current = subscriptionGroups;
 
   const doCancel = () => {
     if (!cancelling || cancelM.isPending) return;
-    cancelM.mutate({ campaignId: cancelling.id }, {
+    cancelM.mutate({ campaignId: cancelling.id, data: {} }, {
       onSuccess: (r) => {
         qc.setQueryData(getGetAdminNotificationsQueryKey(), (old: typeof list.data) => old ? { ...old, items: r.items } : { items: r.items });
         toast({ title: "Remaining deliveries cancelled" });
@@ -173,7 +185,7 @@ function Composer() {
               <div className="grid grid-cols-2 gap-1 rounded-lg bg-[#f1f1f1] p-1 dark:bg-white/5 sm:grid-cols-4" role="radiogroup">
                 {AUDIENCES.map((a) => (
                   <button key={a.key} type="button" role="radio" aria-checked={audience === a.key} data-testid={`button-audience-${a.key}`}
-                    onClick={() => { if (audience !== a.key) { setAudience(a.key); invalidate(); } }}
+                    onClick={() => selectAudience(a.key)}
                     className={cn("rounded-md px-2 py-1.5 text-left transition-colors", audience === a.key ? "bg-card shadow-sm" : "text-muted-foreground hover:text-foreground")}>
                     <div className="text-[13px] font-semibold">{a.label}</div>
                     <div className="text-[11px] text-muted-foreground">{a.hint}</div>
@@ -181,18 +193,31 @@ function Composer() {
                 ))}
               </div>
             </div>
-            <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-muted-foreground" htmlFor="notification-subscription-filter">Subscription filter</label>
-              <select id="notification-subscription-filter" data-testid="select-subscription-filter"
-                className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
-                value={subscriptionFilter} onChange={(e) => {
-                  setSubscriptionFilter(e.target.value as NotificationSubscriptionFilter); setSelected([]); invalidate();
-                }}>
-                {SUBSCRIPTION_FILTERS.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
-              </select>
-              <p className="text-xs text-muted-foreground">Uses saved subscription records. Expired means no active subscription remains. For resellers, matches their customer subscriptions. Changing this filter clears your selection and preview.</p>
-            </div>
-            {audience === "specific" && <NotificationRecipients key={subscriptionFilter} subscriptionFilter={subscriptionFilter} selected={selected} onChange={(users) => { setSelected(users); invalidate(); }} />}
+            <fieldset className="space-y-2" data-testid="subscription-groups">
+              <legend className="mb-1.5 text-xs font-medium text-muted-foreground">Subscription groups</legend>
+              <label className="flex items-center gap-2 text-sm font-medium">
+                <input type="checkbox" checked={subscriptionGroups.length === ALL_GROUPS.length}
+                  ref={(element) => { if (element) element.indeterminate = subscriptionGroups.length > 0 && subscriptionGroups.length < ALL_GROUPS.length; }}
+                  onChange={(e) => changeGroups(e.target.checked ? ALL_GROUPS : [])} data-testid="select-all-subscription-groups" />
+                Select all groups
+              </label>
+              <div className="grid gap-2 rounded-lg border border-border p-3 sm:grid-cols-2">
+                {SUBSCRIPTION_GROUPS.map((group) => (
+                  <label key={group.key} className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" checked={subscriptionGroups.includes(group.key)}
+                      onChange={(e) => changeGroups(ALL_GROUPS.filter((key) => key === group.key ? e.target.checked : subscriptionGroups.includes(key)))}
+                      data-testid={`subscription-group-${group.key}`} />
+                    {group.label}
+                  </label>
+                ))}
+              </div>
+              <p className="text-xs text-muted-foreground">Choose any combination. Each person receives the announcement once. Expired groups exclude people with an active subscription or trial. Uses saved records; reseller groups match the customer services they manage.</p>
+              {!subscriptionGroups.length && <p className="text-xs text-muted-foreground">Select at least one group to preview your announcement.</p>}
+            </fieldset>
+            {audience === "specific" && subscriptionGroups.length > 0 && (
+              <NotificationRecipients key={subscriptionGroups.join(",")} subscriptionGroups={subscriptionGroups} selected={selected}
+                onChange={(users) => { setSelected(users); invalidate(); }} />
+            )}
             <div>
               <Textarea value={body} maxLength={max} rows={10} data-testid="input-notification-body"
                 onChange={(e) => { setBody(e.target.value); invalidate(); }}
@@ -223,7 +248,7 @@ function Composer() {
             {previewM.isError && <p className="text-xs text-destructive">{errorMessage(previewM.error)}</p>}
             {sendM.isError && <p className="text-xs text-destructive" data-testid="text-send-error">{errorMessage(sendM.error)} Your draft is kept.</p>}
             <div className="flex justify-end border-t border-border pt-3">
-              <Button onClick={doPreview} disabled={!ready || (!body.trim() && img?.state !== "ready") || busy || len > max || (audience === "specific" && !selected.length)} data-testid="button-preview">
+              <Button onClick={doPreview} disabled={!ready || !subscriptionGroups.length || (!body.trim() && img?.state !== "ready") || busy || len > max || (audience === "specific" && !selected.length)} data-testid="button-preview">
                 <Eye className="mr-1.5 h-4 w-4" />{previewM.isPending ? "Checking…" : uploading ? "Waiting for image…" : "Preview"}
               </Button>
             </div>
@@ -235,7 +260,7 @@ function Composer() {
             <p className="text-sm text-muted-foreground">Preview counts eligible recipients and how the message splits. Any edit clears it.</p>
           ) : (
             <div className="space-y-3" data-testid="panel-preview">
-              <p className="text-xs font-medium" data-testid="preview-subscription-filter">{subscriptionLabel(preview.subscriptionFilter)}</p>
+              <p className="text-xs font-medium" data-testid="preview-subscription-filter">{subscriptionLabel(preview.subscriptionGroups, preview.subscriptionFilter)}</p>
               <div className="grid grid-cols-2 gap-2">
                 <div className="rounded-lg bg-[#f1f1f1] p-2.5 dark:bg-white/5"><div className="num text-2xl font-semibold" data-testid="text-recipients">{preview.recipients.toLocaleString()}</div><div className="text-[11px] text-muted-foreground">{audienceRecipients(preview.audience)}</div></div>
                 <div className="rounded-lg bg-[#f1f1f1] p-2.5 dark:bg-white/5"><div className="num text-2xl font-semibold" data-testid="text-parts-preview">{preview.partsPerRecipient}</div><div className="text-[11px] text-muted-foreground">messages each</div></div>
@@ -300,7 +325,7 @@ function Composer() {
           <DialogHeader>
             <DialogTitle>Send this announcement?</DialogTitle>
             <DialogDescription>
-              {preview && <>The bot will message <b className="text-foreground">{preview.recipients.toLocaleString()}</b> {audienceRecipients(preview.audience)}. Filter: <b className="text-foreground">{subscriptionLabel(preview.subscriptionFilter)}</b>. <b className="text-foreground">{preview.partsPerRecipient}</b> message{preview.partsPerRecipient === 1 ? "" : "s"} each. Once delivered, messages cannot be recalled.</>}
+              {preview && <>The bot will message <b className="text-foreground">{preview.recipients.toLocaleString()}</b> {audienceRecipients(preview.audience)}. Filter: <b className="text-foreground">{subscriptionLabel(preview.subscriptionGroups, preview.subscriptionFilter)}</b>. <b className="text-foreground">{preview.partsPerRecipient}</b> message{preview.partsPerRecipient === 1 ? "" : "s"} each. Once delivered, messages cannot be recalled.</>}
             </DialogDescription>
           </DialogHeader>
           {expired && <p className="text-xs text-destructive">This preview has expired. Close and preview again.</p>}

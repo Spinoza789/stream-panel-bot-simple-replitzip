@@ -7,6 +7,17 @@ from zoneinfo import ZoneInfo
 from .store import digest
 
 log=logging.getLogger(__name__)
+SUBSCRIPTION_GROUPS=('paid','trial','expired_paid','expired_trial')
+
+
+def normalize_subscription_groups(value):
+    if value is None:return None
+    if (not isinstance(value,list) or not 1<=len(value)<=4
+            or any(not isinstance(group,str) or group not in SUBSCRIPTION_GROUPS for group in value)):
+        raise ValueError('Choose at least one valid subscription group.')
+    return [group for group in SUBSCRIPTION_GROUPS if group in value]
+
+
 def now():return int(time.time())
 def london(value):return datetime.fromtimestamp(value,ZoneInfo('Europe/London')).strftime('%d %b %Y, %H:%M %Z')
 
@@ -103,8 +114,11 @@ class Notifications:
         resellers these are the subscriptions they manage for their customers.
         A single-chat lookup keeps delivery-time rechecks bounded.
         """
-        if subscription_filter not in ('paid','trial','expired'):
-            raise ValueError('Invalid subscription filter')
+        if isinstance(subscription_filter,list):
+            groups=normalize_subscription_groups(subscription_filter)
+        elif subscription_filter in (*SUBSCRIPTION_GROUPS,'expired'):
+            groups=[subscription_filter]
+        else:raise ValueError('Invalid subscription filter')
         with self.store.connection() as db:
             orders=db.execute("SELECT o.kind,o.credentials,COALESCE(o.telegram_id,a.telegram_id) AS uid "
                               "FROM orders o LEFT JOIN account_links a ON a.order_id=o.id "
@@ -127,18 +141,21 @@ class Notifications:
                 continue
             records.append((row['uid'],row['kind'],expiry,True))
         records.extend((r['uid'],r['kind'],r['expires_at'],r['status']=='active') for r in subscriptions)
-        active,matched,expired=set(),set(),set()
+        active=set()
+        matched={group:set() for group in (*SUBSCRIPTION_GROUPS,'expired')}
         clock=now()
         for contact,kind,expiry,enabled in records:
             if not expiry or expiry<=0:continue
             if expiry>clock and enabled:
                 active.add(contact)
-                if kind==subscription_filter:matched.add(contact)
+                if kind in ('paid','trial'):matched[kind].add(contact)
             elif expiry<=clock or not enabled:
-                expired.add(contact)
-        return expired-active if subscription_filter=='expired' else matched
+                matched['expired'].add(contact)
+                if kind in ('paid','trial'):matched['expired_'+kind].add(contact)
+        for group in ('expired','expired_paid','expired_trial'):matched[group]-=active
+        return set().union(*(matched[group] for group in groups))
 
-    def eligible(self,audience,selected=None,*,require_opt_in=True,subscription_filter='all'):
+    def eligible(self,audience,selected=None,*,require_opt_in=True,subscription_filter='all',subscription_groups=None):
         if audience not in ('all','retail','resellers','specific'):raise ValueError('Invalid audience')
         if subscription_filter not in ('all','paid','trial','expired'):raise ValueError('Invalid subscription filter')
         if audience=='specific' and selected is None:raise ValueError('Choose specific recipients')
@@ -147,7 +164,9 @@ class Notifications:
                             "WHERE c.blocked=0 AND (?=0 OR c.deals=1) AND (r.status IS NULL OR r.status='active') ORDER BY c.telegram_id",
                             (int(require_opt_in),)).fetchall()
         selection=set(selected or [])
-        matching=self.subscription_users(subscription_filter) if subscription_filter!='all' else None
+        groups=normalize_subscription_groups(subscription_groups)
+        matching=self.subscription_users(groups) if groups is not None else (
+            self.subscription_users(subscription_filter) if subscription_filter!='all' else None)
         return [r['telegram_id'] for r in rows if (matching is None or r['telegram_id'] in matching)
                 and (
                 (audience=='specific' and r['telegram_id'] in selection)
@@ -158,8 +177,10 @@ class Notifications:
         if draft['expires']<=now():raise ValueError('Preview expired')
         admin_notice=draft.get('admin_notice') is True
         subscription_filter=draft.get('subscriptionFilter','all')
+        groups=normalize_subscription_groups(draft.get('subscriptionGroups'))
+        if groups is not None:subscription_filter='all'
         eligible=set(self.eligible(draft['audience'],draft['recipients'] if draft['audience']=='specific' else None,
-                                   require_opt_in=not admin_notice,subscription_filter=subscription_filter))
+                                   require_opt_in=not admin_notice,subscription_filter=subscription_filter,subscription_groups=groups))
         recipients=[uid for uid in draft['recipients'] if uid in eligible]
         with self.store.connection() as db:
             db.execute('BEGIN IMMEDIATE')
@@ -172,6 +193,9 @@ class Notifications:
             if subscription_filter!='all':
                 db.execute('INSERT INTO metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
                            ('nt_subscription_filter:'+draft['id'],subscription_filter))
+            if groups is not None:
+                db.execute('INSERT INTO metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+                           ('nt_subscription_groups:'+draft['id'],json.dumps(groups)))
             parts = draft.get('parts', [None])
             if draft.get('parts'):
                 db.execute('INSERT INTO metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
@@ -215,6 +239,8 @@ class Notifications:
             if not campaign or campaign['status']=='cancelled' or uid not in self.eligible(campaign['audience'],[uid] if campaign['audience']=='specific' else None,require_opt_in=not admin_notice):return None
             subscription_filter=self.store.metadata('nt_subscription_filter:'+campaign['id']) or 'all'
             if subscription_filter!='all' and uid not in self.subscription_users(subscription_filter,uid):return None
+            groups=self.store.metadata('nt_subscription_groups:'+campaign['id'])
+            if groups and uid not in self.subscription_users(json.loads(groups),uid):return None
             raw=self.store.metadata('nt_payload:'+campaign['id'])
             if raw:
                 part=json.loads(raw)[json.loads(row['subject']).get('part',0)]

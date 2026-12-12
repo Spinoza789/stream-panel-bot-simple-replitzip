@@ -15,6 +15,22 @@ export const NotificationSubscriptionFilter = {
   expired: "expired",
 } as const;
 
+export type NotificationSubscriptionGroup =
+  (typeof NotificationSubscriptionGroup)[keyof typeof NotificationSubscriptionGroup];
+
+export const NotificationSubscriptionGroup = {
+  paid: "paid",
+  trial: "trial",
+  expired_paid: "expired_paid",
+  expired_trial: "expired_trial",
+} as const;
+
+/**
+ * @minItems 1
+ * @maxItems 4
+ */
+export type NotificationSubscriptionGroups = NotificationSubscriptionGroup[];
+
 export type NotificationDraftInputAudience =
   (typeof NotificationDraftInputAudience)[keyof typeof NotificationDraftInputAudience];
 
@@ -30,6 +46,7 @@ export interface NotificationDraftInput {
   body: string;
   audience: NotificationDraftInputAudience;
   subscriptionFilter?: NotificationSubscriptionFilter;
+  subscriptionGroups?: NotificationSubscriptionGroups;
   imageId?: string;
   /**
    * @maxItems 100
@@ -79,6 +96,7 @@ export interface NotificationPreview {
   previewId: string;
   audience: NotificationPreviewAudience;
   subscriptionFilter?: NotificationSubscriptionFilter;
+  subscriptionGroups?: NotificationSubscriptionGroups;
   recipients: number;
   selectedUsers?: NotificationRecipient[];
   skippedRecipients?: number;
@@ -156,6 +174,10 @@ export interface AuthUserEnvelope {
 export interface PasswordAuthStatus {
   configured: boolean;
   setupAvailable: boolean;
+}
+
+export interface NotificationActionInput {
+  [key: string]: unknown;
 }
 
 export interface PasswordLogoutInput {
@@ -901,6 +923,11 @@ export type SearchAdminNotificationRecipientsParams = {
    */
   page?: number;
   subscriptionFilter?: NotificationSubscriptionFilter;
+  /**
+   * Comma-separated subscription groups; matches any selected group
+   * @pattern ^(paid|trial|expired_paid|expired_trial)(,(paid|trial|expired_paid|expired_trial)){0,3}$
+   */
+  subscriptionGroups?: string;
 };
 
 export type ListAdminOrdersParams = {

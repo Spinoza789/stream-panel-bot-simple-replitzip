@@ -27,6 +27,10 @@ paths:
         - { name: q, in: query, schema: { type: string, maxLength: 80 } }
         - { name: page, in: query, schema: { type: integer, minimum: 0, maximum: 10000 } }
         - { name: subscriptionFilter, in: query, schema: { $ref: "#/components/schemas/NotificationSubscriptionFilter" } }
+        - name: subscriptionGroups
+          in: query
+          description: Comma-separated subscription groups; matches any selected group
+          schema: { type: string, pattern: "^(paid|trial|expired_paid|expired_trial)(,(paid|trial|expired_paid|expired_trial)){0,3}$" }
       responses:
         "200":
           description: Known bot contacts matching a Telegram ID or username
@@ -66,6 +70,11 @@ paths:
       operationId: cancelAdminNotification
       parameters:
         - { name: campaignId, in: path, required: true, schema: { type: string, pattern: "^[a-f0-9]{16,32}$" } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NotificationActionInput" }
       responses:
         "200":
           description: Pending deliveries cancelled; sent messages cannot be recalled
@@ -91,6 +100,11 @@ paths:
       operationId: completeAdminNotificationImage
       parameters:
         - { name: imageId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NotificationActionInput" }
       responses:
         "200":
           description: Image validated and ready
@@ -616,6 +630,14 @@ components:
     NotificationSubscriptionFilter:
       type: string
       enum: [all, paid, trial, expired]
+    NotificationSubscriptionGroup:
+      type: string
+      enum: [paid, trial, expired_paid, expired_trial]
+    NotificationSubscriptionGroups:
+      type: array
+      minItems: 1
+      maxItems: 4
+      items: { $ref: "#/components/schemas/NotificationSubscriptionGroup" }
     NotificationDraftInput:
       type: object
       required: [body, audience]
@@ -623,6 +645,7 @@ components:
         body: { type: string, maxLength: 20000 }
         audience: { type: string, enum: [retail, resellers, all, specific] }
         subscriptionFilter: { $ref: "#/components/schemas/NotificationSubscriptionFilter" }
+        subscriptionGroups: { $ref: "#/components/schemas/NotificationSubscriptionGroups" }
         imageId: { type: string, default: "" }
         recipientIds:
           type: array
@@ -656,6 +679,7 @@ components:
         previewId: { type: string }
         audience: { type: string, enum: [retail, resellers, all, specific] }
         subscriptionFilter: { $ref: "#/components/schemas/NotificationSubscriptionFilter" }
+        subscriptionGroups: { $ref: "#/components/schemas/NotificationSubscriptionGroups" }
         recipients: { type: integer }
         selectedUsers: { type: array, items: { $ref: "#/components/schemas/NotificationRecipient" } }
         skippedRecipients: { type: integer }
@@ -729,6 +753,10 @@ components:
       properties:
         configured: { type: boolean }
         setupAvailable: { type: boolean }
+    NotificationActionInput:
+      type: object
+      additionalProperties: false
+      properties: {}
     PasswordLogoutInput:
       type: object
       additionalProperties: false
