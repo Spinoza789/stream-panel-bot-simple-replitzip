@@ -17,7 +17,7 @@ class NotificationBot(Notifications):
               [button('Deals: '+('ON' if p['deals'] else 'OFF'),'deals:'+str(1-p['deals']))]]
         if self.admin(uid):rows.append([button('Manage announcements','campaigns')])
         rows.append([{'text':'Back to menu','callback_data':'menu'}])
-        self.bot.send(uid,'NOTIFICATION SETTINGS\n\nSubscription reminders: 7, 3 and 1 day before expiry. Trial and subscription expiry alerts are also included.\n\nDeals are optional and off until you opt in. /stopdeals turns deals off; /stop turns both options off.',{'inline_keyboard':rows})
+        self.bot.send(uid,'NOTIFICATION SETTINGS\n\nSubscription reminders: 7, 3 and 1 day before expiry. Expiry alerts can include a trial follow-up and low reseller credit reminders. Invitations to return require deals and reminders to be enabled.\n\nDeals are optional and off until you opt in. /stopdeals turns deals off; /stop turns both options off.',{'inline_keyboard':rows})
 
     def draft(self,uid):
         value=self.store.metadata('nt_draft:'+str(uid))

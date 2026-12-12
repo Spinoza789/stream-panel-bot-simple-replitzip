@@ -14,4 +14,5 @@ export const NotificationSubscriptionGroup = {
   trial: "trial",
   expired_paid: "expired_paid",
   expired_trial: "expired_trial",
+  never: "never",
 } as const;

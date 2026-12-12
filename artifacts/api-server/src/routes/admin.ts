@@ -57,6 +57,20 @@ router.use((req, res, next) => {
 });
 router.use(requireOwner);
 
+const deskActions = new Set(["customers", "profile", "note", "sales", "partner", "terms", "health", "deliveries", "config", "settings", "template", "offer", "disable", "history"]);
+router.post("/desk/:action", async (req, res) => {
+  const action = req.params.action;
+  if (!deskActions.has(action)) { res.sendStatus(404); return; }
+  const upstream = await adminRequest(res.locals.adminActor, "POST", "/api/_admin/desk/" + action, req.body);
+  res.status(upstream.status).json(await upstream.json());
+});
+router.post("/notifications/test", async (req, res) => {
+  const parsed = SendAdminNotificationBody.safeParse(req.body);
+  if (!parsed.success) { res.status(400).json({ error: "Preview the message first." }); return; }
+  const upstream = await adminRequest(res.locals.adminActor, "POST", "/api/_admin/notifications/test", parsed.data);
+  res.status(upstream.status).json(await upstream.json());
+});
+
 // All downstream paths are fixed allowlisted routes; no caller controls a target URL.
 router.use(async (req, res) => {
   try {

@@ -22,7 +22,7 @@ def create_app(service,ready=None):
 
     @app.before_request
     def protect():
-        if request.path == '/api/_admin/notifications/preview':
+        if request.path in ('/api/_admin/notifications/preview','/api/_admin/desk/template'):
             # The HMAC-authenticated announcement composer accepts long text;
             # all checkout and other API bodies keep their existing 4 KB cap.
             request.max_content_length = 128 * 1024

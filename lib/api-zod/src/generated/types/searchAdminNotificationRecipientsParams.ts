@@ -20,7 +20,7 @@ export type SearchAdminNotificationRecipientsParams = {
   subscriptionFilter?: NotificationSubscriptionFilter;
   /**
    * Comma-separated subscription groups; matches any selected group
-   * @pattern ^(paid|trial|expired_paid|expired_trial)(,(paid|trial|expired_paid|expired_trial)){0,3}$
+   * @pattern ^(paid|trial|expired_paid|expired_trial|never)(,(paid|trial|expired_paid|expired_trial|never)){0,4}$
    */
   subscriptionGroups?: string;
 };

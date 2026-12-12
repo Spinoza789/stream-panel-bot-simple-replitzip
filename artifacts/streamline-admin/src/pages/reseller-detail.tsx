@@ -9,6 +9,7 @@ import { ArrowLeft, MessageSquarePlus, ScrollText, Users } from "lucide-react";
 import { AdminShell } from "@/components/admin/shell";
 import { LIVE, useAdminReady } from "@/components/admin/access";
 import { AccountGroups } from "@/components/admin/account-groups";
+import { Partner } from "@/components/admin/partner";
 import { Bar, CopyId, EmptyState, ErrorState, PageHeader, Panel, StatusBadge } from "@/components/admin/bits";
 import { NewTicketDialog } from "@/components/admin/create";
 import { LimitField, UNLIMITED } from "@/components/admin/subscriptions";
@@ -172,6 +173,7 @@ function ResellerDetail() {
                 </Button>
               </form>
           </div>
+          <Partner id={String(id)} />
           <Panel title="Recent credit history" aside={<Link href={`/logs?tab=credits&reseller=${id}`} className="text-xs font-medium text-primary hover:underline">Full credit log</Link>}>
                 {d.history.length === 0 ? <p className="text-sm text-muted-foreground">No movements yet.</p> : (
                   <ul className="divide-y divide-border text-sm">

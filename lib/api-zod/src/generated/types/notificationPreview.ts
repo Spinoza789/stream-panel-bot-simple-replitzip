@@ -15,6 +15,12 @@ export interface NotificationPreview {
   audience: NotificationPreviewAudience;
   subscriptionFilter?: NotificationSubscriptionFilter;
   subscriptionGroups?: NotificationSubscriptionGroups;
+  /** @maxLength 50 */
+  buttonLabel?: string;
+  /** @maxLength 500 */
+  buttonUrl?: string;
+  /** @minimum 0 */
+  sendAt?: number;
   recipients: number;
   selectedUsers?: NotificationRecipient[];
   skippedRecipients?: number;

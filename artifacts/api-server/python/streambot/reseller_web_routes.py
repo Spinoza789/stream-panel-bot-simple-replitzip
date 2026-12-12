@@ -289,10 +289,15 @@ def register_reseller_web(app, service):
         return jsonify(brand=config['brand'], guide=APP_GUIDE)
 
     # ---- credits ---------------------------------------------------------------------------
+    @routes.get('/statement')
+    def monthly_statement():
+        from .insights import statement
+        return jsonify(statement(service.store,current_uid(),request.args.get('month')))
+
     @routes.get('/packages')
     def packages():
-        current_uid()
-        return jsonify(packages=[p for p in resellers.finance.packages() if p['active']],
+        uid=current_uid()
+        return jsonify(packages=[p for p in resellers.finance.packages(uid) if p['active']],
                        assets=[{k: a[k] for k in ('id', 'symbol', 'network')} for a in config['assets'].values() if a.get('enabled', True)],
                        costs=web.costs())
 

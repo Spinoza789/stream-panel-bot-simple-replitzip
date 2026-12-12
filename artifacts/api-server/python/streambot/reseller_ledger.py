@@ -150,10 +150,17 @@ class Ledger:
                        (identifier(),member['id'],movement,reason,reference,actor if isinstance(actor,int) else 0,now()))
             return self.member(uid,db)
 
-    def packages(self):
+    def packages(self,uid=None):
         self.seed()
         with self.store.connection() as db:
-            return [dict(row) for row in db.execute('SELECT * FROM rs_packages ORDER BY price_pence').fetchall()]
+            packs=[dict(row) for row in db.execute('SELECT * FROM rs_packages ORDER BY price_pence').fetchall()]
+            if uid:
+                from .offers import read
+                terms=read(db,'terms:'+str(uid),{})
+                for p in packs:
+                    base=terms.get('prices',{}).get(p['id'],p['price_pence'])
+                    p['price_pence']=max(100,base*(100-terms.get('discount',0))//100)
+            return packs
 
     def configuration(self, actor):
         self.admin(actor); self.seed()
@@ -264,7 +271,7 @@ class Ledger:
         member=self.member(uid)
         if not member:raise CheckoutError('Open Become a reseller first.')
         if member['status']=='suspended':raise CheckoutError('Your reseller account is suspended and cannot buy credits.')
-        package=next((p for p in self.packages() if p['id']==package_id and p['active']),None)
+        package=next((p for p in self.packages(uid) if p['id']==package_id and p['active']),None)
         if not package:raise CheckoutError('Credit package is unavailable.')
         from .store import digest
         gbp=f"{package['price_pence']//100}.{package['price_pence']%100:02d}"

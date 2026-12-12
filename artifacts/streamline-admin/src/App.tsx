@@ -14,6 +14,8 @@ import ResellersPage from '@/pages/resellers';
 import SubscriptionsPage, { TrialsPage } from '@/pages/subscriptions';
 import ResellerDetailPage from '@/pages/reseller-detail';
 import LogsPage from '@/pages/logs';
+import Customers from '@/pages/customers';
+import Operations from '@/pages/operations';
 import ReportsPage from '@/pages/reports';
 import TicketsPage from '@/pages/tickets';
 import NotificationsPage from '@/pages/notifications';
@@ -74,6 +76,9 @@ function Routes() {
         <Route path="/subscriptions"><Protected><SubscriptionsPage /></Protected></Route>
         <Route path="/resellers"><Protected><ResellersPage /></Protected></Route>
         <Route path="/resellers/:id"><Protected><ResellerDetailPage /></Protected></Route>
+        <Route path="/customers"><Protected><Customers /></Protected></Route>
+        <Route path="/customers/:id"><Protected><Customers /></Protected></Route>
+        <Route path="/operations"><Protected><Operations /></Protected></Route>
         <Route path="/reports"><Protected><ReportsPage /></Protected></Route>
         <Route path="/logs"><Protected><LogsPage /></Protected></Route>
         <Route path="/tickets"><Protected><TicketsPage /></Protected></Route>

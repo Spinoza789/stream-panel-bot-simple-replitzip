@@ -15,6 +15,12 @@ export interface NotificationDraftInput {
   audience: NotificationDraftInputAudience;
   subscriptionFilter?: NotificationSubscriptionFilter;
   subscriptionGroups?: NotificationSubscriptionGroups;
+  /** @maxLength 50 */
+  buttonLabel?: string;
+  /** @maxLength 500 */
+  buttonUrl?: string;
+  /** @minimum 0 */
+  sendAt?: number;
   imageId?: string;
   /**
    * @maxItems 100

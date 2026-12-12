@@ -3,6 +3,7 @@ import { useGetAdminReports, getGetAdminReportsQueryKey, type GetAdminReportsPar
 import { Download } from "lucide-react";
 import { AdminShell } from "@/components/admin/shell";
 import { LIVE, useAdminReady } from "@/components/admin/access";
+import { SalesPanel } from "@/components/admin/sales";
 import { Bar, ErrorState, PageHeader, Panel } from "@/components/admin/bits";
 import { Button } from "@/components/ui/button";
 import { errorMessage, formatDateTime, gbp } from "@/lib/format";
@@ -26,8 +27,8 @@ function Reports() {
   return (
     <>
       <PageHeader
-        title="Reports"
-        description="Revenue counts verified payments only: retail memberships at their GBP price and credit packs at the pack price. Credits used are deductions from reseller balances."
+        title="Sales & reports"
+        description="Explore membership sales and reseller credit packs. Credits used are deductions from reseller balances."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <select value={months} onChange={(e) => setMonths(parseInt(e.target.value, 10))} className="h-8 rounded-lg border border-input bg-card px-2 text-[13px]" data-testid="select-report-months">
@@ -42,6 +43,7 @@ function Reports() {
           </div>
         }
       />
+      <SalesPanel />
       {q.isError ? <ErrorState message={errorMessage(q.error)} onRetry={() => q.refetch()} /> : (
         <>
           <div className="card-shadow mb-4 grid grid-cols-2 overflow-hidden rounded-xl bg-card md:grid-cols-5">

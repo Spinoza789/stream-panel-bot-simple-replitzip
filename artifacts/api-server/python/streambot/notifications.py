@@ -7,12 +7,13 @@ from zoneinfo import ZoneInfo
 from .store import digest
 
 log=logging.getLogger(__name__)
-SUBSCRIPTION_GROUPS=('paid','trial','expired_paid','expired_trial')
+SUBSCRIPTION_GROUPS=('paid','trial','expired_paid','expired_trial','never')
 
 
 def normalize_subscription_groups(value):
     if value is None:return None
-    if (not isinstance(value,list) or not 1<=len(value)<=4
+    if (not isinstance(value,list) or not 1<=len(value)<=len(SUBSCRIPTION_GROUPS)
+            or len(set(map(str,value)))!=len(value)
             or any(not isinstance(group,str) or group not in SUBSCRIPTION_GROUPS for group in value)):
         raise ValueError('Choose at least one valid subscription group.')
     return [group for group in SUBSCRIPTION_GROUPS if group in value]
@@ -153,6 +154,14 @@ class Notifications:
                 matched['expired'].add(contact)
                 if kind in ('paid','trial'):matched['expired_'+kind].add(contact)
         for group in ('expired','expired_paid','expired_trial'):matched[group]-=active
+        if 'never' in groups:
+            with self.store.connection() as db:
+                rows=db.execute("""SELECT c.telegram_id FROM nt_contacts c WHERE NOT EXISTS(
+                    SELECT 1 FROM account_links a JOIN payments p ON p.order_id=a.order_id WHERE a.telegram_id=c.telegram_id)
+                    AND NOT EXISTS(SELECT 1 FROM rs_resellers r JOIN rs_purchases p ON p.reseller_id=r.id
+                        WHERE r.telegram_id=c.telegram_id AND p.status='granted')"""+
+                    (' AND c.telegram_id=?' if uid is not None else ''),(uid,) if uid is not None else ()).fetchall()
+                matched['never']={r[0] for r in rows}
         return set().union(*(matched[group] for group in groups))
 
     def eligible(self,audience,selected=None,*,require_opt_in=True,subscription_filter='all',subscription_groups=None):
@@ -196,6 +205,9 @@ class Notifications:
             if groups is not None:
                 db.execute('INSERT INTO metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
                            ('nt_subscription_groups:'+draft['id'],json.dumps(groups)))
+            scheduled=draft.get('sendAt') or 0
+            if scheduled:
+                db.execute('INSERT INTO metadata VALUES(?,?)',('nt_schedule:'+draft['id'],str(scheduled)))
             parts = draft.get('parts', [None])
             if draft.get('parts'):
                 db.execute('INSERT INTO metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
@@ -208,7 +220,7 @@ class Notifications:
                     db.execute("INSERT INTO nt_deliveries(id,telegram_id,kind,subject,campaign_id,status,due_at,created_at,updated_at) "
                                "VALUES(?,?,'deal',?,?,'pending',?,?,?)",
                                (digest('deal:'+draft['id']+':'+str(uid)+(':'+str(index) if draft.get('parts') else '')),
-                                uid,json.dumps(dict(part=index)),draft['id'],now()+index*3,now(),now()))
+                                uid,json.dumps(dict(part=index)),draft['id'],max(now(),scheduled)+index*3,now(),now()))
             db.execute('DELETE FROM metadata WHERE key=?',('nt_draft:'+str(actor),))
         return draft['id']
 
@@ -244,9 +256,16 @@ class Notifications:
             raw=self.store.metadata('nt_payload:'+campaign['id'])
             if raw:
                 part=json.loads(raw)[json.loads(row['subject']).get('part',0)]
-                return part,{'inline_keyboard':[[settings]]}
+                part=dict(part)
+                link=part.pop('button',None)
+                return part,{'inline_keyboard':([[link]] if link else [])+[[settings]]}
             return campaign['body']+('' if admin_notice else '\n\nYou opted in to deals. Use /stopdeals to unsubscribe.'),{'inline_keyboard':[[settings]]}
         if not prefs['alerts']:return None
+        if row['kind']=='followup':
+            from .operations import followup
+            subject=json.loads(row['subject'])
+            if subject.get('day',0)>1 and not prefs['deals']:return None
+            return followup(self,uid,subject,statuses)
         subject=json.loads(row['subject']);actual=statuses.get(subject['provider_id'])
         owner=next((r for r in self.sources() if r['uid']==uid and r['provider_id']==subject['provider_id'] and r['kind']==subject['kind']),None)
         if not owner:return None
@@ -279,18 +298,24 @@ class Notifications:
             try:
                 records=self.sources()
                 statuses=self.provider_status(records) if records else {}
+                if records:self.service.health['Panel']=('Connected',now())
                 self.enqueue_expiries(records,statuses)
+                from .operations import enqueue
+                enqueue(self,records,statuses,now())
                 self.next_scan=now()+300
             except Exception:
                 self.next_scan=now()+300
+                if statuses is None:self.service.health['Panel']=('Unavailable',now())
                 log.warning('Expiry reminder scan deferred; provider status could not be verified.')
         pause=self.store.metadata('nt_pause_until')
         if pause and int(pause)>now():
             self.backlog=False;return
         with self.store.connection() as db:
             rows=[dict(r) for r in db.execute("SELECT * FROM nt_deliveries WHERE status IN ('pending','retry') AND due_at<=? ORDER BY due_at,id LIMIT 5",(now(),)).fetchall()]
-        if any(r['kind']=='expiry' for r in rows) and statuses is None:
-            try:statuses=self.provider_status([json.loads(r['subject']) for r in rows if r['kind']=='expiry'])
+        def needs_status(row):
+            return row['kind']=='expiry' or (row['kind']=='followup' and not json.loads(row['subject']).get('low'))
+        if statuses is None and any(needs_status(r) for r in rows):
+            try:statuses=self.provider_status([json.loads(r['subject']) for r in rows if needs_status(r)])
             except Exception:statuses=None
         for row in rows:
             if row['kind']=='deal':
@@ -307,7 +332,7 @@ class Notifications:
             if last and now()-last<2:
                 with self.store.connection() as db:db.execute('UPDATE nt_deliveries SET due_at=? WHERE id=?',(last+2,row['id']))
                 continue
-            if row['kind']=='expiry' and statuses is None:
+            if needs_status(row) and statuses is None:
                 with self.store.connection() as db:db.execute('UPDATE nt_deliveries SET due_at=? WHERE id=?',(now()+300,row['id']))
                 continue
             with self.store.connection() as db:

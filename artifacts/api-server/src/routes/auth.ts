@@ -6,7 +6,7 @@ import {
   SetupTotpResponse, EnableTotpBody, DisableTotpBody,
 } from "@workspace/api-zod";
 import { newSecret, otpauthUri, verifyTotp } from "../lib/totp";
-import { clearSession, createSession, deleteUserSessions, getSession, getSessionId, updateSession, SESSION_COOKIE, SESSION_TTL, type SessionData } from "../lib/auth";
+import { ownerSessions, clearSession, createSession, deleteUserSessions, getSession, getSessionId, updateSession, SESSION_COOKIE, SESSION_TTL, type SessionData } from "../lib/auth";
 import { allowedEmail, authConfigured, bootstrapMatches, ownerEmails, requireOwner, sessionActor } from "../lib/admin-auth";
 import { allowPasswordAttempt, hashPassword, passwordProfile, passwordStatus, publicUser,
   serviceActor, verifyPassword, type PasswordProfile } from "../lib/password-auth";
@@ -22,8 +22,11 @@ function setupAvailable() {
 }
 async function newSession(req: Request, res: Response, profile: PasswordProfile) {
   await clearSession(res, getSessionId(req));
-  const sid = await createSession({ kind: "password-v1", credentialVersion: profile.version,
+  const device = (req.get("user-agent") || "Unknown browser").slice(0, 180);
+  const started = Math.floor(Date.now()/1000);
+  const sid = await createSession({ device, started, kind: "password-v1", credentialVersion: profile.version,
     user: publicUser(profile) });
+  await adminRequest(serviceActor(profile.id), "POST", "/api/_admin/desk/login", { device }).catch(() => undefined);
   res.cookie(SESSION_COOKIE, sid, {
     httpOnly: true, secure: true, sameSite: "lax", path: "/", maxAge: SESSION_TTL,
   });
@@ -35,6 +38,13 @@ async function attempt(req: Request, res: Response, kind: "login" | "setup" | "u
   }
   return true;
 }
+router.post("/auth/sessions", requireOwner, async (req, res) => {
+  const revoke = req.body?.revoke;
+  if (revoke !== undefined && (typeof revoke !== "string" || !/^[a-f0-9]{64}$/.test(revoke))) {
+    res.status(400).json({ error: "Invalid session." }); return;
+  }
+  res.json({ items: await ownerSessions(req.user!.id, getSessionId(req)!, revoke) });
+});
 router.get("/auth/user", (req, res) => {
   res.json(GetCurrentAuthUserResponse.parse({ user: req.isAuthenticated() ? req.user : null }));
 });

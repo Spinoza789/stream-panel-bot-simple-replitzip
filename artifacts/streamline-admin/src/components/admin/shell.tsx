@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import { useAuth, displayName } from "@/lib/auth";
 import { useGetAdminOverview, getGetAdminOverviewQueryKey } from "@workspace/api-client-react";
-import { BarChart3, Home, Hourglass, LifeBuoy, LogOut, Megaphone, Menu, Moon, Package, ScrollText, Search, Settings2, Sun, Tv, Users, X } from "lucide-react";
+import { Activity, Contact, BarChart3, Home, Hourglass, LifeBuoy, LogOut, Megaphone, Menu, Moon, Package, ScrollText, Search, Settings2, Sun, Tv, Users, X } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "@/lib/utils";
 import { prefetchLikelyScreens, prefetchScreen } from "@/lib/prefetch";
@@ -37,7 +37,7 @@ function Frame({ children }: { children: ReactNode }) {
   const search = (e: FormEvent) => {
     e.preventDefault();
     const q = query.trim().slice(0, 80);
-    setLocation(q ? `/orders?q=${encodeURIComponent(q)}` : "/orders");
+    setLocation(q ? `/customers?q=${encodeURIComponent(q)}` : "/customers");
   };
   return (
     <div className="min-h-[100dvh] bg-background">
@@ -52,8 +52,8 @@ function Frame({ children }: { children: ReactNode }) {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             maxLength={80}
-            placeholder="Search orders by ID, Telegram ID or @username"
-            aria-label="Search orders"
+            placeholder="Search by customer, order or transaction"
+            aria-label="Search customers and orders"
             data-testid="input-global-search"
             className="h-8 w-full rounded-lg border border-[#4a4a4a] bg-[#303030] pl-9 pr-3 text-sm text-white placeholder:text-[#b5b5b5] focus:border-white focus:outline-none"
           />
@@ -87,7 +87,7 @@ function Frame({ children }: { children: ReactNode }) {
         >
           <form onSubmit={(e) => { search(e); setOpen(false); }} role="search" className="relative mb-2 sm:hidden">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-            <input value={query} onChange={(e) => setQuery(e.target.value)} maxLength={80} placeholder="Search orders" aria-label="Search orders" data-testid="input-drawer-search"
+            <input value={query} onChange={(e) => setQuery(e.target.value)} maxLength={80} placeholder="Search customers and orders" aria-label="Search customers and orders" data-testid="input-drawer-search"
               className="h-9 w-full rounded-lg border border-input bg-card pl-8 pr-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring" />
           </form>
           <Nav onNavigate={() => setOpen(false)} />
@@ -125,14 +125,16 @@ function Nav({ onNavigate }: { onNavigate: () => void }) {
     { href: "/resellers", label: "Resellers", icon: Users, count: ov.data?.activeResellers, hot: false },
     { href: "/tickets", label: "Tickets", icon: LifeBuoy, count: ov.data?.openTickets, hot: true },
     { href: "/notifications", label: "Notifications", icon: Megaphone, count: undefined, hot: false },
-    { href: "/reports", label: "Reports", icon: BarChart3, count: undefined, hot: false },
+    { href: "/customers", label: "Customers", icon: Contact, count: undefined, hot: false },
+    { href: "/operations", label: "Operations", icon: Activity, count: undefined, hot: false },
+    { href: "/reports", label: "Sales & reports", icon: BarChart3, count: undefined, hot: false },
     { href: "/logs", label: "Logs", icon: ScrollText, count: undefined, hot: false },
     { href: "/settings", label: "Settings", icon: Settings2, count: undefined, hot: false },
   ];
   return (
     <nav className="flex flex-col gap-0.5 lg:h-full">
       {items.map((it) => {
-        const active = loc === it.href || ((it.href === "/orders" || it.href === "/resellers") && loc.startsWith(it.href + "/"));
+        const active = loc === it.href || ((it.href === "/customers" || it.href === "/orders" || it.href === "/resellers") && loc.startsWith(it.href + "/"));
         return (
           <Link
             key={it.href}

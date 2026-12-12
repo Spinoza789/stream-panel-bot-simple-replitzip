@@ -63,6 +63,8 @@ def register_admin(app, service):
     register_password_routes(routes, store)
     from .admin_notifications import register_notification_routes
     register_notification_routes(routes, service)
+    from .desk import register_desk
+    register_desk(routes, service)
 
     @routes.before_request
     def authenticate():

@@ -3,6 +3,7 @@ import { useGetAdminOverview, getGetAdminOverviewQueryKey } from "@workspace/api
 import { ArrowRight, Inbox } from "lucide-react";
 import { AdminShell } from "@/components/admin/shell";
 import { LIVE, useAdminReady } from "@/components/admin/access";
+import { SalesPanel } from "@/components/admin/sales";
 import { Bar, EmptyState, ErrorState, PageHeader, Panel } from "@/components/admin/bits";
 import { OrdersTable } from "@/components/admin/orders-table";
 import { errorMessage, gbp, humanize } from "@/lib/format";
@@ -28,9 +29,10 @@ function Overview() {
     <>
       <PageHeader
         title="Home"
-        description="Order counts across the checkout. These are counts of orders, not revenue."
+        description="Sales, renewals and the latest checkout activity."
         eyebrow={d ? <span className="inline-flex items-center gap-1.5"><span className="h-1.5 w-1.5 rounded-full bg-[#29845a]" /> Mode <b className="font-mono text-xs text-foreground">{d.mode}</b></span> : undefined}
       />
+      <SalesPanel compact />
       {q.isError ? (
         <ErrorState message={errorMessage(q.error)} onRetry={() => q.refetch()} />
       ) : (
@@ -63,7 +65,7 @@ function Overview() {
           {d && (
             <div className="card-shadow mt-4 grid grid-cols-2 overflow-hidden rounded-xl bg-card md:grid-cols-4" data-testid="card-business-metrics">
               {[
-                { k: "Revenue this month", v: gbp(d.revenueMonthGbp), hint: "Verified payments, retail and packs", href: "/reports" },
+                { k: "Revenue this month", v: gbp(d.revenueMonthGbp), hint: "Verified memberships and granted packs", href: "/reports" },
                 { k: "Credits sold this month", v: d.creditsSoldMonth.toLocaleString(), hint: "Granted from verified packs", href: "/reports" },
                 { k: "Active resellers", v: d.activeResellers.toLocaleString(), hint: "Can buy, create and extend", href: "/resellers" },
                 { k: "Tests converted", v: d.testsConverted.toLocaleString(), hint: "Free tests upgraded to paid", href: "/reports" },

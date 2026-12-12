@@ -238,6 +238,17 @@
       </section>
 
       <section id="view-history" hidden>
+        <article class="card">
+          <div class="card-head"><h2>Monthly sales and credit statement</h2><button class="secondary" id="statement-csv" disabled>Download CSV</button></div>
+          <label>Month (UTC)<input id="statement-month" type="month"></label>
+          <p id="statement-summary" aria-live="polite"></p>
+          <details><summary>Calculate gross profit</summary>
+            <p class="muted">Enter what customers paid and your cost for the credits used this month. These figures stay on this page.</p>
+            <label>Sales revenue (£)<input type="number" id="statement-revenue" min="0" step="0.01"></label>
+            <label>Cost of sales (£)<input type="number" id="statement-cost" min="0" step="0.01"></label>
+            <p id="statement-profit" aria-live="polite"></p>
+          </details>
+        </article>
         <div class="page-head"><h1>Credit history</h1><a class="secondary" id="export-history" href="#" download>Export CSV</a></div>
         <article class="card index">
           <div class="table-wrap"><table class="index-table"><thead><tr><th>Date</th><th>Credits</th><th>Reason</th><th class="hide-sm">Reference</th></tr></thead><tbody id="history-list"></tbody></table></div>

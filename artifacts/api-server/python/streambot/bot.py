@@ -416,6 +416,8 @@ class TelegramBot:
         parts=text.split(maxsplit=1);command=(parts[0].split('@')[0].lower() if parts else '')
         try:
             self.notifications.contact(uid,incoming=True)
+            from .offers import command as offer_command
+            if offer_command(self,uid,command,parts[1] if len(parts)>1 else ''):return
             if self.payment_approval.message(uid,command,parts[1] if len(parts)>1 else ''):return
             if self.trial_recovery.message(uid,command,parts[1] if len(parts)>1 else ''):return
             if self.notifications.message(uid,command,parts[1] if len(parts)>1 else ''):return
@@ -480,10 +482,11 @@ class TelegramBot:
                     self.notifications.recover()
                     me=self.api('getMe',{})
                     if isinstance(me,dict) and isinstance(me.get('username'),str):self.store.metadata('bot_username',me['username'])  # for the web panel's Log in with Telegram link
-                    self.api('setMyCommands',{'commands':[{'command':c,'description':d} for c,d in [('start','Account assistant'),('trial','One free 24-hour trial'),('status','Linked account status'),('link','Link an existing account'),('notifications','Reminders and optional deals'),('contact','Message support'),('support','Message support'),('cancel','Leave support chat'),('myid','Show my Telegram ID'),('privacy','Data information')]]})
+                    self.api('setMyCommands',{'commands':[{'command':c,'description':d} for c,d in [('start','Account assistant'),('trial','One free 24-hour trial'),('status','Linked account status'),('discount','Apply a membership discount'),('refer','Your referral link and rewards'),('link','Link an existing account'),('notifications','Reminders and optional deals'),('contact','Message support'),('support','Message support'),('cancel','Leave support chat'),('myid','Show my Telegram ID'),('privacy','Data information')]]})
                     registered=True
                 stage='poll'
                 updates=self.api('getUpdates',{'offset':offset,'timeout':0 if self.notifications.backlog else 25,'allowed_updates':['message','callback_query']})
+                self.service.health['Telegram']=('Connected',int(time.time()))
                 for update in updates:
                     if stop.is_set(): break
                     stage='handle_update'
@@ -504,6 +507,7 @@ class TelegramBot:
                 if self.notifications.backlog:stop.wait(1)
             except Exception as exc:
                 if isinstance(exc,TelegramError):
+                    self.service.health['Telegram']=('Unavailable',int(time.time()))
                     log.warning('Telegram assistant paused (%s, Telegram API code %s); retrying.',exc.method or 'request',exc.code)
                     stop.wait(5)
                     continue

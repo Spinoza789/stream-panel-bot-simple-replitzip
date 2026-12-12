@@ -30,7 +30,7 @@ paths:
         - name: subscriptionGroups
           in: query
           description: Comma-separated subscription groups; matches any selected group
-          schema: { type: string, pattern: "^(paid|trial|expired_paid|expired_trial)(,(paid|trial|expired_paid|expired_trial)){0,3}$" }
+          schema: { type: string, pattern: "^(paid|trial|expired_paid|expired_trial|never)(,(paid|trial|expired_paid|expired_trial|never)){0,4}$" }
       responses:
         "200":
           description: Known bot contacts matching a Telegram ID or username
@@ -632,11 +632,11 @@ components:
       enum: [all, paid, trial, expired]
     NotificationSubscriptionGroup:
       type: string
-      enum: [paid, trial, expired_paid, expired_trial]
+      enum: [paid, trial, expired_paid, expired_trial, never]
     NotificationSubscriptionGroups:
       type: array
       minItems: 1
-      maxItems: 4
+      maxItems: 5
       items: { $ref: "#/components/schemas/NotificationSubscriptionGroup" }
     NotificationDraftInput:
       type: object
@@ -646,6 +646,9 @@ components:
         audience: { type: string, enum: [retail, resellers, all, specific] }
         subscriptionFilter: { $ref: "#/components/schemas/NotificationSubscriptionFilter" }
         subscriptionGroups: { $ref: "#/components/schemas/NotificationSubscriptionGroups" }
+        buttonLabel: { type: string, maxLength: 50 }
+        buttonUrl: { type: string, maxLength: 500 }
+        sendAt: { type: integer, minimum: 0 }
         imageId: { type: string, default: "" }
         recipientIds:
           type: array
@@ -680,6 +683,9 @@ components:
         audience: { type: string, enum: [retail, resellers, all, specific] }
         subscriptionFilter: { $ref: "#/components/schemas/NotificationSubscriptionFilter" }
         subscriptionGroups: { $ref: "#/components/schemas/NotificationSubscriptionGroups" }
+        buttonLabel: { type: string, maxLength: 50 }
+        buttonUrl: { type: string, maxLength: 500 }
+        sendAt: { type: integer, minimum: 0 }
         recipients: { type: integer }
         selectedUsers: { type: array, items: { $ref: "#/components/schemas/NotificationRecipient" } }
         skippedRecipients: { type: integer }
@@ -696,6 +702,7 @@ components:
         audience: { type: string }
         status: { type: string }
         createdAt: { type: integer }
+        sendAt: { type: integer }
         counts:
           type: object
           additionalProperties: { type: integer }

@@ -13,5 +13,6 @@ export interface NotificationCampaign {
   audience: string;
   status: string;
   createdAt: number;
+  sendAt?: number;
   counts: NotificationCampaignCounts;
 }

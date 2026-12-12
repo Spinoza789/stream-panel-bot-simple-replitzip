@@ -10,6 +10,8 @@ export const SESSION_TTL = 7 * 24 * 60 * 60 * 1000;
 export interface SessionData {
   kind: 'password-v1';
   credentialVersion: number;
+  device?: string;
+  started?: number;
   user: AuthUser;
 }
 
@@ -55,6 +57,21 @@ export async function deleteSession(sid: string): Promise<void> {
 }
 export async function deleteUserSessions(id: string): Promise<void> {
   await db.delete(sessionsTable).where(sql`${sessionsTable.sess}->'user'->>'id' = ${id}`);
+}
+
+export async function ownerSessions(userId: string, current: string, revoke?: string) {
+  const rows = await db.select().from(sessionsTable)
+    .where(sql`${sessionsTable.sess}->'user'->>'id' = ${userId} AND ${sessionsTable.expire} > now()`);
+  const items = [];
+  for (const row of rows) {
+    const data = row.sess as unknown as SessionData;
+    if (data.kind !== "password-v1") continue;
+    const id = crypto.createHash("sha256").update(row.sid).digest("hex");
+    if (id === revoke && row.sid !== current) { await deleteSession(row.sid); continue; }
+    items.push({ id, current: row.sid === current, device: data.device ?? "Earlier session",
+      started: data.started, expires: Math.floor(row.expire.getTime()/1000) });
+  }
+  return items;
 }
 
 export async function clearSession(res: Response, sid?: string): Promise<void> {

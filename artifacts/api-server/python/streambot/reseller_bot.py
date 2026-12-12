@@ -13,6 +13,10 @@ from .trial_message import APP_DOWNLOAD_GUIDE
 log=logging.getLogger(__name__)
 
 
+def pounds(pence):
+    return f"{pence/100:.2f}".rstrip('0').rstrip('.')
+
+
 def date(value):
     return datetime.fromtimestamp(int(value),ZoneInfo('Europe/London')).strftime('%d %b %Y %H:%M %Z')
 
@@ -51,9 +55,9 @@ class ResellerBot:
         if self.bot.service.config['mode']=='demo' and self.bot.service.config.get('demo_banner',True):text='DEMO — simulated accounts and payments only.\n\n'+text
         self.bot.send(uid,text,keyboard(rows or []),parse_mode=parse_mode,keep=keep)
 
-    def credit_guide(self):
+    def credit_guide(self,uid=None):
         """What credits buy and what packs cost, as Telegram HTML built from the live price tables."""
-        packages=[p for p in self.r.finance.packages() if p['active']]
+        packages=[p for p in self.r.finance.packages(uid) if p['active']]
         by_month={}
         for c in self.r.web.costs():by_month.setdefault(c['months'],{})[c['connections']]=c['credits']
         devices=sorted({n for row in by_month.values() for n in row})
@@ -68,12 +72,12 @@ class ResellerBot:
                '🎁 24-hour customer trials are free (limits apply).']
         if packages:
             width=max(len(str(p['credits'])) for p in packages)
-            rows=[f"£{p['price_pence']//100:<4}→ {str(p['credits']).rjust(width)} credits  (£{p['price_pence']/p['credits']/100:.2f} each)" for p in packages]
+            rows=[f"£{pounds(p['price_pence'])} → {str(p['credits']).rjust(width)} credits  (£{p['price_pence']/p['credits']/100:.2f} each)" for p in packages]
             lines+=['','<b>💰 CREDIT PACKS</b>','<pre>'+'\n'.join(rows)+'</pre>']
             year=by_month.get(12,{}).get(1)
             example=min((p for p in packages if year and p['credits']>=year),key=lambda p:p['price_pence'],default=None)  # smallest pack worth a full year
             if example:
-                lines.append('<i>Example: £'+str(example['price_pence']//100)+' = '+str(example['credits'])+' credits = '
+                lines.append('<i>Example: £'+pounds(example['price_pence'])+' = '+str(example['credits'])+' credits = '
                              +str(example['credits']//year)+' full-year subscriptions + '+str(example['credits']%year)+' months spare.</i>')
         return '\n'.join(lines)
 
@@ -84,7 +88,7 @@ class ResellerBot:
             text=('<b>🏪 BECOME A RESELLER</b>\n\n'
                   'Sell '+self.bot.service.config['brand']+' subscriptions to your own customers and keep the margin. '
                   'No application, no waiting: <b>buy a credit pack and your reseller account is live.</b>\n\n'
-                  +self.credit_guide()+
+                  +self.credit_guide(uid)+
                   '\n\nCreate trials and subscriptions in seconds here or on the web dashboard, and track every customer, expiry and credit.')
             rows=[[button('💳 Buy credits & start reselling','packages')],
                   [{'text':'💬 Questions? Contact support','callback_data':'menu:contact'}],
@@ -255,7 +259,7 @@ class ResellerBot:
             if name in ('home','apply'):
                 self.state(uid,clear=True);self.home(uid)
             elif name=='guide':
-                self.send(uid,self.credit_guide(),[[button('💳 Buy credits','packages')]],parse_mode='HTML')
+                self.send(uid,self.credit_guide(uid),[[button('💳 Buy credits','packages')]],parse_mode='HTML')
             elif name=='weblogin':
                 member=self.r.web.approve_login(parts[2],uid)
                 self.bot.send(uid,'✅ Logged in as @'+(member.get('username') or 'you')+'. Go back to your browser; the panel opens by itself.' if member.get('username') else '✅ Logged in. Go back to your browser; the panel opens by itself.',keyboard([],False),keep=True)
@@ -290,10 +294,10 @@ class ResellerBot:
                 member=self.r.member(uid)
                 if not member:self.r.finance.register(uid,sender.get('username',''));member=self.r.member(uid)
                 if member['status']=='suspended':raise CheckoutError('Your reseller account is suspended and cannot buy credits.')
-                packages=self.r.finance.packages()
+                packages=self.r.finance.packages(uid)
                 self.send(uid,('💳 BUY CREDITS\n\nPick a pack. Pay in crypto on the next screen; credits land in your account as soon as the payment is verified'
                                +(' and your reseller account goes live.' if member['status']=='pending' else '.')),
-                          [[button(f"£{p['price_pence']//100} → {p['credits']} credits",'package:'+p['id'])] for p in packages if p['active']]
+                          [[button(f"£{pounds(p['price_pence'])} → {p['credits']} credits",'package:'+p['id'])] for p in packages if p['active']]
                           +[[button('💡 What credits buy','guide')]])
             elif name=='package':
                 if (self.r.member(uid) or {}).get('status','suspended')=='suspended':raise CheckoutError('Your reseller account is suspended and cannot buy credits.')

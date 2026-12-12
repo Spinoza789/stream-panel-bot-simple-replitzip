@@ -61,7 +61,7 @@ production data with demo state or copy development sessions into production.
 
 ## Operational scope and safeguards
 
-- Overview is stored order counts, not revenue or active-subscription estimates.
+- Home shows recorded sales, order counts and customer totals from saved expiry dates.
 - Orders are paginated/searchable by ID, exact Telegram ID, exact Telegram @username or
   the full transaction ID. An order's page shows its TXID with a link to the public
   block explorer, marked verified once the order is paid or fulfilled.
@@ -118,9 +118,7 @@ use production data or actual passwords for these tests.
   statistics, recent credit history, and lets the owner suspend/reactivate or adjust
   credits. Each action needs a reason and is written to `rs_audit` with the website
   actor (administrator column 0, actor string in the details).
-- **Reports**: revenue per month from verified payments only (retail memberships at GBP
-  price, credit packs at pack price), credits sold and used, tests and conversions, plus
-  per-reseller totals. Both tables export as CSV from the browser.
+- **Sales & reports** includes verified retail payments and granted credit packs at their recorded GBP prices, credits sold and used, trials and conversions, and reseller totals. The monthly tables and daily chart export as CSV.
 - **Settings › Rate card**: credit pack prices and credits, subscription costs in
   credits per duration and device count, and trial limits. Changes apply to new orders
   and are audited with the reason given.
@@ -233,3 +231,109 @@ Settings → Bot FAQ holds the questions and answers customers see under FAQ in 
 bot. Add, reorder, edit or remove entries and press Save FAQ; changes show in the bot
 straight away. Up to 30 entries, questions up to 120 characters, answers up to 1500. While
 the list is empty the bot hides the FAQ button and offers Support in its place.
+
+## Sales and customers
+
+Home and Sales & reports refresh the sales metrics every minute. Choose 7, 30, 90
+or 365 days and switch between daily sales and first-time buyers. Select a bar
+to inspect a day or download the daily CSV. The last bar includes today so far.
+The comparison covers the same number of preceding UTC calendar days.
+
+- Sales use the recorded GBP invoice price after discounts. Each verified retail
+  payment or granted pack counts once, on its order date. Pack sales include manual
+  grants. Credit deductions and free trials add no revenue. These figures measure
+  invoiced sales and do not account for exchange differences, refunds or fees.
+- Buyer counts use linked Telegram IDs. A repeat buyer has two or more purchases in
+  the chosen period. Retention measures how many buyers from the preceding period
+  bought again. Long prepaid plans can lower that percentage.
+- Trial conversion counts people who started a fulfilled retail trial in the
+  period and subsequently paid for a membership. Active, lapsed and upcoming
+  expiries use saved service dates. A customer with multiple plans can have one
+  expiring soon even if another runs longer.
+- Customers and the header search match Telegram IDs, usernames, ticket references,
+  reseller customer references, linked orders and transaction IDs. Follow the
+  Orders link for unlinked checkouts. Profiles show recorded ticket messages and
+  broadcast activity. Private owner notes are encrypted and never sent to customers.
+
+## Campaigns and reminders
+
+In Notifications, Select all covers the four subscription groups. Never purchased
+is a separate choice for contacts without linked payments or granted credit packs.
+Manual announcements still exclude blocked chats and inactive reseller accounts.
+A recipient who qualifies for several groups receives one copy.
+
+Text templates store just the message. Select a local delivery time or leave it
+blank for immediate delivery. An optional HTTPS button appears on the final part.
+Preview again after editing. Send test delivers immediately to the configured
+Telegram support administrator, even when a future time is set. Confirmation queues
+the audience captured by the preview. Eligibility is checked again for delivery.
+People added after confirmation are excluded. Review per-person delivery status
+in Recent broadcasts. Cancellation stops pending parts. Telegram cannot recall a
+delivered message or guarantee the outcome of an interrupted request.
+
+Operations starts with the new automations disabled. The Telegram worker handles
+trial follow-ups one day after expiry and return invitations 7, 14 or 30 days
+after expiry. Both require reminders to be enabled. Return invitations also
+require deals opt-in. The worker checks for renewal before sending. Set the low
+credit threshold above zero for daily reminders to active resellers at or below
+that balance. A zero threshold disables them.
+
+## Promotions and reseller pricing
+
+- Create fixed GBP or percentage discounts with expiry and a maximum number of
+  quotes. In Telegram, use `/discount CODE` before requesting a new membership
+  invoice or renewal. Use `/discount clear` to remove it. Only one code applies.
+  The minimum discounted price is £1. A use is consumed when a new invoice is
+  issued, including unpaid invoices, because payments can settle later. Disabling
+  a code leaves issued invoices unchanged.
+- Set a referral percentage to enable `/refer`. New referrals must use the link
+  before linking a purchase. After a verified membership is fulfilled, the referrer
+  can retrieve a personal, single-use, 30-day discount with `/refer`.
+- On the reseller detail page, custom GBP prices replace standard prices for that
+  reseller. The percentage discount then applies to every pack with a minimum
+  price of £1. Clear the prices and set the percentage to zero to restore defaults.
+  Existing quotes keep their prices. The credit cost table stays unchanged.
+- Resellers can download monthly UTC statements in Credit history. Credit and
+  pack movements use the posting date. The gross profit calculator uses manually
+  entered sales revenue and cost of sales. These inputs remain in the browser.
+  Bulk extensions preview each account and show the total before confirmation.
+  They run separately, so a failed extension does not roll back earlier successes.
+
+## Operations and recovery checks
+
+Service health shows the last observed provider and worker activity. A quiet
+service can go stale. Optional Telegram alerts go to the support administrator
+while the worker, database and Telegram connection are available. An external
+uptime monitor is still needed for a total outage. Owner sessions lists current
+devices, allows revoking other sessions and shows up to 50 recorded sign-ins
+and session rotations. Browser descriptions come from the user agent.
+
+The backup command runs separately from the web app. Run it from
+`artifacts/api-server/python` with the app dependencies, the original
+`STREAMBOT_CREDENTIAL_KEY` and an independent Fernet `STREAMBOT_BACKUP_KEY`
+supplied by a secret manager. Keep both keys separate from the archive. For a
+local demo, supply the existing demo key as the credential key to this command.
+Do not rotate either key as part of a backup.
+
+```sh
+python3 -m streambot.verified_backup --sqlite data/demo.sqlite3 /private/backups/demo.enc
+python3 -m streambot.verified_backup --postgres /private/backups/checkout.enc
+python3 -m streambot.verified_backup --verify-only /private/backups/checkout.enc
+```
+
+Choose the command for your database. Use a fresh filename for each backup.
+PostgreSQL uses the configured managed or external connection and backs up the
+`stream_panel_bot_live` schema. Website sessions, external image storage and
+secrets are outside the archive. The PostgreSQL tools `pg_dump`, `pg_restore`,
+`initdb` and `pg_ctl` must be on PATH and compatible with the source server.
+Run as an unprivileged user. Provide private temporary disk space for the dump
+and restored copy, and sufficient memory for encryption of the whole archive.
+
+Each new archive is decrypted and checked using a temporary SQLite copy or
+a disposable, socket-only PostgreSQL cluster. The check reads key tables and
+validates the credential key, including a sample encrypted record when available.
+Only a successful check updates the timestamp in Operations. Verify-only repeats
+the rehearsal without touching the source. A failed command can leave an
+unverified archive. Schedule the command on a protected backup host with unique
+filenames, external retention and failure monitoring. No schedule is installed
+automatically.

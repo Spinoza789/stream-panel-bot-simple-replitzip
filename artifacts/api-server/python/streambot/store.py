@@ -131,7 +131,9 @@ class Store:
                                    (owner_telegram_id,now)).fetchall()
                 for row in pending:
                     existing=self.decode(row)
-                    if existing['plan']['id']==plan['id'] and existing['asset']['id']==asset['id']:
+                    if (existing['plan']['id']==plan['id'] and existing['asset']['id']==asset['id']
+                        and existing['plan'].get('discount_code')==plan.get('discount_code')
+                        and existing['plan'].get('renew_of')==plan.get('renew_of')):
                         if request_key:
                             db.execute('INSERT OR REPLACE INTO metadata VALUES(?,?)',(request_key,existing['id']))
                         return None,existing
@@ -152,6 +154,9 @@ class Store:
                 candidates = [base_units + n * quantum for n in range(1, max_nonce+1) if str(base_units + n * quantum) not in reserved]
                 if not candidates: raise ValueError('All payment quotes are reserved. Please try later.')
                 amount = secrets.choice(candidates)
+            if plan.get('discount_code'):
+                from .offers import reserve
+                reserve(db,owner_telegram_id,plan)
             db.execute('INSERT INTO orders(id,token_hash,kind,telegram_id,plan_json,asset_json,amount_units,created_at,expires_at,status) VALUES(?,?,?,?,?,?,?,?,?,?)',
                        (order_id, digest(token), 'trial' if telegram_id is not None else 'paid', telegram_id,
                         json.dumps(plan), json.dumps(asset), str(amount), now, now+lifetime, 'paid' if telegram_id is not None else 'pending'))

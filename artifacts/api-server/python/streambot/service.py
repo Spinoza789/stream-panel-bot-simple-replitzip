@@ -16,6 +16,7 @@ class CheckoutError(Exception): pass
 class CheckoutService:
     def __init__(self, config, store, verifier, panel, rates=None):
         self.config = config; self.store = store; self.verifier = verifier; self.panel = panel
+        self.health = {}
         self.rates = rates or Rates(demo=config['mode']=='demo')
         from .resellers import Resellers
         self.resellers=Resellers(self)
@@ -56,10 +57,14 @@ class CheckoutService:
         self.resellers.guard(owner_telegram_id)
         asset=self.config['assets'].get(asset_id)
         if not asset or not asset.get('enabled',True):raise CheckoutError('Unknown payment network.')
-        plan = dict(plan)
+        from .offers import apply
+        plan = apply(self.store,owner_telegram_id,dict(plan))
         if 'gbp_price' in plan:
             try: quote = self.rates.snapshot(asset['symbol'])
-            except RateUnavailable as exc: raise CheckoutError(str(exc)) from None
+            except RateUnavailable as exc:
+                self.health['Exchange rates']=('Unavailable',int(time.time()))
+                raise CheckoutError(str(exc)) from None
+            self.health['Exchange rates']=('Connected',int(time.time()))
             rate=quote['crypto_per_gbp']
             plan['fx_rate'] = str(rate)
             plan['gbp_usd_rate']=str(quote['usd_per_gbp'])
@@ -102,6 +107,11 @@ class CheckoutService:
         renewal=dict(plan,name=plan['name']+' renewal',detail='Extends your current login by '+str(plan['months'])+(' month' if plan['months']==1 else ' months'),
                      renew_of=order_id,renew_panel_id=panel_id)
         renewal.pop('reseller_purchase',None)
+        renewal.pop('trial_upgrade',None)
+        if 'discount_code' in renewal:
+            original_price = Decimal(renewal['gbp_price']) + Decimal(renewal.pop('discount_pence'))/100
+            renewal['gbp_price'] = str(original_price)
+            renewal.pop('discount_code')
         return self.quote_plan(renewal,asset_id,owner_telegram_id=telegram_id,request_key=request_key)
 
     def trial_upgrade_target(self,telegram_id):
@@ -195,6 +205,7 @@ class CheckoutService:
         asset['rpc_url'] = self.config['assets'][asset['id']].get('rpc_url','')
         try:
             proof = self.verifier.verify(asset,order['txid'],order['created_at'],order['expires_at'])
+            self.health['Payments']=('Connected',int(time.time()))
             if proof['network'] != asset['network']: raise PaymentRejected('Wrong payment network.')
             if not order['created_at'] <= proof['block_time'] <= order['expires_at']: raise PaymentRejected('The payment was made outside this quote’s time window. Contact support.')
             self.amount_check(order,proof)
@@ -204,6 +215,7 @@ class CheckoutService:
         except PaymentRejected as exc:
             self.store.update_pending_verification(order['id'],order['txid'],message=str(exc),txid=None)
         except ChainUnavailable:
+            self.health['Payments'] = ('Unavailable',int(time.time()))
             self.store.update_pending_verification(order['id'],order['txid'],message='The blockchain provider is temporarily unavailable. We will retry automatically.')
         finally: self.store.update_pending_verification(order['id'],order['txid'],last_check=int(time.time()))
 

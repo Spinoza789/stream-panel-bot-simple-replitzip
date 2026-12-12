@@ -9,6 +9,6 @@ import type { NotificationSubscriptionGroup } from "./notificationSubscriptionGr
 
 /**
  * @minItems 1
- * @maxItems 4
+ * @maxItems 5
  */
 export type NotificationSubscriptionGroups = NotificationSubscriptionGroup[];

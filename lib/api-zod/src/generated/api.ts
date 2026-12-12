@@ -15,6 +15,7 @@ export const GetAdminNotificationsResponse = zod.object({
       audience: zod.string(),
       status: zod.string(),
       createdAt: zod.number().int(),
+      sendAt: zod.number().int().optional(),
       counts: zod.record(zod.string(), zod.number().int()),
     }),
   ),
@@ -29,7 +30,7 @@ export const searchAdminNotificationRecipientsQueryPageMax = 10000;
 
 export const searchAdminNotificationRecipientsQuerySubscriptionGroupsRegExp =
   new RegExp(
-    "^(paid|trial|expired_paid|expired_trial)(,(paid|trial|expired_paid|expired_trial)){0,3}$",
+    "^(paid|trial|expired_paid|expired_trial|never)(,(paid|trial|expired_paid|expired_trial|never)){0,4}$",
   );
 
 export const SearchAdminNotificationRecipientsQueryParams = zod.object({
@@ -69,7 +70,13 @@ export const SearchAdminNotificationRecipientsResponse = zod.object({
 
 export const previewAdminNotificationBodyBodyMax = 20000;
 
-export const previewAdminNotificationBodySubscriptionGroupsMax = 4;
+export const previewAdminNotificationBodySubscriptionGroupsMax = 5;
+
+export const previewAdminNotificationBodyButtonLabelMax = 50;
+
+export const previewAdminNotificationBodyButtonUrlMax = 500;
+
+export const previewAdminNotificationBodySendAtMin = 0;
 
 export const previewAdminNotificationBodyImageIdDefault = ``;
 export const previewAdminNotificationBodyRecipientIdsItemRegExp = new RegExp(
@@ -82,9 +89,24 @@ export const PreviewAdminNotificationBody = zod.object({
   audience: zod.enum(["retail", "resellers", "all", "specific"]),
   subscriptionFilter: zod.enum(["all", "paid", "trial", "expired"]).optional(),
   subscriptionGroups: zod
-    .array(zod.enum(["paid", "trial", "expired_paid", "expired_trial"]))
+    .array(
+      zod.enum(["paid", "trial", "expired_paid", "expired_trial", "never"]),
+    )
     .min(1)
     .max(previewAdminNotificationBodySubscriptionGroupsMax)
+    .optional(),
+  buttonLabel: zod
+    .string()
+    .max(previewAdminNotificationBodyButtonLabelMax)
+    .optional(),
+  buttonUrl: zod
+    .string()
+    .max(previewAdminNotificationBodyButtonUrlMax)
+    .optional(),
+  sendAt: zod
+    .number()
+    .int()
+    .min(previewAdminNotificationBodySendAtMin)
     .optional(),
   imageId: zod.string().default(previewAdminNotificationBodyImageIdDefault),
   recipientIds: zod
@@ -95,16 +117,37 @@ export const PreviewAdminNotificationBody = zod.object({
     .optional(),
 });
 
-export const previewAdminNotificationResponseSubscriptionGroupsMax = 4;
+export const previewAdminNotificationResponseSubscriptionGroupsMax = 5;
+
+export const previewAdminNotificationResponseButtonLabelMax = 50;
+
+export const previewAdminNotificationResponseButtonUrlMax = 500;
+
+export const previewAdminNotificationResponseSendAtMin = 0;
 
 export const PreviewAdminNotificationResponse = zod.object({
   previewId: zod.string(),
   audience: zod.enum(["retail", "resellers", "all", "specific"]),
   subscriptionFilter: zod.enum(["all", "paid", "trial", "expired"]).optional(),
   subscriptionGroups: zod
-    .array(zod.enum(["paid", "trial", "expired_paid", "expired_trial"]))
+    .array(
+      zod.enum(["paid", "trial", "expired_paid", "expired_trial", "never"]),
+    )
     .min(1)
     .max(previewAdminNotificationResponseSubscriptionGroupsMax)
+    .optional(),
+  buttonLabel: zod
+    .string()
+    .max(previewAdminNotificationResponseButtonLabelMax)
+    .optional(),
+  buttonUrl: zod
+    .string()
+    .max(previewAdminNotificationResponseButtonUrlMax)
+    .optional(),
+  sendAt: zod
+    .number()
+    .int()
+    .min(previewAdminNotificationResponseSendAtMin)
     .optional(),
   recipients: zod.number().int(),
   selectedUsers: zod
@@ -142,6 +185,7 @@ export const SendAdminNotificationResponse = zod.object({
       audience: zod.string(),
       status: zod.string(),
       createdAt: zod.number().int(),
+      sendAt: zod.number().int().optional(),
       counts: zod.record(zod.string(), zod.number().int()),
     }),
   ),
@@ -167,6 +211,7 @@ export const CancelAdminNotificationResponse = zod.object({
       audience: zod.string(),
       status: zod.string(),
       createdAt: zod.number().int(),
+      sendAt: zod.number().int().optional(),
       counts: zod.record(zod.string(), zod.number().int()),
     }),
   ),

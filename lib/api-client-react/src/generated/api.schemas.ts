@@ -23,11 +23,12 @@ export const NotificationSubscriptionGroup = {
   trial: "trial",
   expired_paid: "expired_paid",
   expired_trial: "expired_trial",
+  never: "never",
 } as const;
 
 /**
  * @minItems 1
- * @maxItems 4
+ * @maxItems 5
  */
 export type NotificationSubscriptionGroups = NotificationSubscriptionGroup[];
 
@@ -47,6 +48,12 @@ export interface NotificationDraftInput {
   audience: NotificationDraftInputAudience;
   subscriptionFilter?: NotificationSubscriptionFilter;
   subscriptionGroups?: NotificationSubscriptionGroups;
+  /** @maxLength 50 */
+  buttonLabel?: string;
+  /** @maxLength 500 */
+  buttonUrl?: string;
+  /** @minimum 0 */
+  sendAt?: number;
   imageId?: string;
   /**
    * @maxItems 100
@@ -97,6 +104,12 @@ export interface NotificationPreview {
   audience: NotificationPreviewAudience;
   subscriptionFilter?: NotificationSubscriptionFilter;
   subscriptionGroups?: NotificationSubscriptionGroups;
+  /** @maxLength 50 */
+  buttonLabel?: string;
+  /** @maxLength 500 */
+  buttonUrl?: string;
+  /** @minimum 0 */
+  sendAt?: number;
   recipients: number;
   selectedUsers?: NotificationRecipient[];
   skippedRecipients?: number;
@@ -114,6 +127,7 @@ export interface NotificationCampaign {
   audience: string;
   status: string;
   createdAt: number;
+  sendAt?: number;
   counts: NotificationCampaignCounts;
 }
 
@@ -925,7 +939,7 @@ export type SearchAdminNotificationRecipientsParams = {
   subscriptionFilter?: NotificationSubscriptionFilter;
   /**
    * Comma-separated subscription groups; matches any selected group
-   * @pattern ^(paid|trial|expired_paid|expired_trial)(,(paid|trial|expired_paid|expired_trial)){0,3}$
+   * @pattern ^(paid|trial|expired_paid|expired_trial|never)(,(paid|trial|expired_paid|expired_trial|never)){0,4}$
    */
   subscriptionGroups?: string;
 };

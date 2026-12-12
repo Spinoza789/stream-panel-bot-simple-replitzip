@@ -147,15 +147,23 @@ def run_server(service,config,resources):
             required={str(p['package_id']) for p in config['plans']}|{str(config['trial_package_id'])}
             if not required<=available:raise RuntimeError('Configured panel packages are unavailable. Run inspect-panel and update config.json.')
         except Exception as exc:raise SystemExit('Panel startup inspection failed ('+type(exc).__name__+'). No checkout started.') from None
+        service.health={'Panel':('Connected',int(time.time()))}
     def worker(operation):
+        name='Payment worker' if operation==service.check_payments else 'Account worker'
         while not stop.is_set():
-            try: operation()
-            except Exception as exc: log.error('Order worker paused (%s); retrying.',type(exc).__name__)
+            try:
+                operation()
+                service.health[name]=('Running',int(time.time()))
+            except Exception as exc:
+                service.health[name]=('Unavailable',int(time.time()))
+                log.error('Order worker paused (%s); retrying.',type(exc).__name__)
             stop.wait(2)
     def activate():
         # Recovery and every business worker stay behind the same exclusive
         # lease. A standby version must never reconcile the old version's work.
         service.recover_interrupted()
+        from .operations import monitor
+        threading.Thread(target=monitor,args=(service,stop),daemon=True,name='operations').start()
         threading.Thread(target=worker,args=(service.check_payments,),daemon=True,name='payment-worker').start()
         threading.Thread(target=worker,args=(service.provision_pending,),daemon=True,name='account-worker').start()
         if config['telegram_enabled'] and config['bot_token']:

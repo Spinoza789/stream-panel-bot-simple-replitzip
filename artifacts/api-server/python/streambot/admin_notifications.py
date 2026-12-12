@@ -47,7 +47,7 @@ def register_notification_routes(routes, service):
 
     def public_campaigns():
         return [dict(id=c['id'], body=c['body'], audience=c['audience'], status=c['status'],
-                     createdAt=c['created_at'], counts=c['counts'])
+                     createdAt=c['created_at'], counts=c['counts'],sendAt=int(store.metadata('nt_schedule:'+c['id']) or 0))
                 for c in notifications.campaigns(request.admin_actor)]
 
     def contact_rows(where='', params=(), limit=''):
@@ -127,19 +127,54 @@ def register_notification_routes(routes, service):
                 if user['eligible'] and int(user['telegramId']) not in recipients:
                     user.update(eligible=False,reason='Does not match the subscription filter')
         if len(recipients) > 5000: raise CheckoutError('Choose a smaller audience. Maximum 5,000 recipients.')
+        send_at=data.get('sendAt',0)
+        if type(send_at)!=int or (send_at and not now()<send_at<=now()+366*86400):
+            raise CheckoutError('Choose a future time within one year.')
+        link=data.get('buttonUrl','')
+        label=data.get('buttonLabel','')
+        from urllib.parse import urlparse
+        if link or label:
+            if not isinstance(link,str) or not isinstance(label,str) or not 1<=len(label.strip())<=50 or len(link)>500:
+                raise CheckoutError('Enter a button label and HTTPS link.')
+            try:parsed=urlparse(link)
+            except ValueError:raise CheckoutError('Invalid link.') from None
+            if parsed.scheme!='https' or not parsed.hostname or parsed.username or any(c.isspace() for c in link):
+                raise CheckoutError('Enter a valid HTTPS link.')
         parts = []
         if image:
             parts.append(dict(photo=service.config['public_url'] + '/api/notification-images/' + image))
         parts += [dict(text=chunk) for chunk in split_text(text.strip())]
-        draft = dict(id=secrets.token_hex(16), body=text.strip(), audience=audience,
+        if link:parts[-1]['button']=dict(text=label.strip(),url=link)
+        draft = dict(sendAt=send_at,id=secrets.token_hex(16), body=text.strip(), audience=audience,
                      recipients=recipients, expires=now() + 600, parts=parts, imageId=image,admin_notice=True,
                      subscriptionFilter=segment,subscriptionGroups=groups)
         store.metadata(key(), store.seal(draft))
-        return jsonify(previewId=draft['id'], audience=audience, recipients=len(recipients),
+        return jsonify(sendAt=send_at,buttonUrl=link,buttonLabel=label,previewId=draft['id'], audience=audience, recipients=len(recipients),
                        partsPerRecipient=len(parts), expiresAt=draft['expires'],
                        body=draft['body'], imageId=image,selectedUsers=selected_users,
                        skippedRecipients=max(0,len(selected)-len(recipients)),subscriptionFilter=segment,
                        **(dict(subscriptionGroups=groups) if groups is not None else {}))
+
+    @routes.post('/notifications/test')
+    def send_test():
+        require_ready()
+        uid=service.config.get('support_admin_id')
+        if not uid or not service.config.get('telegram_enabled') or not service.config.get('bot_token'):
+            raise CheckoutError('Connect Telegram and configure the support administrator first.')
+        draft=store.unseal(store.metadata(key()))
+        if not draft or draft['expires']<=now() or draft['id']!=request.json.get('previewId'):
+            raise CheckoutError('Preview your message again.')
+        if not store.limit('owner_test',5,60):raise CheckoutError('Wait a minute before another test.')
+        from .bot import TelegramBot
+        bot=TelegramBot(service)
+        try:
+            for part in draft['parts']:
+                payload=dict(part,chat_id=uid)
+                button=payload.pop('button',None)
+                if button:payload['reply_markup']={'inline_keyboard':[[button]]}
+                bot.api('sendPhoto' if 'photo' in payload else 'sendMessage',payload)
+        except Exception:raise CheckoutError('Telegram could not confirm the test. Check your admin chat.') from None
+        return jsonify(ok=True)
 
     @routes.post('/notifications/send')
     def send_notification():
@@ -151,6 +186,7 @@ def register_notification_routes(routes, service):
         draft = store.unseal(raw) if raw else None
         if not draft or draft['id'] != data.get('previewId') or draft['expires'] <= now():
             raise CheckoutError('Preview expired or changed. Preview your message again.')
+        if draft.get('sendAt') and draft['sendAt']<=now():raise CheckoutError('Scheduled time passed. Preview again.')
         if not draft['recipients']: raise CheckoutError('There are no eligible recipients in this audience.')
         # The queue deduplicates confirmation retries by the preview/campaign id.
         cid = notifications.queue_campaign(request.admin_actor, draft)

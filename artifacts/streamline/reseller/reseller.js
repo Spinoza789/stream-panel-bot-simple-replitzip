@@ -76,7 +76,7 @@ function route(){
   error('');$('more-sheet').hidden=true;
   if(view==='subscriptions'){if(params.get('filter'))sub.filter=params.get('filter');loadSubs().catch(fail);if(params.get('open'))openDetail(params.get('open')).catch(fail);else closeDrawer(false);}
   else if(!(view==='support'&&params.get('open')))closeDrawer(false);
-  if(view==='history')loadHistory().catch(fail);
+  if(view==='history'){loadHistory().catch(fail);loadStatement().catch(fail);}
   if(view==='support'){loadTickets().catch(fail);if(params.get('open'))openTicket(params.get('open')).catch(fail);if(params.get('new'))showTicketForm(true);}
   if(view==='credits'){loadPackages().then(()=>{if(!inv.token)showStep(credits.pack?2:1);}).catch(fail);resumeInvoice();}
   if(view==='create')renderCreate();
@@ -148,15 +148,27 @@ async function loadHome(){
 async function bulkExtend(){
   const ids=[...sub.selected];const months=parseInt($('bulk-months').value,10);const status=$('bulk-status');
   if(me.status!=='active')throw new Error('Your reseller account is not active.');
+  if(!ids.length)return;
+  const quotes=[];
+  try{
+    for(const id of ids){
+      const r=sub.items.find(x=>x.id===id);
+      status.textContent='Checking '+(quotes.length+1)+' of '+ids.length+'…';
+      const p=await api('/operations/preview',{method:'POST',data:{kind:'extend',months,connections:r?.connections||1,adult:!!r?.adult,target:id}});
+      quotes.push({label:p.preview.customer_ref||r?.customer_ref||r?.username||id,nonce:p.nonce,...p.preview});
+    }
+  }finally{status.textContent='';}
+  const total=quotes.reduce((sum,p)=>sum+p.cost,0), available=quotes[quotes.length-1].available;
+  if(total>available)throw new Error('This renewal needs '+total+' credits. You have '+available+'.');
+  const summary=quotes.map(p=>p.label+' · '+plural(p.cost,'credit')).join('\n');
+  if(!confirm('Extend '+plural(ids.length,'customer')+' by '+plural(months,'month')+' each?\n\n'+summary+'\n\nTotal '+plural(total,'credit')+' · '+(available-total)+' remaining. Each renewal is processed separately.'))return;
   let done=0,failed=[];
-  for(const id of ids){
-    const r=sub.items.find(x=>x.id===id);status.textContent='Extending '+(done+1)+' of '+ids.length+'…';
+  for(const p of quotes){
+    status.textContent='Extending '+(done+failed.length+1)+' of '+ids.length+'…';
     try{
-      const p=await api('/operations/preview',{method:'POST',data:{kind:'extend',months,connections:r?r.connections:1,adult:!!(r&&r.adult),target:id}});
-      if(p.preview.remaining<0)throw new Error('not enough credits');
       const c=await api('/operations/confirm',{method:'POST',data:{nonce:p.nonce}});
       await waitFor(c.operation.id);done++;
-    }catch(e){if(e instanceof SignedOut)throw e;failed.push((r?(r.customer_ref||r.username):id)+': '+e.message);}
+    }catch(e){if(e instanceof SignedOut)throw e;failed.push(p.label+': '+e.message);}
   }
   sub.selected.clear();await refreshMe();await loadSubs();
   status.textContent='';toast(plural(done,'customer')+' extended'+(failed.length?', '+failed.length+' failed':''));
@@ -374,6 +386,33 @@ $('inv-copy-amount').onclick=()=>copyText($('inv-copy-amount'),String(inv.order.
 $('inv-copy-wallet').onclick=()=>copyText($('inv-copy-wallet'),inv.order.asset.wallet);
 
 // ---------- history ----------
+const monthField=$('statement-month'), revenue=$('statement-revenue'), cost=$('statement-cost');
+monthField.value=new Date().toISOString().slice(0,7);
+let statementRequest=0;
+function profit(){
+  const sales=Math.round(revenue.valueAsNumber*100),expense=Math.round(cost.valueAsNumber*100);
+  $('statement-profit').textContent=Number.isFinite(sales+expense)&&revenue.validity.valid&&cost.validity.valid?
+    'Gross profit '+money(sales-expense)+(sales?' · '+((sales-expense)*100/sales).toFixed(1)+'% margin':''):'';
+}
+async function loadStatement(){
+  const version=++statementRequest,download=$('statement-csv'),summary=$('statement-summary');
+  download.disabled=true;summary.textContent='';
+  if(!monthField.value)return;
+  const d=await api('/statement?month='+encodeURIComponent(monthField.value));
+  if(version!==statementRequest)return;
+  summary.textContent=d.sales+' paid activations and extensions · '+d.used+' credits used · '+d.bought+' credits bought for '+money(d.spend)+'. Opening balance '+d.opening+' credits, closing balance '+d.closing+'.';
+  download.disabled=false;
+  download.onclick=()=>{
+    const rows=[['Month UTC','Opening credits','Closing credits','Sales','Credits used','Credits bought','Pack spend GBP'],
+      [d.month,d.opening,d.closing,d.sales,d.used,d.bought,(d.spend/100).toFixed(2)],[],
+      ['Date UTC','Credits','Reason','Reference'],...d.items.map(r=>[new Date(r.at*1000).toISOString(),r.movement,r.reason,r.reference])];
+    const cell=v=>typeof v==='number'?v:'"'+String(v??'').replace(/^(?=\s*[=+@-])/,"'").replaceAll('"','""')+'"';
+    const url=URL.createObjectURL(new Blob([rows.map(r=>r.map(cell).join(',')).join('\r\n')],{type:'text/csv'}));
+    const a=el('a');a.href=url;a.download='statement-'+d.month+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  };
+}
+monthField.onchange=()=>{revenue.value=cost.value='';profit();loadStatement().catch(fail);};
+revenue.oninput=cost.oninput=profit;
 async function loadHistory(){
   skeleton($('history-list'),5,4);
   const data=await api('/history?page='+hist.page);const list=$('history-list');list.replaceChildren();

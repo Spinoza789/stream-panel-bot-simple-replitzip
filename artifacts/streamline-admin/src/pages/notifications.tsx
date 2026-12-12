@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
+import {field,useDesk,useSave,type Config} from "@/lib/desk";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   useGetAdminNotifications, getGetAdminNotificationsQueryKey, usePreviewAdminNotification, useSendAdminNotification,
@@ -37,6 +38,7 @@ const SUBSCRIPTION_GROUPS: { key: NotificationSubscriptionGroup; label: string }
 ];
 const ALL_GROUPS = SUBSCRIPTION_GROUPS.map((group) => group.key);
 const subscriptionLabel = (groups?: NotificationSubscriptionGroup[], legacy?: NotificationSubscriptionFilter) => {
+  if (groups?.includes("never")) return "Never purchased";
   if (groups) return groups.length === ALL_GROUPS.length ? "All four subscription groups" :
     groups.length ? SUBSCRIPTION_GROUPS.filter((group) => groups.includes(group.key)).map((group) => group.label).join(", ") : "No groups selected";
   return legacy === "paid" ? "Active paid subscriptions" : legacy === "trial" ? "Active trials" :
@@ -47,7 +49,21 @@ const toMs = (t: number) => (t < 1e12 ? t * 1000 : t);
 
 type Img = { state: "uploading"; name: string; local: string } | { state: "ready"; name: string; local: string; imageId: string; url: string };
 
+function DeliveryList({campaign}:{campaign:string}){
+ const [page,setPage]=useState(0);
+ const q=useDesk<{items:{id:string;status:string;parts:number}[];more:boolean}>("deliveries",{campaign,page},true)
+ return <div className="my-2 max-h-60 overflow-auto rounded-lg border p-2 text-xs">
+ {q.error?.message}{q.isLoading&&"Loading…"}
+ {q.data?.items.map(r=><p className="flex justify-between gap-2 border-b py-1" key={r.id+r.status}><span>{r.id}</span><span>{r.status} · {r.parts} parts</span></p>)}
+ <div className="mt-2 flex justify-between"><Button size="sm" variant="outline" disabled={!page} onClick={()=>setPage(page-1)}>Previous</Button>
+ <Button size="sm" variant="outline" disabled={!q.data?.more} onClick={()=>setPage(page+1)}>Next</Button></div></div>
+}
+
 function Composer() {
+  const config=useDesk<Config>("config");
+  const saveTemplate=useSave("template","Templates updated"),test=useSave("test","Test sent to the support administrator");
+  const [name,setName]=useState(""),[schedule,setSchedule]=useState(""),[label,setLabel]=useState(""),[link,setLink]=useState(""),[delivery,setDelivery]=useState("");
+  const templates=config.data?.templates??[];
   usePageMeta("Notifications", "Broadcast announcements to customers and resellers through the Telegram bot.");
   const ready = useAdminReady();
   const qc = useQueryClient();
@@ -127,23 +143,24 @@ function Composer() {
     if (!subscriptionGroups.length || (!body.trim() && img?.state !== "ready") || busy || (audience === "specific" && !selected.length)) return;
     const requestedRevision = revision.current;
     previewM.mutate(
-      { data: { body, audience, subscriptionGroups, ...(audience === "specific" ? { recipientIds: selected.map((u) => u.telegramId) } : {}), ...(img?.state === "ready" ? { imageId: img.imageId } : {}) } },
+      { data: { body, audience, subscriptionGroups, ...(schedule?{sendAt:Math.floor(new Date(schedule).getTime()/1000)}:{}), ...(label||link?{buttonLabel:label.trim(),buttonUrl:link.trim()}:{}), ...(audience === "specific" ? { recipientIds: selected.map((u) => u.telegramId) } : {}), ...(img?.state === "ready" ? { imageId: img.imageId } : {}) } },
       { onSuccess: (p) => { if (revision.current === requestedRevision) setPreview(p); } },
     );
   };
   const sentSnapshot = useRef<string>("");
   const doSend = () => {
     if (!preview || expired || sendM.isPending || !telegram || preview.recipients < 1) return;
+    const sentRevision=revision.current;
     const snap = JSON.stringify([body, audience, img?.state === "ready" ? img.imageId : null, selected.map((u) => u.telegramId), subscriptionGroups]);
     sentSnapshot.current = snap;
     sendM.mutate({ data: { previewId: preview.previewId } }, {
       onSuccess: (r) => {
         qc.setQueryData(getGetAdminNotificationsQueryKey(), (old: typeof list.data) => old ? { ...old, items: r.items } : old);
         qc.invalidateQueries({ queryKey: getGetAdminNotificationsQueryKey() });
-        toast({ title: "Queued for delivery", description: `Campaign ${r.campaignId.slice(0, 8)} is sending. Progress updates below.` });
+        toast({ title: preview.sendAt?"Scheduled":"Queued for delivery", description: preview.sendAt?formatDateTime(preview.sendAt):`Campaign ${r.campaignId.slice(0, 8)} is sending. Progress updates below.` });
         setConfirming(false); setPreview(null);
         const nowSnap = JSON.stringify([bodyRef.current, audRef.current, imgRef.current?.state === "ready" ? imgRef.current.imageId : null, selectedRef.current.map((u) => u.telegramId), filterRef.current]);
-        if (nowSnap === sentSnapshot.current) { setBody(""); gen.current++; setImg(null); setSelected([]); }
+        if (revision.current===sentRevision && nowSnap === sentSnapshot.current) { setSchedule("");setLabel("");setLink("");setBody(""); gen.current++; setImg(null); setSelected([]); }
       },
       onError: () => setConfirming(false),
     });
@@ -170,7 +187,7 @@ function Composer() {
 
   return (
     <>
-      <PageHeader title="Notifications" description="Write one announcement and the bot delivers it to eligible users in the chosen audience. No announcement opt-in is required. Long messages are split into parts of up to 3,500 characters; an image goes first, then the text." />
+      <PageHeader title="Notifications" description="Write one announcement and the bot delivers it to eligible users in the chosen audience. No announcement opt-in is required. Long messages split into parts of up to 3,500 characters. Images appear before the text." />
       {list.data && !telegram && (
         <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-[#ffd79d] bg-[#fff5e0] p-3 text-sm text-[#5e4200] dark:bg-[#ffd79d]/10 dark:text-[#ffd79d]" data-testid="status-telegram-disabled">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -197,7 +214,7 @@ function Composer() {
               <legend className="mb-1.5 text-xs font-medium text-muted-foreground">Subscription groups</legend>
               <label className="flex items-center gap-2 text-sm font-medium">
                 <input type="checkbox" checked={subscriptionGroups.length === ALL_GROUPS.length}
-                  ref={(element) => { if (element) element.indeterminate = subscriptionGroups.length > 0 && subscriptionGroups.length < ALL_GROUPS.length; }}
+                  ref={(element) => { if (element) element.indeterminate = !subscriptionGroups.includes("never") && subscriptionGroups.length > 0 && subscriptionGroups.length < ALL_GROUPS.length; }}
                   onChange={(e) => changeGroups(e.target.checked ? ALL_GROUPS : [])} data-testid="select-all-subscription-groups" />
                 Select all groups
               </label>
@@ -211,14 +228,27 @@ function Composer() {
                   </label>
                 ))}
               </div>
-              <p className="text-xs text-muted-foreground">Choose any combination. Each person receives the announcement once. Expired groups exclude people with an active subscription or trial. Uses saved records; reseller groups match the customer services they manage.</p>
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" data-testid="subscription-group-never" checked={subscriptionGroups.includes("never")} onChange={e=>changeGroups(e.target.checked?["never"]:[])}/>Never purchased only</label>
+              <p className="text-xs text-muted-foreground">Choose any combination of the four groups or target only contacts with no recorded purchases. Each person receives the announcement once. Expired groups exclude people with an active subscription or trial. Uses saved records. Reseller groups match the customer services they manage.</p>
               {!subscriptionGroups.length && <p className="text-xs text-muted-foreground">Select at least one group to preview your announcement.</p>}
             </fieldset>
+            <details className="text-sm"><summary className="cursor-pointer font-medium">Schedule or add a link button {schedule&&" · "+formatDateTime(new Date(schedule).getTime()/1000)} {label&&" · "+label}</summary>
+            <div className="mt-3 grid gap-2 sm:grid-cols-2">
+            <label className="min-w-0 sm:col-span-2">Send at local time (leave blank for immediate delivery)<input className={field+" block w-full"} type="datetime-local" value={schedule} onChange={e=>{setSchedule(e.target.value);invalidate()}}/></label>
+            <input className={field} aria-label="Button text" placeholder="Button text" maxLength={50} value={label} onChange={e=>{setLabel(e.target.value);invalidate()}}/>
+            <input className={field} type="url" aria-label="Button URL" placeholder="https://" maxLength={500} value={link} onChange={e=>{setLink(e.target.value);invalidate()}}/></div></details>
             {audience === "specific" && subscriptionGroups.length > 0 && (
               <NotificationRecipients key={subscriptionGroups.join(",")} subscriptionGroups={subscriptionGroups} selected={selected}
                 onChange={(users) => { setSelected(users); invalidate(); }} />
             )}
             <div>
+              <div className="mb-3 flex flex-wrap gap-2">
+                <select className={field+" flex-1"} aria-label="Load message template" value="" onChange={e=>{const t=templates.find(t=>t.name===e.target.value);if(t){setName(t.name);setBody(t.body);invalidate()}}}>
+                <option value="">Load text template</option>{templates.map(t=><option key={t.name}>{t.name}</option>)}</select>
+                <input className={field+" flex-1"} placeholder="Template name" aria-label="Template name" maxLength={60} value={name} onChange={e=>setName(e.target.value)}/>
+                <Button variant="outline" disabled={!body.trim()||!name.trim()||saveTemplate.isPending} onClick={()=>saveTemplate.mutate({name,body})}>{templates.some(t=>t.name===name.trim())?"Update template":"Save template"}</Button>
+                {templates.some(t=>t.name===name.trim())&&<Button variant="outline" disabled={saveTemplate.isPending} onClick={()=>{if(window.confirm("Delete this saved template?"))saveTemplate.mutate({name,body:""},{onSuccess:()=>setName("")})}}>Delete template</Button>}
+              </div>
               <Textarea value={body} maxLength={max} rows={10} data-testid="input-notification-body"
                 onChange={(e) => { setBody(e.target.value); invalidate(); }}
                 placeholder="Write your announcement. Emoji and line breaks are kept exactly as typed."
@@ -277,8 +307,11 @@ function Composer() {
                   {user.username ? "@" + user.username + " · " : ""}{user.telegramId}{!user.eligible ? " · Excluded: " + user.reason : ""}
                 </li>)}
               </ul>}
+              {!!preview.sendAt&&<p className="text-sm font-medium">Scheduled for {formatDateTime(preview.sendAt)}</p>}
+              {preview.buttonLabel&&<p className="break-all rounded-lg border p-2 text-sm">{preview.buttonLabel} → {preview.buttonUrl}</p>}
+              {config.data?.ownerTest&&telegram&&<Button variant="outline" className="w-full" disabled={expired||test.isPending||sendM.isPending} onClick={()=>test.mutate({previewId:preview.previewId})}>Send test to admin now</Button>}
               <Button className="w-full" disabled={expired || preview.recipients < 1 || !telegram || sendM.isPending} onClick={() => setConfirming(true)} data-testid="button-review-send">
-                <Send className="mr-1.5 h-4 w-4" /> Send…
+                <Send className="mr-1.5 h-4 w-4" /> {preview.sendAt?"Schedule…":"Send…"}
               </Button>
             </div>
           )}
@@ -300,10 +333,11 @@ function Composer() {
                       <div className="min-w-0 flex-1">
                         <div className="mb-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                           <StatusBadge status={c.status} tone={statusTone(c.status)} />
-                          <span>{audienceLabel(c.audience)}</span><span>·</span>
+                          {!!c.sendAt&&<span>Scheduled for {formatDateTime(c.sendAt)}</span>}<span>{audienceLabel(c.audience)}</span><span>·</span>
                           <span title={formatDateTime(c.createdAt)}>{relativeTime(c.createdAt)}</span>
                         </div>
-                        <p className="line-clamp-2 whitespace-pre-wrap break-words text-sm">{c.body}</p>
+                        <p className="line-clamp-2 whitespace-pre-wrap break-words text-sm">{c.body}</p><button className="mt-1 text-xs underline" onClick={()=>setDelivery(delivery===c.id?"":c.id)}>{delivery===c.id?"Hide deliveries":"View deliveries"}</button>
+                        {delivery===c.id&&<DeliveryList campaign={c.id}/>}
                         <div className="mt-1.5 flex flex-wrap gap-1.5">
                           {Object.entries(c.counts).map(([k, v]) => (
                             <span key={k} className="rounded-md bg-[#f1f1f1] px-1.5 py-px text-[11px] dark:bg-white/10" data-testid={`text-count-${c.id}-${k}`}>{k} <span className="num font-semibold">{v}</span></span>
@@ -323,7 +357,7 @@ function Composer() {
       <Dialog open={confirming && !!preview} onOpenChange={(o) => { if (!o && !sendM.isPending) setConfirming(false); }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Send this announcement?</DialogTitle>
+            <DialogTitle>{preview?.sendAt?"Schedule for "+formatDateTime(preview.sendAt)+"?":"Send this announcement?"}</DialogTitle>
             <DialogDescription>
               {preview && <>The bot will message <b className="text-foreground">{preview.recipients.toLocaleString()}</b> {audienceRecipients(preview.audience)}. Filter: <b className="text-foreground">{subscriptionLabel(preview.subscriptionGroups, preview.subscriptionFilter)}</b>. <b className="text-foreground">{preview.partsPerRecipient}</b> message{preview.partsPerRecipient === 1 ? "" : "s"} each. Once delivered, messages cannot be recalled.</>}
             </DialogDescription>
@@ -331,7 +365,7 @@ function Composer() {
           {expired && <p className="text-xs text-destructive">This preview has expired. Close and preview again.</p>}
           <DialogFooter>
             <Button variant="outline" onClick={() => setConfirming(false)} disabled={sendM.isPending}>Back</Button>
-            <Button onClick={doSend} disabled={!preview || expired || sendM.isPending || !telegram || preview.recipients < 1} data-testid="button-confirm-send">{sendM.isPending ? "Queuing…" : "Send now"}</Button>
+            <Button onClick={doSend} disabled={!preview || expired || sendM.isPending || !telegram || preview.recipients < 1} data-testid="button-confirm-send">{sendM.isPending ? "Queuing…" : preview?.sendAt?"Schedule":"Send now"}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
