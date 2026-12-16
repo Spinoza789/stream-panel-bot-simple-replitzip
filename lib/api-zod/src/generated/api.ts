@@ -520,6 +520,8 @@ export const GetAdminOrderResponse = zod.object({
   message: zod.string(),
   recoveryEligible: zod.boolean(),
   recoveryReason: zod.string(),
+  canResolve: zod.boolean(),
+  resolveReason: zod.string(),
 });
 
 export const GetAdminStatusResponse = zod.object({
@@ -544,6 +546,28 @@ export const PreviewTrialRecoveryResponse = zod.object({
   orderId: zod.string(),
   expiresAt: zod.number().int(),
   warning: zod.string(),
+});
+
+export const ResolveAdminOrderParams = zod.object({
+  id: zod.coerce.string(),
+});
+
+export const resolveAdminOrderBodyAttachPanelIdRegExp = new RegExp(
+  "^[1-9][0-9]{0,18}$",
+);
+
+export const ResolveAdminOrderBody = zod.object({
+  attachPanelId: zod
+    .string()
+    .regex(resolveAdminOrderBodyAttachPanelIdRegExp)
+    .optional(),
+});
+
+export const ResolveAdminOrderResponse = zod.object({
+  orderId: zod.string(),
+  outcome: zod.enum(["fulfilled", "queued", "confirm"]),
+  message: zod.string(),
+  panelId: zod.string(),
 });
 
 export const confirmTrialRecoveryBodyNonceRegExp = new RegExp("^[a-f0-9]{24}$");

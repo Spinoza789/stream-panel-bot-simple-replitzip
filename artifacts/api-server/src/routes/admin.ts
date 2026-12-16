@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import {
-  ConfirmTrialRecoveryBody, GetAdminAccessResponse, GetAdminOverviewResponse,
+  ConfirmTrialRecoveryBody, ResolveAdminOrderBody, ResolveAdminOrderResponse, GetAdminAccessResponse, GetAdminOverviewResponse,
   ListAdminOrdersQueryParams, ListAdminOrdersResponse, GetAdminOrderResponse,
   GetAdminStatusResponse, PreviewTrialRecoveryResponse, ConfirmTrialRecoveryResponse,
   ListAdminResellersQueryParams, ListAdminResellersResponse, GetAdminResellerResponse,
@@ -77,6 +77,7 @@ router.use(async (req, res) => {
     let target = "";
     let schema: { parse: (value: unknown) => unknown };
     let body: unknown = undefined;
+    let slow = false; // reads the panel before answering
     if (req.method === "GET" && req.path === "/overview") {
       target = "/overview"; schema = GetAdminOverviewResponse;
     } else if (req.method === "GET" && req.path === "/status") {
@@ -92,6 +93,10 @@ router.use(async (req, res) => {
     } else if (req.method === "POST" && /^\/orders\/[a-f0-9]{24}\/recovery$/.test(req.path)) {
       if (!req.body || Object.keys(req.body).length) { res.status(400).json({ error: "Invalid preview." }); return; }
       target = req.path; schema = PreviewTrialRecoveryResponse; body = {};
+    } else if (req.method === "POST" && /^\/orders\/[a-f0-9]{24}\/resolve$/.test(req.path)) {
+      const parsed = ResolveAdminOrderBody.safeParse(req.body);
+      if (!parsed.success) { res.status(400).json({ error: "Invalid go-ahead request." }); return; }
+      target = req.path; schema = ResolveAdminOrderResponse; body = parsed.data; slow = true;
     } else if (req.method === "POST" && req.path === "/recovery/confirm") {
       const parsed = ConfirmTrialRecoveryBody.safeParse(req.body);
       if (!parsed.success) { res.status(400).json({ error: "Invalid recovery confirmation." }); return; }
@@ -215,7 +220,7 @@ router.use(async (req, res) => {
       if (!parsed.success) { res.status(400).json({ error: "Invalid rate card change." }); return; }
       target = "/ratecard"; schema = GetAdminRateCardResponse; body = parsed.data;
     } else { res.status(404).json({ error: "Admin operation not found." }); return; }
-    const upstream = await adminRequest(res.locals.adminActor, req.method, "/api/_admin" + target, body);
+    const upstream = await adminRequest(res.locals.adminActor, req.method, "/api/_admin" + target, body, slow ? 60000 : undefined);
     const data = await upstream.json();
     if (!upstream.ok) {
       // Only our internal safe CheckoutError strings, never raw provider errors.

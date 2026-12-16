@@ -348,6 +348,8 @@ class CheckoutService:
             reason = exc.reason if isinstance(exc,ProvisioningUncertain) else (
                 'generation_preflight' if generation is None and not credentials else 'unclassified_error')
             log.error('Panel provisioning requires review for order %s (%s, %s)',order['id'],type(exc).__name__,reason)
+            from .order_review import remember_reason
+            remember_reason(self.store,order['id'],exc)
             self.store.update(order['id'],status='review',message='Your order needs a manual account check. Do not pay again. Contact support with your order ID.')
             if order['kind']=='trial':
                 self.store.metadata('trial_recheck_after:'+order['id'],int(time.time())+120)
@@ -356,6 +358,8 @@ class CheckoutService:
         self.resellers.recover()
         for order in self.store.select('provisioning',10000):
             self.store.update(order['id'],status='review',message='An interrupted account request needs a manual check. Do not pay again.')
+            from .order_review import remember_reason
+            remember_reason(self.store,order['id'],text='The service restarted while this order was being prepared')
 
     def check_payments(self):
         started=time.monotonic()

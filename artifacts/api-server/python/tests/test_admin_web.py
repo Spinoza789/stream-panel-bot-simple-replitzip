@@ -54,6 +54,25 @@ class AdminWebTests(unittest.TestCase):
         return self.client.open(target, method=method, data=raw,
                                 headers=self.headers(method, target, raw, **kwargs))
 
+    def test_paid_review_order_gets_go_ahead_over_http(self):
+        plan = dict(next(p for p in self.service.config['plans'] if p.get('active', True)))
+        asset = next(iter(self.service.config['assets'].values()))
+        _, order = self.store.create(plan, {k: v for k, v in asset.items() if k not in ('rpc_url', 'rpc_env')}, 1000, 1,
+                                     lifetime=900, owner_telegram_id=42, request_key='go-ahead')
+        with self.store.connection() as db:
+            db.execute('INSERT INTO payments VALUES(?,?,?,?)', ('solana', 'tx-go-ahead', order['id'], '{}'))
+        self.store.update(order['id'], status='review')
+        detail = self.call('/orders/' + order['id']).json
+        self.assertTrue(detail['canResolve'])
+        self.assertIn('payment is verified', detail['message'])
+        self.assertFalse(self.call('/orders/' + self.order['id']).json['canResolve'])  # the trial keeps its own recovery
+        self.assertEqual(self.call('/orders/' + order['id'] + '/resolve', {'attachPanelId': 7}).status_code, 400)
+        result = self.call('/orders/' + order['id'] + '/resolve', {})
+        self.assertEqual(result.status_code, 200, result.json)
+        self.assertEqual(result.json['outcome'], 'queued')
+        self.assertEqual(self.store.get(order['id'])['status'], 'paid')
+        self.assertEqual(self.call('/orders/' + order['id'] + '/resolve', {}).status_code, 400)
+
     def preview(self):
         result = self.call('/orders/' + self.order['id'] + '/recovery', {})
         self.assertEqual(result.status_code, 200)

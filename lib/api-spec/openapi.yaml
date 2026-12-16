@@ -261,6 +261,22 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RecoveryDraft" }
+  /admin/orders/{id}/resolve:
+    post:
+      operationId: resolveAdminOrder
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OrderResolveInput" }
+      responses:
+        "200":
+          description: Paid order in review checked against the panel, then delivered, re-queued, or offered a line to attach
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrderResolveResult" }
   /admin/recovery/confirm:
     post:
       operationId: confirmTrialRecovery
@@ -1270,7 +1286,7 @@ components:
         recent: { type: array, items: { $ref: "#/components/schemas/AdminOrder" } }
     AdminOrderDetail:
       type: object
-      required: [order, message, recoveryEligible, recoveryReason, account, removedAt, canDelete]
+      required: [order, message, recoveryEligible, recoveryReason, account, removedAt, canDelete, canResolve, resolveReason]
       properties:
         account:
           oneOf:
@@ -1282,6 +1298,21 @@ components:
         message: { type: string }
         recoveryEligible: { type: boolean }
         recoveryReason: { type: string }
+        canResolve: { type: boolean }
+        resolveReason: { type: string }
+    OrderResolveInput:
+      type: object
+      additionalProperties: false
+      properties:
+        attachPanelId: { type: string, pattern: "^[1-9][0-9]{0,18}$" }
+    OrderResolveResult:
+      type: object
+      required: [orderId, outcome, message, panelId]
+      properties:
+        orderId: { type: string }
+        outcome: { type: string, enum: [fulfilled, queued, confirm] }
+        message: { type: string }
+        panelId: { type: string }
     OrderAccount:
       type: object
       description: Login details of the delivered account

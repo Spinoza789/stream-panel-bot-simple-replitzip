@@ -36,7 +36,7 @@ export function legacyProxy(req: Request, res: Response) {
 let authEpochValue = 0;
 export function authEpoch(): number { return authEpochValue; }
 
-export async function adminRequest(actor: string, method: string, path: string, body?: unknown) {
+export async function adminRequest(actor: string, method: string, path: string, body?: unknown, timeoutMs = 15000) {
   if (method !== "GET" && (path.startsWith("/api/_admin/auth/") || path.startsWith("/api/_admin/owner/"))) authEpochValue += 1;
   const raw = body === undefined ? "" : JSON.stringify(body);
   const time = String(Math.floor(Date.now() / 1000));
@@ -45,7 +45,7 @@ export async function adminRequest(actor: string, method: string, path: string, 
     method, path, actor, time, nonce, createHash("sha256").update(raw).digest("hex"),
   ].join("\n")).digest("hex");
   return fetch(`http://127.0.0.1:${pythonPort}${path}`, {
-    method, redirect: "error", signal: AbortSignal.timeout(15000),
+    method, redirect: "error", signal: AbortSignal.timeout(timeoutMs),
     headers: { "Content-Type": "application/json", "X-Streamline-Actor": actor,
       "X-Streamline-Time": time, "X-Streamline-Nonce": nonce, "X-Streamline-Signature": signature },
     ...(body === undefined ? {} : { body: raw }),

@@ -8,11 +8,13 @@ import {
   getGetAdminOverviewQueryKey,
   usePreviewTrialRecovery,
   useConfirmTrialRecovery,
+  useResolveAdminOrder,
   type AdminOrder,
+  type OrderResolveResult,
   type RecoveryDraft,
   type RecoveryResult,
 } from "@workspace/api-client-react";
-import { AlertTriangle, ArrowLeft, CheckCircle2, Clock, FileSearch, KeyRound, LifeBuoy, Lock, MessageSquarePlus, Plus, Trash2 } from "lucide-react";
+import { AlertTriangle, ArrowLeft, CheckCircle2, CircleCheck, Clock, FileSearch, KeyRound, LifeBuoy, Lock, MessageSquarePlus, Plus, Trash2 } from "lucide-react";
 import { AccountDetails, AddSubscriptionDialog, DeleteSubscriptionDialog } from "@/components/admin/subscriptions";
 import { NewTicketDialog } from "@/components/admin/create";
 import { AdminShell } from "@/components/admin/shell";
@@ -36,6 +38,8 @@ function Detail() {
   const [deleting, setDeleting] = useState(false);
   const [adding, setAdding] = useState(false);
   const [messaging, setMessaging] = useState(false);
+  const [resolving, setResolving] = useState(false);
+  const [resolved, setResolved] = useState<OrderResolveResult | null>(null);
 
   const back = (
     <Link href="/orders" className="inline-flex items-center gap-1 hover:text-foreground" data-testid="link-back">
@@ -69,6 +73,7 @@ function Detail() {
             {/^[1-9][0-9]*$/.test(d.order.customer) && <Button variant="outline" onClick={() => setMessaging(true)} data-testid="button-message-customer"><MessageSquarePlus className="mr-1.5 h-4 w-4" /> New ticket</Button>}
             {/^[1-9][0-9]*$/.test(d.order.customer) && <Button variant="outline" onClick={() => setAdding(true)} data-testid="button-add-for-customer"><Plus className="mr-1.5 h-4 w-4" /> Add subscription</Button>}
             {d.canDelete && <Button variant="outline" className="text-destructive hover:text-destructive" onClick={() => setDeleting(true)} data-testid="button-delete-order-subscription"><Trash2 className="mr-1.5 h-4 w-4" /> Delete</Button>}
+            {d.canResolve && <Button onClick={() => setResolving(true)} data-testid="button-go-ahead"><CircleCheck className="mr-1.5 h-4 w-4" /> Go ahead</Button>}
             {d.recoveryEligible && <Button onClick={() => setOpen(true)} data-testid="button-start-recovery"><LifeBuoy className="mr-1.5 h-4 w-4" /> Recover trial</Button>}
           </>
         ) : undefined}
@@ -81,6 +86,17 @@ function Detail() {
             <p className="font-semibold text-[#00527c]">{result.queued ? "Order re-queued for processing" : "Recovery not queued"}</p>
             <p className="mt-0.5 text-[#303030]">{result.message}</p>
             {result.queued && <p className="mt-1 text-xs text-muted-foreground">This does not mean the trial was delivered. Watch this order's status; it updates every 30 seconds.</p>}
+          </div>
+        </div>
+      )}
+
+      {resolved && (
+        <div className="rise mb-5 flex gap-3 rounded-xl border border-[#b3d2f5] bg-[#eaf4ff] p-4 text-sm" data-testid="status-resolve-result">
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#00527c]" />
+          <div>
+            <p className="font-semibold text-[#00527c]">{resolved.outcome === "fulfilled" ? "Order delivered" : "Order queued for delivery"}</p>
+            <p className="mt-0.5 text-[#303030]">{resolved.message}</p>
+            {resolved.outcome === "queued" && <p className="mt-1 text-xs text-muted-foreground">Watch this order's status; it updates every 30 seconds. If it comes back to review, the reason is shown above.</p>}
           </div>
         </div>
       )}
@@ -109,7 +125,21 @@ function Detail() {
               </div>
             )}
           </Panel>
-          <Panel title="Trial recovery">
+          {d && d.order.kind !== "trial" && d.order.status === "review" && (
+            <Panel title="Finish this order">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex gap-3 text-sm">
+                  {d.canResolve ? <CircleCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" /> : <Lock className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />}
+                  <div>
+                    <p className="font-medium">{d.canResolve ? "Ready for your go-ahead" : "Go-ahead not available"}</p>
+                    <p className="text-muted-foreground" data-testid="text-resolve-reason">{d.canResolve ? "The panel is checked first: if the customer already has what they paid for, the order is marked delivered; if not, it is delivered once." : d.resolveReason}</p>
+                  </div>
+                </div>
+                {d.canResolve && <Button onClick={() => setResolving(true)} data-testid="button-go-ahead-inline">Go ahead</Button>}
+              </div>
+            </Panel>
+          )}
+          {(!d || d.order.kind === "trial") && <Panel title="Trial recovery">
             {q.isLoading || !d ? (
               <Bar className="h-10 w-full" />
             ) : d.recoveryEligible ? (
@@ -132,7 +162,7 @@ function Detail() {
                 </div>
               </div>
             )}
-          </Panel>
+          </Panel>}
         </div>
         <Panel title="Details" flush>
           {d ? <Facts o={d.order} /> : <div className="space-y-3 p-4">{Array.from({ length: 6 }).map((_, i) => <Bar key={i} className="h-4" />)}</div>}
@@ -149,6 +179,7 @@ function Detail() {
           <NewTicketDialog open={messaging} onClose={() => setMessaging(false)} telegramId={/^[1-9][0-9]*$/.test(d.order.customer) ? d.order.customer : undefined} recipient={d.order.username ? "@" + d.order.username : undefined} />
         </>
       )}
+      {d && <ResolveDialog open={resolving} onOpenChange={setResolving} orderId={d.order.id} onDone={setResolved} />}
       {d && (
         <RecoveryDialog
           open={open}
@@ -170,7 +201,8 @@ const EXPLORERS: Record<string, string> = {
 /** The payment's transaction ID: copyable, with a link to the public block explorer for its network. */
 function Txid({ o }: { o: AdminOrder }) {
   const explorer = EXPLORERS[o.network];
-  const verified = ["paid", "provisioning", "fulfilled"].includes(o.status);
+  // A paid order only reaches review after its payment was verified on-chain.
+  const verified = ["paid", "provisioning", "fulfilled"].includes(o.status) || (o.status === "review" && o.kind !== "trial");
   return (
     <span className="inline-flex flex-col items-end gap-0.5">
       <CopyId value={o.txid} label="TXID" short />
@@ -203,6 +235,66 @@ function Facts({ o }: { o: AdminOrder }) {
         </div>
       ))}
     </dl>
+  );
+}
+
+/** Go-ahead for a paid order in review. The server reads the panel before it changes anything. */
+function ResolveDialog({ open, onOpenChange, orderId, onDone }: { open: boolean; onOpenChange: (o: boolean) => void; orderId: string; onDone: (r: OrderResolveResult) => void }) {
+  const qc = useQueryClient();
+  const { toast } = useToast();
+  const resolve = useResolveAdminOrder();
+  const [found, setFound] = useState<OrderResolveResult | null>(null);
+  const reset = resolve.reset;
+
+  useEffect(() => {
+    if (open) { setFound(null); reset(); }
+  }, [open, reset]);
+
+  const submit = () => {
+    resolve.mutate(
+      { id: orderId, data: found?.panelId ? { attachPanelId: found.panelId } : {} },
+      {
+        onSuccess: (r) => {
+          if (r.outcome === "confirm") { setFound(r); return; }
+          onDone(r);
+          toast({ title: r.outcome === "fulfilled" ? "Order delivered" : "Order queued", description: r.message });
+          onOpenChange(false);
+        },
+        onSettled: () => {
+          qc.invalidateQueries({ queryKey: getGetAdminOrderQueryKey(orderId) });
+          qc.invalidateQueries({ queryKey: getListAdminOrdersQueryKey() });
+          qc.invalidateQueries({ queryKey: getGetAdminOverviewQueryKey() });
+        },
+      },
+    );
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => { if (!resolve.isPending) onOpenChange(o); }}>
+      <DialogContent className="max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Go ahead with this order</DialogTitle>
+          <DialogDescription>Order <span className="font-mono">{orderId}</span>. The payment is already verified.</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-3 text-sm">
+          {found ? (
+            <div className="rounded-lg border border-[#e8b86b] bg-[#fff5e4] p-3 text-[#5e4200]" data-testid="text-resolve-confirm">
+              <div className="mb-1 flex items-center gap-2 font-semibold"><AlertTriangle className="h-4 w-4" /> One line found on the panel</div>
+              <p>{found.message}</p>
+            </div>
+          ) : (
+            <p className="text-muted-foreground">The panel is read first. If the upgrade or account is already there, the order is marked delivered. If it is not, the order is queued and delivered once. The customer is told in Telegram either way. This can take up to a minute.</p>
+          )}
+          {resolve.isError && <ErrorState title="Nothing was changed" message={errorMessage(resolve.error)} />}
+        </div>
+        <DialogFooter className="gap-2">
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={resolve.isPending} data-testid="button-cancel-go-ahead">Cancel</Button>
+          <Button onClick={submit} disabled={resolve.isPending} data-testid="button-confirm-go-ahead">
+            {resolve.isPending ? "Checking the panel…" : found ? "Attach this line" : <><CircleCheck className="mr-1.5 h-4 w-4" /> Check panel and go ahead</>}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 

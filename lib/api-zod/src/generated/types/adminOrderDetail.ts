@@ -16,4 +16,6 @@ export interface AdminOrderDetail {
   message: string;
   recoveryEligible: boolean;
   recoveryReason: string;
+  canResolve: boolean;
+  resolveReason: string;
 }

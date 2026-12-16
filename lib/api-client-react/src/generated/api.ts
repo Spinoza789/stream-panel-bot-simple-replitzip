@@ -58,6 +58,8 @@ import type {
   NotificationPreview,
   NotificationRecipientSearch,
   NotificationSendResult,
+  OrderResolveInput,
+  OrderResolveResult,
   PasswordAccount,
   PasswordAccountInput,
   PasswordAuthStatus,
@@ -2779,6 +2781,121 @@ export const usePreviewTrialRecovery = <
     getPreviewTrialRecoveryMutationOptions(options),
     queryClient,
   );
+};
+
+export const getResolveAdminOrderUrl = (id: string) => {
+  return `/api/admin/orders/${id}/resolve`;
+};
+
+export const resolveAdminOrder = async (
+  id: string,
+  orderResolveInput: OrderResolveInput,
+  options?: Parameters<typeof customFetch>[1],
+): Promise<OrderResolveResult> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<
+      string | readonly string[] | undefined
+    >(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return customFetch<OrderResolveResult>(getResolveAdminOrderUrl(id), {
+    ...options,
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...getHeaders(options?.headers),
+    },
+    body: JSON.stringify(orderResolveInput),
+  });
+};
+
+export const getResolveAdminOrderMutationKey = () =>
+  ["resolveAdminOrder"] as const;
+
+export const getResolveAdminOrderMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof resolveAdminOrder>>,
+    TError,
+    ResolveAdminOrderMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof resolveAdminOrder>>,
+  TError,
+  ResolveAdminOrderMutationVariables,
+  TContext
+> => {
+  const mutationKey = getResolveAdminOrderMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof resolveAdminOrder>>,
+    ResolveAdminOrderMutationVariables
+  > = (props) => {
+    const { id, data } = props ?? {};
+
+    return resolveAdminOrder(id, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type ResolveAdminOrderMutationResult = NonNullable<
+  Awaited<ReturnType<typeof resolveAdminOrder>>
+>;
+export type ResolveAdminOrderMutationBody = BodyType<OrderResolveInput>;
+export type ResolveAdminOrderMutationError = ErrorType<unknown>;
+export type ResolveAdminOrderMutationVariables = {
+  id: string;
+  data: BodyType<OrderResolveInput>;
+};
+
+export const useResolveAdminOrder = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof resolveAdminOrder>>,
+      TError,
+      ResolveAdminOrderMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof resolveAdminOrder>>,
+  TError,
+  ResolveAdminOrderMutationVariables,
+  TContext
+> => {
+  return useMutation(getResolveAdminOrderMutationOptions(options), queryClient);
 };
 
 export const getConfirmTrialRecoveryUrl = () => {

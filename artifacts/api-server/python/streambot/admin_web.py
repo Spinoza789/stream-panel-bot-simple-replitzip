@@ -54,6 +54,8 @@ def register_admin(app, service):
     routes = Blueprint('admin_internal', __name__)
     recovery = WebTrialRecovery(service)
     store = service.store
+    from .order_review import OrderReview
+    review = OrderReview(service)
     # One-use request nonces. The signing key lives only in this process and its supervising gateway
     # and is regenerated on every start, and a signature is accepted for 30 seconds, so remembering
     # nonces in memory for a minute gives the same replay protection as a database row per request.
@@ -248,10 +250,19 @@ def register_admin(app, service):
         if removed and removed.get('telegram_id') and order['customer'] == 'Website checkout':
             order['customer'] = str(removed['telegram_id'])  # the link was dropped on delete; the record remembers who it was
         message = messages.get(row['status'], 'Check order status.')
+        can_resolve, resolve_reason = False, ''
+        if row['kind'] == 'paid' and row['status'] == 'review':
+            with store.connection() as db:
+                can_resolve, resolve_reason = review.eligible(db, row)
+            why = review.reason(order_id)
+            message = ('The payment is verified, but delivery stopped and needs your go-ahead.'
+                       + (' What stopped it: ' + why + '.' if why else '')
+                       + (' Go ahead checks the panel first, so nothing is extended or created twice.' if can_resolve else ''))
         if removed: message = 'This subscription was deleted from the dashboard. The order is kept for your records.'
         return jsonify(order=order, message=message, recoveryEligible=eligible, recoveryReason=reason,
                        account=account, removedAt=int(removed['at']) if removed else 0,
-                       canDelete=bool(account) and not removed and not plan.get('reseller_purchase'))
+                       canDelete=bool(account) and not removed and not plan.get('reseller_purchase'),
+                       canResolve=can_resolve and not removed, resolveReason=resolve_reason)
 
     # ---- resellers, reports, rate card (website owner acts through the bridge actor) ----
     def finance():
@@ -504,6 +515,14 @@ def register_admin(app, service):
     def preview(order_id):
         if request.get_json() != {}: raise CheckoutError('Invalid recovery preview.')
         return jsonify(recovery.preview(request.admin_actor, order_id))
+
+    @routes.post('/orders/<order_id>/resolve')
+    def resolve(order_id):
+        data = request.get_json(silent=True)
+        if (not isinstance(data, dict) or not set(data) <= {'attachPanelId'}
+                or not isinstance(data.get('attachPanelId', ''), str)):
+            raise CheckoutError('Invalid go-ahead request.')
+        return jsonify(review.resolve(request.admin_actor, order_id, data.get('attachPanelId') or None))
 
     @routes.post('/recovery/confirm')
     def confirm():

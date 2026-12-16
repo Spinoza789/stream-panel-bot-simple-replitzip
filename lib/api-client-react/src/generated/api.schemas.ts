@@ -885,6 +885,29 @@ export interface AdminOrderDetail {
   message: string;
   recoveryEligible: boolean;
   recoveryReason: string;
+  canResolve: boolean;
+  resolveReason: string;
+}
+
+export interface OrderResolveInput {
+  /** @pattern ^[1-9][0-9]{0,18}$ */
+  attachPanelId?: string;
+}
+
+export type OrderResolveResultOutcome =
+  (typeof OrderResolveResultOutcome)[keyof typeof OrderResolveResultOutcome];
+
+export const OrderResolveResultOutcome = {
+  fulfilled: "fulfilled",
+  queued: "queued",
+  confirm: "confirm",
+} as const;
+
+export interface OrderResolveResult {
+  orderId: string;
+  outcome: OrderResolveResultOutcome;
+  message: string;
+  panelId: string;
 }
 
 export interface AdminStatus {
