@@ -54,6 +54,20 @@ class AdminWebTests(unittest.TestCase):
         return self.client.open(target, method=method, data=raw,
                                 headers=self.headers(method, target, raw, **kwargs))
 
+    def test_owner_allows_another_trial_over_http(self):
+        path = '/customers/42/trial-grant'
+        self.assertEqual(self.call('/orders/' + self.order['id']).json['trialGrant'], 'available')
+        self.assertEqual(self.call(path, {'x': 1}).status_code, 400)
+        self.assertEqual(self.call('/customers/43/trial-grant', {}).status_code, 400)  # never had a trial
+        result = self.call(path, {})
+        self.assertEqual(result.status_code, 200, result.json)
+        self.assertEqual(result.json['telegramId'], '42')
+        self.assertEqual(self.call('/orders/' + self.order['id']).json['trialGrant'], 'granted')
+        new = self.service.create_trial(42, another=True)
+        self.assertNotEqual(new['id'], self.order['id'])
+        old = self.call('/orders/' + self.order['id']).json
+        self.assertEqual(old['order']['customer'], '42')  # the earlier trial still shows its customer
+
     def test_paid_review_order_gets_go_ahead_over_http(self):
         plan = dict(next(p for p in self.service.config['plans'] if p.get('active', True)))
         asset = next(iter(self.service.config['assets'].values()))

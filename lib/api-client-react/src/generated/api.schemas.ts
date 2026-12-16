@@ -866,6 +866,15 @@ export interface AdminOverview {
   recent: AdminOrder[];
 }
 
+export type AdminOrderDetailTrialGrant =
+  (typeof AdminOrderDetailTrialGrant)[keyof typeof AdminOrderDetailTrialGrant];
+
+export const AdminOrderDetailTrialGrant = {
+  none: "none",
+  available: "available",
+  granted: "granted",
+} as const;
+
 /**
  * Login details of the delivered account
  */
@@ -887,6 +896,14 @@ export interface AdminOrderDetail {
   recoveryReason: string;
   canResolve: boolean;
   resolveReason: string;
+  trialGrant: AdminOrderDetailTrialGrant;
+  trialGrantReason: string;
+}
+
+export interface TrialGrantResult {
+  telegramId: string;
+  told: boolean;
+  message: string;
 }
 
 export interface OrderResolveInput {

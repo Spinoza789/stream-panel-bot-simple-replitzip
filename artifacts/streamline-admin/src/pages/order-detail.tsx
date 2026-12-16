@@ -9,12 +9,13 @@ import {
   usePreviewTrialRecovery,
   useConfirmTrialRecovery,
   useResolveAdminOrder,
+  useAllowAnotherTrial,
   type AdminOrder,
   type OrderResolveResult,
   type RecoveryDraft,
   type RecoveryResult,
 } from "@workspace/api-client-react";
-import { AlertTriangle, ArrowLeft, CheckCircle2, CircleCheck, Clock, FileSearch, KeyRound, LifeBuoy, Lock, MessageSquarePlus, Plus, Trash2 } from "lucide-react";
+import { AlertTriangle, ArrowLeft, CheckCircle2, CircleCheck, Clock, Gift, FileSearch, KeyRound, LifeBuoy, Lock, MessageSquarePlus, Plus, Trash2 } from "lucide-react";
 import { AccountDetails, AddSubscriptionDialog, DeleteSubscriptionDialog } from "@/components/admin/subscriptions";
 import { NewTicketDialog } from "@/components/admin/create";
 import { AdminShell } from "@/components/admin/shell";
@@ -40,6 +41,8 @@ function Detail() {
   const [messaging, setMessaging] = useState(false);
   const [resolving, setResolving] = useState(false);
   const [resolved, setResolved] = useState<OrderResolveResult | null>(null);
+  const [granting, setGranting] = useState(false);
+  const [grantNote, setGrantNote] = useState("");
 
   const back = (
     <Link href="/orders" className="inline-flex items-center gap-1 hover:text-foreground" data-testid="link-back">
@@ -73,6 +76,8 @@ function Detail() {
             {/^[1-9][0-9]*$/.test(d.order.customer) && <Button variant="outline" onClick={() => setMessaging(true)} data-testid="button-message-customer"><MessageSquarePlus className="mr-1.5 h-4 w-4" /> New ticket</Button>}
             {/^[1-9][0-9]*$/.test(d.order.customer) && <Button variant="outline" onClick={() => setAdding(true)} data-testid="button-add-for-customer"><Plus className="mr-1.5 h-4 w-4" /> Add subscription</Button>}
             {d.canDelete && <Button variant="outline" className="text-destructive hover:text-destructive" onClick={() => setDeleting(true)} data-testid="button-delete-order-subscription"><Trash2 className="mr-1.5 h-4 w-4" /> Delete</Button>}
+            {d.trialGrant === "available" && <Button variant="outline" onClick={() => setGranting(true)} data-testid="button-allow-trial"><Gift className="mr-1.5 h-4 w-4" /> Try another trial</Button>}
+            {d.trialGrant === "granted" && <Button variant="outline" disabled data-testid="button-trial-allowed"><Gift className="mr-1.5 h-4 w-4" /> Another trial allowed</Button>}
             {d.canResolve && <Button onClick={() => setResolving(true)} data-testid="button-go-ahead"><CircleCheck className="mr-1.5 h-4 w-4" /> Go ahead</Button>}
             {d.recoveryEligible && <Button onClick={() => setOpen(true)} data-testid="button-start-recovery"><LifeBuoy className="mr-1.5 h-4 w-4" /> Recover trial</Button>}
           </>
@@ -86,6 +91,16 @@ function Detail() {
             <p className="font-semibold text-[#00527c]">{result.queued ? "Order re-queued for processing" : "Recovery not queued"}</p>
             <p className="mt-0.5 text-[#303030]">{result.message}</p>
             {result.queued && <p className="mt-1 text-xs text-muted-foreground">This does not mean the trial was delivered. Watch this order's status; it updates every 30 seconds.</p>}
+          </div>
+        </div>
+      )}
+
+      {(grantNote || d?.trialGrant === "granted") && (
+        <div className="rise mb-5 flex gap-3 rounded-xl border border-[#b3d2f5] bg-[#eaf4ff] p-4 text-sm" data-testid="status-trial-grant">
+          <Gift className="mt-0.5 h-4 w-4 shrink-0 text-[#00527c]" />
+          <div>
+            <p className="font-semibold text-[#00527c]">Another free trial is allowed</p>
+            <p className="mt-0.5 text-[#303030]">{grantNote || d?.trialGrantReason}</p>
           </div>
         </div>
       )}
@@ -179,6 +194,7 @@ function Detail() {
           <NewTicketDialog open={messaging} onClose={() => setMessaging(false)} telegramId={/^[1-9][0-9]*$/.test(d.order.customer) ? d.order.customer : undefined} recipient={d.order.username ? "@" + d.order.username : undefined} />
         </>
       )}
+      {d && <AllowTrialDialog open={granting} onOpenChange={setGranting} orderId={d.order.id} customer={d.order.customer} label={d.order.username ? "@" + d.order.username : d.order.customer} onDone={setGrantNote} />}
       {d && <ResolveDialog open={resolving} onOpenChange={setResolving} orderId={d.order.id} onDone={setResolved} />}
       {d && (
         <RecoveryDialog
@@ -235,6 +251,51 @@ function Facts({ o }: { o: AdminOrder }) {
         </div>
       ))}
     </dl>
+  );
+}
+
+/** Lets a customer who has used their free trial start one more from the bot. */
+function AllowTrialDialog({ open, onOpenChange, orderId, customer, label, onDone }: { open: boolean; onOpenChange: (o: boolean) => void; orderId: string; customer: string; label: string; onDone: (message: string) => void }) {
+  const qc = useQueryClient();
+  const { toast } = useToast();
+  const allow = useAllowAnotherTrial();
+  const reset = allow.reset;
+
+  useEffect(() => { if (open) reset(); }, [open, reset]);
+
+  const submit = () => {
+    allow.mutate(
+      { telegramId: customer, data: {} },
+      {
+        onSuccess: (r) => {
+          onDone(r.message);
+          toast({ title: "Another trial allowed", description: r.message });
+          onOpenChange(false);
+        },
+        onSettled: () => qc.invalidateQueries({ queryKey: getGetAdminOrderQueryKey(orderId) }),
+      },
+    );
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => { if (!allow.isPending) onOpenChange(o); }}>
+      <DialogContent className="max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Let {label} try another trial</DialogTitle>
+          <DialogDescription>This customer has already used their free 24-hour trial.</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-3 text-sm">
+          <p className="text-muted-foreground">They get a <b>Start another free trial</b> button in the Telegram bot. Nothing is created until they tap it; then a new trial account is made on the panel and the login is sent to them. The permission is used once, and their earlier trial stays in their history.</p>
+          {allow.isError && <ErrorState title="Not allowed" message={errorMessage(allow.error)} />}
+        </div>
+        <DialogFooter className="gap-2">
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={allow.isPending} data-testid="button-cancel-allow-trial">Cancel</Button>
+          <Button onClick={submit} disabled={allow.isPending} data-testid="button-confirm-allow-trial">
+            {allow.isPending ? "Allowing…" : <><Gift className="mr-1.5 h-4 w-4" /> Allow another trial</>}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 

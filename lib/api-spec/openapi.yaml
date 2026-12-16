@@ -277,6 +277,22 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/OrderResolveResult" }
+  /admin/customers/{telegramId}/trial-grant:
+    post:
+      operationId: allowAnotherTrial
+      parameters:
+        - { name: telegramId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RecoveryPreviewInput" }
+      responses:
+        "200":
+          description: The customer may start one more free trial from the bot
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TrialGrantResult" }
   /admin/recovery/confirm:
     post:
       operationId: confirmTrialRecovery
@@ -1286,7 +1302,7 @@ components:
         recent: { type: array, items: { $ref: "#/components/schemas/AdminOrder" } }
     AdminOrderDetail:
       type: object
-      required: [order, message, recoveryEligible, recoveryReason, account, removedAt, canDelete, canResolve, resolveReason]
+      required: [order, message, recoveryEligible, recoveryReason, account, removedAt, canDelete, canResolve, resolveReason, trialGrant, trialGrantReason]
       properties:
         account:
           oneOf:
@@ -1300,6 +1316,15 @@ components:
         recoveryReason: { type: string }
         canResolve: { type: boolean }
         resolveReason: { type: string }
+        trialGrant: { type: string, enum: [none, available, granted] }
+        trialGrantReason: { type: string }
+    TrialGrantResult:
+      type: object
+      required: [telegramId, told, message]
+      properties:
+        telegramId: { type: string }
+        told: { type: boolean }
+        message: { type: string }
     OrderResolveInput:
       type: object
       additionalProperties: false

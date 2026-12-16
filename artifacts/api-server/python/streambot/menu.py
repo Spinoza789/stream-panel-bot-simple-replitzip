@@ -227,6 +227,10 @@ class Menus:
                     '🎁 Free for 24 hours · no payment needed\n'
                     '💎 Then ' + from_price + (' a month' if price else '') + (' · ' + coins if coins else ''))
             rows = [[b('🎁 Start my free 24-hour trial', 'menu:trial')], [b('💎 Plans and prices', 'menu:plans')]] + self.tail(s)
+        grants = getattr(self.service, 'trial_grants', None)
+        if kind != 'reseller' and grants is not None and grants.pending(uid) is True:
+            # The owner allowed one more free trial; it starts only when the customer asks for it here.
+            rows.insert(0, [b('🎁 Start another free trial', 'menu:newtrial')])
         return text + (self.reseller_line(s) if kind != 'reseller' else ''), {'inline_keyboard': rows}
 
     # ---------- plans ----------

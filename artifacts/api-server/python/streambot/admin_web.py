@@ -259,7 +259,10 @@ def register_admin(app, service):
                        + (' What stopped it: ' + why + '.' if why else '')
                        + (' Go ahead checks the panel first, so nothing is extended or created twice.' if can_resolve else ''))
         if removed: message = 'This subscription was deleted from the dashboard. The order is kept for your records.'
+        owner = int(order['customer']) if order['customer'].isdigit() else None
+        trial_grant, trial_grant_reason = service.trial_grants.state(owner)
         return jsonify(order=order, message=message, recoveryEligible=eligible, recoveryReason=reason,
+                       trialGrant=trial_grant, trialGrantReason=trial_grant_reason,
                        account=account, removedAt=int(removed['at']) if removed else 0,
                        canDelete=bool(account) and not removed and not plan.get('reseller_purchase'),
                        canResolve=can_resolve and not removed, resolveReason=resolve_reason)
@@ -515,6 +518,22 @@ def register_admin(app, service):
     def preview(order_id):
         if request.get_json() != {}: raise CheckoutError('Invalid recovery preview.')
         return jsonify(recovery.preview(request.admin_actor, order_id))
+
+    @routes.post('/customers/<telegram_id>/trial-grant')
+    def allow_another_trial(telegram_id):
+        if request.get_json(silent=True) != {}: raise CheckoutError('Invalid request.')
+        uid = reseller_id(telegram_id) if re.fullmatch(r'[1-9][0-9]{0,18}', telegram_id) else None
+        if not uid: raise CheckoutError('Customer not found.')
+        service.trial_grants.allow(request.admin_actor, uid)
+        told = False
+        bot = getattr(service.tickets.telegram, 'bot', None)
+        try:  # tell them in Telegram when the bot is running; the permission stands either way
+            if bot: bot.announce_trial_grant(uid); told = True
+        except Exception: pass
+        return jsonify(telegramId=str(uid), told=told,
+                       message='Another free trial is allowed. ' +
+                               ('The customer has been sent a Start another free trial button in Telegram.' if told else
+                                'The Start another free trial button appears in their bot menu (/start).'))
 
     @routes.post('/orders/<order_id>/resolve')
     def resolve(order_id):

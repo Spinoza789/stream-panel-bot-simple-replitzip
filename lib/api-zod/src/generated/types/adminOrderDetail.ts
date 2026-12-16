@@ -6,6 +6,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { AdminOrder } from "./adminOrder";
+import type { AdminOrderDetailTrialGrant } from "./adminOrderDetailTrialGrant";
 import type { OrderAccount } from "./orderAccount";
 
 export interface AdminOrderDetail {
@@ -18,4 +19,6 @@ export interface AdminOrderDetail {
   recoveryReason: string;
   canResolve: boolean;
   resolveReason: string;
+  trialGrant: AdminOrderDetailTrialGrant;
+  trialGrantReason: string;
 }

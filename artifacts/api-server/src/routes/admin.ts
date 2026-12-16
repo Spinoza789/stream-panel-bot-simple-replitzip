@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import {
-  ConfirmTrialRecoveryBody, ResolveAdminOrderBody, ResolveAdminOrderResponse, GetAdminAccessResponse, GetAdminOverviewResponse,
+  ConfirmTrialRecoveryBody, ResolveAdminOrderBody, ResolveAdminOrderResponse, AllowAnotherTrialResponse, GetAdminAccessResponse, GetAdminOverviewResponse,
   ListAdminOrdersQueryParams, ListAdminOrdersResponse, GetAdminOrderResponse,
   GetAdminStatusResponse, PreviewTrialRecoveryResponse, ConfirmTrialRecoveryResponse,
   ListAdminResellersQueryParams, ListAdminResellersResponse, GetAdminResellerResponse,
@@ -97,6 +97,9 @@ router.use(async (req, res) => {
       const parsed = ResolveAdminOrderBody.safeParse(req.body);
       if (!parsed.success) { res.status(400).json({ error: "Invalid go-ahead request." }); return; }
       target = req.path; schema = ResolveAdminOrderResponse; body = parsed.data; slow = true;
+    } else if (req.method === "POST" && /^\/customers\/[1-9][0-9]{0,18}\/trial-grant$/.test(req.path)) {
+      if (!req.body || Object.keys(req.body).length) { res.status(400).json({ error: "Invalid request." }); return; }
+      target = req.path; schema = AllowAnotherTrialResponse; body = {};
     } else if (req.method === "POST" && req.path === "/recovery/confirm") {
       const parsed = ConfirmTrialRecoveryBody.safeParse(req.body);
       if (!parsed.success) { res.status(400).json({ error: "Invalid recovery confirmation." }); return; }

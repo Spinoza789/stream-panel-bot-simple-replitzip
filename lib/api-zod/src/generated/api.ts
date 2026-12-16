@@ -522,6 +522,8 @@ export const GetAdminOrderResponse = zod.object({
   recoveryReason: zod.string(),
   canResolve: zod.boolean(),
   resolveReason: zod.string(),
+  trialGrant: zod.enum(["none", "available", "granted"]),
+  trialGrantReason: zod.string(),
 });
 
 export const GetAdminStatusResponse = zod.object({
@@ -568,6 +570,18 @@ export const ResolveAdminOrderResponse = zod.object({
   outcome: zod.enum(["fulfilled", "queued", "confirm"]),
   message: zod.string(),
   panelId: zod.string(),
+});
+
+export const AllowAnotherTrialParams = zod.object({
+  telegramId: zod.coerce.string(),
+});
+
+export const AllowAnotherTrialBody = zod.object({});
+
+export const AllowAnotherTrialResponse = zod.object({
+  telegramId: zod.string(),
+  told: zod.boolean(),
+  message: zod.string(),
 });
 
 export const confirmTrialRecoveryBodyNonceRegExp = new RegExp("^[a-f0-9]{24}$");

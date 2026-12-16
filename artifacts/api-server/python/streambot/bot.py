@@ -165,6 +165,12 @@ class TelegramBot:
         trial=self.service.trial_status(uid)
         return bool(trial and trial['status']=='fulfilled')
 
+    def announce_trial_grant(self,uid):
+        """Tell the customer the owner has allowed another free trial, with the button that starts it."""
+        self.send(uid,'🎁 Good news: you have been given another free 24-hour trial.\nTap the button below whenever you are ready to start it.',
+                  {'inline_keyboard':[[{'text':'🎁 Start another free trial','callback_data':'menu:newtrial'}],
+                                      [{'text':'Main menu','callback_data':'menu'}]]})
+
     def trial_upgradable(self,uid):
         if not uid or not hasattr(self.service,'trial_upgrade_target'):return False
         return self.service.trial_upgrade_target(uid) is not None
@@ -369,8 +375,9 @@ class TelegramBot:
             elif action=='menu:faq' or action.startswith('menu:faq:'):
                 tail=action[9:]
                 text,markup=self.faq_screen(int(tail) if tail.isdigit() else None);mode='HTML'
-            elif action in ('menu:trial','menu:retrytrial'):
-                order=self.service.retry_trial(uid) if action=='menu:retrytrial' else self.service.create_trial(uid)
+            elif action in ('menu:trial','menu:retrytrial','menu:newtrial'):
+                order=(self.service.retry_trial(uid) if action=='menu:retrytrial'
+                       else self.service.create_trial(uid,another=action=='menu:newtrial'))
                 text,markup=self.trial_text(order),self.trial_keyboard(order,uid)
                 keep=order['status']=='fulfilled'  # login details must stay in the chat
                 mode=self.trial_mode(order)

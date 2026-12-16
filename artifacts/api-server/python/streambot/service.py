@@ -30,6 +30,8 @@ class CheckoutService:
         self.accounts=AdminSubscriptions(self)
         from .admin_logs import AdminLogs
         self.logs=AdminLogs(self)
+        from .trial_grant import TrialGrants
+        self.trial_grants=TrialGrants(self)
 
     def public(self, order, credentials=True):
         allowed = ('id','kind','plan','asset','amount_units','created_at','expires_at','status','txid','message','last_check')
@@ -126,7 +128,9 @@ class CheckoutService:
         panel_id=str((trial.get('credentials') or {}).get('panel_id') or '')
         if not panel_id.isdigit():return None
         for order in self.store.telegram_orders(telegram_id):
-            if order['plan'].get('trial_upgrade') and order['status'] in ('paid','provisioning','fulfilled'):return None
+            # Only an upgrade of this trial counts: an earlier trial (see trial_grant) may have had its own.
+            if (order['plan'].get('trial_upgrade') and order['plan'].get('renew_of')==trial['id']
+                    and order['status'] in ('paid','provisioning','fulfilled')):return None
         return dict(id=trial['id'],panel_id=panel_id,expires_at=(trial.get('credentials') or {}).get('expires_at'))
 
     def trial_upgrade_plans(self):
@@ -374,14 +378,21 @@ class CheckoutService:
         self.check_payments()
         self.provision_pending()
 
-    def create_trial(self, telegram_id):
+    def create_trial(self, telegram_id, another=False):
+        """The customer's free trial. another=True starts the extra trial the owner allowed (see trial_grant)."""
         if type(telegram_id) is not int or telegram_id<=0: raise CheckoutError('Invalid Telegram user.')
         self.resellers.guard(telegram_id)
         if (self.resellers.member(telegram_id) or {}).get('status')=='active':
             raise CheckoutError('Use Reseller area → Create Trial for customer trials. Your reseller limits apply there.')
         plan = dict(id='trial',name='24-hour trial',package_id=str(self.config['trial_package_id']))
+        daily_limit=self.config['trial_daily_limit']
+        if another:
+            used,previous=self.trial_grants.consume(telegram_id)
+            if not used: raise CheckoutError('There is no extra trial waiting for you. Contact support if you were expecting one.')
+            if previous: plan['repeat_of']=previous
+            daily_limit=10**9  # the owner allowed this one; the public daily allowance does not apply
         try:
-            _, order = self.store.create(plan,dict(id='trial',network='none',decimals=0),0,telegram_id=telegram_id,daily_limit=self.config['trial_daily_limit'])
+            _, order = self.store.create(plan,dict(id='trial',network='none',decimals=0),0,telegram_id=telegram_id,daily_limit=daily_limit)
         except ValueError as exc: raise CheckoutError(str(exc)) from None
         return self.public(order)
 
