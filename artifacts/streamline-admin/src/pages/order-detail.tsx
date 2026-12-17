@@ -10,6 +10,8 @@ import {
   useConfirmTrialRecovery,
   useResolveAdminOrder,
   useAllowAnotherTrial,
+  useConfirmOrderPayment,
+  type PaymentConfirmResult,
   type AdminOrder,
   type OrderResolveResult,
   type RecoveryDraft,
@@ -42,6 +44,8 @@ function Detail() {
   const [resolving, setResolving] = useState(false);
   const [resolved, setResolved] = useState<OrderResolveResult | null>(null);
   const [granting, setGranting] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [paymentNote, setPaymentNote] = useState("");
   const [grantNote, setGrantNote] = useState("");
 
   const back = (
@@ -78,6 +82,7 @@ function Detail() {
             {d.canDelete && <Button variant="outline" className="text-destructive hover:text-destructive" onClick={() => setDeleting(true)} data-testid="button-delete-order-subscription"><Trash2 className="mr-1.5 h-4 w-4" /> Delete</Button>}
             {d.trialGrant === "available" && <Button variant="outline" onClick={() => setGranting(true)} data-testid="button-allow-trial"><Gift className="mr-1.5 h-4 w-4" /> Try another trial</Button>}
             {d.trialGrant === "granted" && <Button variant="outline" disabled data-testid="button-trial-allowed"><Gift className="mr-1.5 h-4 w-4" /> Another trial allowed</Button>}
+            {d.canConfirmPayment && <Button onClick={() => setConfirming(true)} data-testid="button-confirm-payment"><CircleCheck className="mr-1.5 h-4 w-4" /> Confirm payment</Button>}
             {d.canResolve && <Button onClick={() => setResolving(true)} data-testid="button-go-ahead"><CircleCheck className="mr-1.5 h-4 w-4" /> Go ahead</Button>}
             {d.recoveryEligible && <Button onClick={() => setOpen(true)} data-testid="button-start-recovery"><LifeBuoy className="mr-1.5 h-4 w-4" /> Recover trial</Button>}
           </>
@@ -114,6 +119,16 @@ function Detail() {
               {d.order.txidSharedWith.map((oid, i) => (
                 <span key={oid}>{i > 0 && ", "}<Link href={`/orders/${oid}`} className="font-mono font-medium underline">{oid.slice(0, 8)}…</Link></span>
               ))}. One payment can only pay for one order, so check them before confirming anything by hand.</p>
+          </div>
+        </div>
+      )}
+
+      {paymentNote && (
+        <div className="rise mb-5 flex gap-3 rounded-xl border border-[#b3d2f5] bg-[#eaf4ff] p-4 text-sm" data-testid="status-payment-confirmed">
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#00527c]" />
+          <div>
+            <p className="font-semibold text-[#00527c]">Payment confirmed</p>
+            <p className="mt-0.5 text-[#303030]">{paymentNote}</p>
           </div>
         </div>
       )}
@@ -230,6 +245,7 @@ function Detail() {
         </>
       )}
       {d && <AllowTrialDialog open={granting} onOpenChange={setGranting} orderId={d.order.id} customer={d.order.customer} label={d.order.username ? "@" + d.order.username : d.order.customer} onDone={setGrantNote} />}
+      {d && <ConfirmPaymentDialog open={confirming} onOpenChange={setConfirming} order={d.order} onDone={setPaymentNote} />}
       {d && <ResolveDialog open={resolving} onOpenChange={setResolving} orderId={d.order.id} onDone={setResolved} />}
       {d && (
         <RecoveryDialog
@@ -327,6 +343,70 @@ function AllowTrialDialog({ open, onOpenChange, orderId, customer, label, onDone
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={allow.isPending} data-testid="button-cancel-allow-trial">Cancel</Button>
           <Button onClick={submit} disabled={allow.isPending} data-testid="button-confirm-allow-trial">
             {allow.isPending ? "Allowing…" : <><Gift className="mr-1.5 h-4 w-4" /> Allow another trial</>}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Owner confirms a payment the bot refused (late, or made against an older quote). The chain is still checked. */
+function ConfirmPaymentDialog({ open, onOpenChange, order, onDone }: { open: boolean; onOpenChange: (o: boolean) => void; order: AdminOrder; onDone: (message: string) => void }) {
+  const qc = useQueryClient();
+  const { toast } = useToast();
+  const confirm = useConfirmOrderPayment();
+  const [txid, setTxid] = useState("");
+  const [short, setShort] = useState<PaymentConfirmResult | null>(null);
+  const reset = confirm.reset;
+  const clean = txid.trim();
+  const valid = /^[A-Za-z0-9]{32,100}$/.test(clean);
+
+  useEffect(() => { if (open) { setTxid(""); setShort(null); reset(); } }, [open, reset]);
+
+  const submit = () => {
+    if (!valid) return;
+    confirm.mutate(
+      { id: order.id, data: short ? { txid: clean, acceptUnits: short.receivedUnits } : { txid: clean } },
+      {
+        onSuccess: (r) => {
+          if (r.outcome === "confirm") { setShort(r); return; }
+          onDone(r.message);
+          toast({ title: "Payment confirmed", description: r.message });
+          onOpenChange(false);
+        },
+        onSettled: () => {
+          qc.invalidateQueries({ queryKey: getGetAdminOrderQueryKey(order.id) });
+          qc.invalidateQueries({ queryKey: getListAdminOrdersQueryKey() });
+          qc.invalidateQueries({ queryKey: getGetAdminOverviewQueryKey() });
+        },
+      },
+    );
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => { if (!confirm.isPending) onOpenChange(o); }}>
+      <DialogContent className="max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Confirm payment</DialogTitle>
+          <DialogDescription>{order.plan} · <span className="font-mono">{order.amount}</span> {order.symbol} on {order.network}</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-3 text-sm">
+          <p className="text-muted-foreground">Paste the transaction ID the customer paid with. It is checked on the blockchain: it must be a confirmed {order.symbol} payment to your wallet that has not paid for another order. A late payment or one made against an older quote is accepted.</p>
+          <textarea value={txid} onChange={(e) => { setTxid(e.target.value); setShort(null); }} rows={2} spellCheck={false} placeholder="Transaction ID"
+            aria-label="Transaction ID" disabled={confirm.isPending}
+            className="w-full resize-none rounded-md border border-input bg-background px-3 py-2 font-mono text-xs break-all outline-none focus-visible:ring-2 focus-visible:ring-ring" data-testid="input-confirm-txid" />
+          {short && (
+            <div className="rounded-lg border border-[#e8b86b] bg-[#fff5e4] p-3 text-[#5e4200]" data-testid="text-payment-short">
+              <div className="mb-1 flex items-center gap-2 font-semibold"><AlertTriangle className="h-4 w-4" /> The payment is short</div>
+              <p>{short.message}</p>
+            </div>
+          )}
+          {confirm.isError && <ErrorState title="Not confirmed" message={errorMessage(confirm.error)} />}
+        </div>
+        <DialogFooter className="gap-2">
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={confirm.isPending} data-testid="button-cancel-confirm-payment">Cancel</Button>
+          <Button onClick={submit} disabled={!valid || confirm.isPending} data-testid="button-submit-confirm-payment">
+            {confirm.isPending ? "Checking the blockchain…" : short ? "Accept the smaller amount" : <><CircleCheck className="mr-1.5 h-4 w-4" /> Check and confirm</>}
           </Button>
         </DialogFooter>
       </DialogContent>

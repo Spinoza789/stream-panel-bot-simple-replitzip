@@ -547,6 +547,7 @@ export const GetAdminOrderResponse = zod.object({
         "A transaction ID the customer submitted for this order that was not accepted",
       ),
   ),
+  canConfirmPayment: zod.boolean(),
 });
 
 export const GetAdminStatusResponse = zod.object({
@@ -571,6 +572,35 @@ export const PreviewTrialRecoveryResponse = zod.object({
   orderId: zod.string(),
   expiresAt: zod.number().int(),
   warning: zod.string(),
+});
+
+export const ConfirmOrderPaymentParams = zod.object({
+  id: zod.coerce.string(),
+});
+
+export const confirmOrderPaymentBodyTxidMin = 32;
+export const confirmOrderPaymentBodyTxidMax = 110;
+
+export const confirmOrderPaymentBodyAcceptUnitsRegExp = new RegExp(
+  "^[0-9]{1,40}$",
+);
+
+export const ConfirmOrderPaymentBody = zod.object({
+  txid: zod
+    .string()
+    .min(confirmOrderPaymentBodyTxidMin)
+    .max(confirmOrderPaymentBodyTxidMax),
+  acceptUnits: zod
+    .string()
+    .regex(confirmOrderPaymentBodyAcceptUnitsRegExp)
+    .optional(),
+});
+
+export const ConfirmOrderPaymentResponse = zod.object({
+  orderId: zod.string(),
+  outcome: zod.enum(["confirmed", "confirm"]),
+  message: zod.string(),
+  receivedUnits: zod.string(),
 });
 
 export const ResolveAdminOrderParams = zod.object({

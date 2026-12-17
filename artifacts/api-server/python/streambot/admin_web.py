@@ -56,6 +56,8 @@ def register_admin(app, service):
     store = service.store
     from .order_review import OrderReview
     review = OrderReview(service)
+    from .payment_confirm import PaymentConfirm
+    payment_confirm = PaymentConfirm(service)
     # One-use request nonces. The signing key lives only in this process and its supervising gateway
     # and is regenerated on every start, and a signature is accepted for 30 seconds, so remembering
     # nonces in memory for a minute gives the same replay protection as a database row per request.
@@ -285,6 +287,7 @@ def register_admin(app, service):
         trial_grant, trial_grant_reason = service.trial_grants.state(owner)
         return jsonify(order=order, message=message, recoveryEligible=eligible, recoveryReason=reason,
                        trialGrant=trial_grant, trialGrantReason=trial_grant_reason, failedTxids=failed,
+                       canConfirmPayment=payment_confirm.eligible(row) and not removed,
                        account=account, removedAt=int(removed['at']) if removed else 0,
                        canDelete=bool(account) and not removed and not plan.get('reseller_purchase'),
                        canResolve=can_resolve and not removed, resolveReason=resolve_reason)
@@ -593,6 +596,14 @@ def register_admin(app, service):
                        message='Another free trial is allowed. ' +
                                ('The customer has been sent a Start another free trial button in Telegram.' if told else
                                 'The Start another free trial button appears in their bot menu (/start).'))
+
+    @routes.post('/orders/<order_id>/confirm-payment')
+    def confirm_payment(order_id):
+        data = request.get_json(silent=True)
+        if (not isinstance(data, dict) or not set(data) <= {'txid', 'acceptUnits'} or not isinstance(data.get('txid'), str)
+                or not isinstance(data.get('acceptUnits', ''), str)):
+            raise CheckoutError('Enter the transaction ID.')
+        return jsonify(payment_confirm.confirm(request.admin_actor, order_id, data['txid'], data.get('acceptUnits') or None))
 
     @routes.post('/orders/<order_id>/resolve')
     def resolve(order_id):

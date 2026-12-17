@@ -23,4 +23,5 @@ export interface AdminOrderDetail {
   trialGrant: AdminOrderDetailTrialGrant;
   trialGrantReason: string;
   failedTxids: FailedTxid[];
+  canConfirmPayment: boolean;
 }

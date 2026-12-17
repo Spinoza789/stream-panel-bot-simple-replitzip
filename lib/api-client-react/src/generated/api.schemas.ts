@@ -912,6 +912,32 @@ export interface AdminOrderDetail {
   trialGrant: AdminOrderDetailTrialGrant;
   trialGrantReason: string;
   failedTxids: FailedTxid[];
+  canConfirmPayment: boolean;
+}
+
+export interface PaymentConfirmInput {
+  /**
+   * @minLength 32
+   * @maxLength 110
+   */
+  txid: string;
+  /** @pattern ^[0-9]{1,40}$ */
+  acceptUnits?: string;
+}
+
+export type PaymentConfirmResultOutcome =
+  (typeof PaymentConfirmResultOutcome)[keyof typeof PaymentConfirmResultOutcome];
+
+export const PaymentConfirmResultOutcome = {
+  confirmed: "confirmed",
+  confirm: "confirm",
+} as const;
+
+export interface PaymentConfirmResult {
+  orderId: string;
+  outcome: PaymentConfirmResultOutcome;
+  message: string;
+  receivedUnits: string;
 }
 
 export type TelegramAdminSource =

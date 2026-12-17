@@ -261,6 +261,22 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RecoveryDraft" }
+  /admin/orders/{id}/confirm-payment:
+    post:
+      operationId: confirmOrderPayment
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PaymentConfirmInput" }
+      responses:
+        "200":
+          description: Payment checked on-chain and confirmed, or a short amount offered for explicit acceptance
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PaymentConfirmResult" }
   /admin/orders/{id}/resolve:
     post:
       operationId: resolveAdminOrder
@@ -1325,7 +1341,7 @@ components:
         recent: { type: array, items: { $ref: "#/components/schemas/AdminOrder" } }
     AdminOrderDetail:
       type: object
-      required: [order, message, recoveryEligible, recoveryReason, account, removedAt, canDelete, canResolve, resolveReason, trialGrant, trialGrantReason, failedTxids]
+      required: [order, message, recoveryEligible, recoveryReason, account, removedAt, canDelete, canResolve, resolveReason, trialGrant, trialGrantReason, failedTxids, canConfirmPayment]
       properties:
         account:
           oneOf:
@@ -1342,6 +1358,22 @@ components:
         trialGrant: { type: string, enum: [none, available, granted] }
         trialGrantReason: { type: string }
         failedTxids: { type: array, items: { $ref: "#/components/schemas/FailedTxid" } }
+        canConfirmPayment: { type: boolean }
+    PaymentConfirmInput:
+      type: object
+      additionalProperties: false
+      required: [txid]
+      properties:
+        txid: { type: string, minLength: 32, maxLength: 110 }
+        acceptUnits: { type: string, pattern: "^[0-9]{1,40}$" }
+    PaymentConfirmResult:
+      type: object
+      required: [orderId, outcome, message, receivedUnits]
+      properties:
+        orderId: { type: string }
+        outcome: { type: string, enum: [confirmed, confirm] }
+        message: { type: string }
+        receivedUnits: { type: string }
     FailedTxid:
       type: object
       description: A transaction ID the customer submitted for this order that was not accepted

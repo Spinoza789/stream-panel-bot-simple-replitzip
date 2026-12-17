@@ -66,6 +66,8 @@ import type {
   PasswordLoginInput,
   PasswordLogoutInput,
   PasswordSetupInput,
+  PaymentConfirmInput,
+  PaymentConfirmResult,
   RateCardInput,
   RecoveryConfirmation,
   RecoveryDraft,
@@ -2782,6 +2784,124 @@ export const usePreviewTrialRecovery = <
 > => {
   return useMutation(
     getPreviewTrialRecoveryMutationOptions(options),
+    queryClient,
+  );
+};
+
+export const getConfirmOrderPaymentUrl = (id: string) => {
+  return `/api/admin/orders/${id}/confirm-payment`;
+};
+
+export const confirmOrderPayment = async (
+  id: string,
+  paymentConfirmInput: PaymentConfirmInput,
+  options?: Parameters<typeof customFetch>[1],
+): Promise<PaymentConfirmResult> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<
+      string | readonly string[] | undefined
+    >(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return customFetch<PaymentConfirmResult>(getConfirmOrderPaymentUrl(id), {
+    ...options,
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...getHeaders(options?.headers),
+    },
+    body: JSON.stringify(paymentConfirmInput),
+  });
+};
+
+export const getConfirmOrderPaymentMutationKey = () =>
+  ["confirmOrderPayment"] as const;
+
+export const getConfirmOrderPaymentMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof confirmOrderPayment>>,
+    TError,
+    ConfirmOrderPaymentMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof confirmOrderPayment>>,
+  TError,
+  ConfirmOrderPaymentMutationVariables,
+  TContext
+> => {
+  const mutationKey = getConfirmOrderPaymentMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof confirmOrderPayment>>,
+    ConfirmOrderPaymentMutationVariables
+  > = (props) => {
+    const { id, data } = props ?? {};
+
+    return confirmOrderPayment(id, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type ConfirmOrderPaymentMutationResult = NonNullable<
+  Awaited<ReturnType<typeof confirmOrderPayment>>
+>;
+export type ConfirmOrderPaymentMutationBody = BodyType<PaymentConfirmInput>;
+export type ConfirmOrderPaymentMutationError = ErrorType<unknown>;
+export type ConfirmOrderPaymentMutationVariables = {
+  id: string;
+  data: BodyType<PaymentConfirmInput>;
+};
+
+export const useConfirmOrderPayment = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof confirmOrderPayment>>,
+      TError,
+      ConfirmOrderPaymentMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof confirmOrderPayment>>,
+  TError,
+  ConfirmOrderPaymentMutationVariables,
+  TContext
+> => {
+  return useMutation(
+    getConfirmOrderPaymentMutationOptions(options),
     queryClient,
   );
 };

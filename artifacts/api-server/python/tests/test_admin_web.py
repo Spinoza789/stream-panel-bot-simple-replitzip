@@ -129,6 +129,23 @@ class AdminWebTests(unittest.TestCase):
         restarted = CheckoutService(config, self.store, Mock(), Mock())
         self.assertEqual(restarted.config['support_admin_id'], 777)  # survives a restart and overrides the environment
 
+    def test_pending_order_offers_confirm_payment_over_http(self):
+        plan = dict(next(p for p in self.service.config['plans'] if p.get('active', True)))
+        asset = self.service.config['assets']['usdc-ethereum']
+        _, order = self.store.create(plan, dict({k: v for k, v in asset.items() if k not in ('rpc_url', 'rpc_env')}, id='usdc-ethereum'), 1000, 1,
+                                     lifetime=900, owner_telegram_id=42, request_key='confirm-http')
+        self.assertTrue(self.call('/orders/' + order['id']).json['canConfirmPayment'])
+        self.assertFalse(self.call('/orders/' + self.order['id']).json['canConfirmPayment'])  # a trial has no payment
+        path = '/orders/' + order['id'] + '/confirm-payment'
+        self.assertEqual(self.call(path, {}).status_code, 400)
+        self.service.verifier.verify.return_value = dict(network='ethereum', txid='0x' + 'ab' * 32, amount_units=int(order['amount_units']),
+                                                         block_time=int(time.time()) - 9000, confirmations=30)
+        result = self.call(path, {'txid': '0x' + 'ab' * 32})
+        self.assertEqual(result.status_code, 200, result.json)
+        self.assertEqual(result.json['outcome'], 'confirmed')
+        self.assertEqual(self.store.get(order['id'])['status'], 'paid')
+        self.assertFalse(self.call('/orders/' + order['id']).json['canConfirmPayment'])
+
     def test_paid_review_order_gets_go_ahead_over_http(self):
         plan = dict(next(p for p in self.service.config['plans'] if p.get('active', True)))
         asset = next(iter(self.service.config['assets'].values()))

@@ -314,7 +314,8 @@ class Ledger:
             db.execute("UPDATE rs_purchases SET status='granted',payment_reference=?,updated_at=? WHERE id=?",(reference,now(),order_id))
             db.execute('UPDATE rs_accounts SET balance=balance+? WHERE reseller_id=?',(purchase['credits'],purchase['reseller_id']))
             db.execute('INSERT INTO rs_ledger VALUES(?,?,?,?,?,?,?)',
-                       (identifier(),purchase['reseller_id'],purchase['credits'],reason,'purchase:'+order_id,actor,now()))
+                       (identifier(),purchase['reseller_id'],purchase['credits'],reason,'purchase:'+order_id,
+                        0 if isinstance(actor,str) else actor,now()))  # numeric column; 0 = website owner, named in the audit entry
             db.execute("UPDATE orders SET status='fulfilled',message='Credits added to your reseller balance.' WHERE id=?",(order_id,))
             if manual_txid:db.execute('UPDATE orders SET txid=? WHERE id=? AND txid IS NULL',(manual_txid,order_id))
             # Buying credits is how someone becomes a reseller: the first verified pack activates the account.

@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import {
-  ConfirmTrialRecoveryBody, ResolveAdminOrderBody, ResolveAdminOrderResponse, AllowAnotherTrialResponse, GetTelegramAdminResponse, SetTelegramAdminBody, SetTelegramAdminResponse, GetAdminAccessResponse, GetAdminOverviewResponse,
+  ConfirmTrialRecoveryBody, ResolveAdminOrderBody, ResolveAdminOrderResponse, AllowAnotherTrialResponse, ConfirmOrderPaymentBody, ConfirmOrderPaymentResponse, GetTelegramAdminResponse, SetTelegramAdminBody, SetTelegramAdminResponse, GetAdminAccessResponse, GetAdminOverviewResponse,
   ListAdminOrdersQueryParams, ListAdminOrdersResponse, GetAdminOrderResponse,
   GetAdminStatusResponse, PreviewTrialRecoveryResponse, ConfirmTrialRecoveryResponse,
   ListAdminResellersQueryParams, ListAdminResellersResponse, GetAdminResellerResponse,
@@ -93,6 +93,10 @@ router.use(async (req, res) => {
     } else if (req.method === "POST" && /^\/orders\/[a-f0-9]{24}\/recovery$/.test(req.path)) {
       if (!req.body || Object.keys(req.body).length) { res.status(400).json({ error: "Invalid preview." }); return; }
       target = req.path; schema = PreviewTrialRecoveryResponse; body = {};
+    } else if (req.method === "POST" && /^\/orders\/[a-f0-9]{24}\/confirm-payment$/.test(req.path)) {
+      const parsed = ConfirmOrderPaymentBody.safeParse(req.body);
+      if (!parsed.success) { res.status(400).json({ error: "Paste the transaction ID only." }); return; }
+      target = req.path; schema = ConfirmOrderPaymentResponse; body = parsed.data; slow = true;
     } else if (req.method === "POST" && /^\/orders\/[a-f0-9]{24}\/resolve$/.test(req.path)) {
       const parsed = ResolveAdminOrderBody.safeParse(req.body);
       if (!parsed.success) { res.status(400).json({ error: "Invalid go-ahead request." }); return; }
