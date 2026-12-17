@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import {
-  ConfirmTrialRecoveryBody, ResolveAdminOrderBody, ResolveAdminOrderResponse, AllowAnotherTrialResponse, GetAdminAccessResponse, GetAdminOverviewResponse,
+  ConfirmTrialRecoveryBody, ResolveAdminOrderBody, ResolveAdminOrderResponse, AllowAnotherTrialResponse, GetTelegramAdminResponse, SetTelegramAdminBody, SetTelegramAdminResponse, GetAdminAccessResponse, GetAdminOverviewResponse,
   ListAdminOrdersQueryParams, ListAdminOrdersResponse, GetAdminOrderResponse,
   GetAdminStatusResponse, PreviewTrialRecoveryResponse, ConfirmTrialRecoveryResponse,
   ListAdminResellersQueryParams, ListAdminResellersResponse, GetAdminResellerResponse,
@@ -100,6 +100,12 @@ router.use(async (req, res) => {
     } else if (req.method === "POST" && /^\/customers\/[1-9][0-9]{0,18}\/trial-grant$/.test(req.path)) {
       if (!req.body || Object.keys(req.body).length) { res.status(400).json({ error: "Invalid request." }); return; }
       target = req.path; schema = AllowAnotherTrialResponse; body = {};
+    } else if (req.method === "GET" && req.path === "/telegram-admin") {
+      target = req.path; schema = GetTelegramAdminResponse;
+    } else if (req.method === "POST" && req.path === "/telegram-admin") {
+      const parsed = SetTelegramAdminBody.safeParse(req.body);
+      if (!parsed.success) { res.status(400).json({ error: "Enter the numeric Telegram ID, digits only." }); return; }
+      target = req.path; schema = SetTelegramAdminResponse; body = parsed.data; slow = true;
     } else if (req.method === "POST" && req.path === "/recovery/confirm") {
       const parsed = ConfirmTrialRecoveryBody.safeParse(req.body);
       if (!parsed.success) { res.status(400).json({ error: "Invalid recovery confirmation." }); return; }

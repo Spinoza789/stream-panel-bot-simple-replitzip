@@ -6,6 +6,7 @@ import { OwnerLoginPanel } from "@/components/admin/owner-login";
 import { RateCardPanel } from "@/components/admin/rate-card";
 import { TwoFactorPanel } from "@/components/admin/two-factor";
 import { FaqPanel } from "@/components/admin/faq";
+import { TelegramAdminPanel } from "@/components/admin/telegram-admin";
 import { Bar, ErrorState, PageHeader, Panel } from "@/components/admin/bits";
 import { cn } from "@/lib/utils";
 import { errorMessage } from "@/lib/format";
@@ -65,6 +66,7 @@ function Settings() {
             )}
           </Panel>
           <div className="space-y-5">
+          <TelegramAdminPanel />
           <Panel title="Owner access">
             {acc.data ? (
               <dl className="space-y-2 text-sm">

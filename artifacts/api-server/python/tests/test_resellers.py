@@ -173,6 +173,20 @@ class Scenarios:
         self.assertEqual(self.f.member(42)['balance'],34)
         self.assertEqual(self.f.member(43)['balance'],0)
 
+    def test_manual_chain_reference_is_kept_on_the_order_and_cannot_reuse_a_paid_transaction(self):
+        first=self.f.quote_purchase(42,'100','usdc-ethereum','first-purchase')
+        second=self.f.quote_purchase(43,'100','usdc-ethereum','second-purchase')
+        txid='0x'+'Ab'*32
+        with self.store.connection() as db:
+            db.execute('INSERT INTO payments VALUES(?,?,?,?)',('ethereum',txid.lower(),second['id'],'{}'))
+        with self.assertRaisesRegex(CheckoutError,'already paid for order '+second['id']):
+            self.f.grant(first['id'],actor=9001,reference='ethereum:'+txid,reason='Seen in wallet')
+        self.assertEqual(self.f.member(42)['balance'],0)
+        other='0x'+'cd'*32
+        self.f.grant(first['id'],actor=9001,reference='ethereum:'+other,reason='Seen in wallet')
+        self.assertEqual(self.store.get(first['id'])['txid'],other)
+        self.assertEqual(self.f.member(42)['balance'],34)
+
     def test_ive_paid_button_and_txid_never_grant_credits(self):
         order=self.f.quote_purchase(42,'100','usdc-ethereum','not-verified')
         self.click(42,'pay:tx:'+order['id'])

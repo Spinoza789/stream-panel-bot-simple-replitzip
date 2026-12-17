@@ -37,6 +37,10 @@ def load_config(path='config.json', env=None):
                   trust_proxy=env.get('TRUST_PROXY', 'false') == 'true',
                   telegram_enabled=env.get('TELEGRAM_ENABLED', 'true') == 'true')
     config['database_url']=env.get('STREAMBOT_DATABASE_URL','')
+    # Optional second bot that sends the owner tickets, orders and failed transactions (see admin_bot).
+    config['admin_bot_token']=env.get('ADMIN_BOT_TOKEN','').strip()
+    if config['admin_bot_token'] and config['admin_bot_token']==config['bot_token']:
+        raise ValueError('ADMIN_BOT_TOKEN must be a different bot from TELEGRAM_BOT_TOKEN.')
     config['bot_username']=str(env.get('TELEGRAM_BOT_USERNAME') or config.get('bot_username') or '').strip().lstrip('@')
     if config['bot_username'] and not re.fullmatch(r'[A-Za-z0-9_]{3,64}',config['bot_username']):raise ValueError('TELEGRAM_BOT_USERNAME must be the bot username without @.')
     admin=env.get('SUPPORT_ADMIN_ID','').strip()

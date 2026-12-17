@@ -152,6 +152,7 @@ def run_server(service,config,resources):
         name='Payment worker' if operation==service.check_payments else 'Account worker'
         while not stop.is_set():
             try:
+                service.load_admin()  # a Telegram admin saved on the dashboard takes effect here too
                 operation()
                 service.health[name]=('Running',int(time.time()))
             except Exception as exc:
@@ -169,6 +170,11 @@ def run_server(service,config,resources):
         if config['telegram_enabled'] and config['bot_token']:
             threading.Thread(target=TelegramBot(service).run,args=(stop,),daemon=True,name='telegram').start()
         else: log.info('Telegram polling is disabled in this instance.')
+        if config['telegram_enabled'] and config.get('admin_bot_token'):
+            from .admin_bot import AdminBot
+            admin_bot=AdminBot(service)
+            threading.Thread(target=admin_bot.run,args=(stop,),daemon=True,name='admin-bot').start()
+            threading.Thread(target=admin_bot.run_alerts,args=(stop,),daemon=True,name='admin-alerts').start()
     runtime=ExclusiveRuntime(
         service.store.acquire_instance_lock if config.get('database_url') else nullcontext,
         service.store.instance_lock_healthy if config.get('database_url') else lambda:True,

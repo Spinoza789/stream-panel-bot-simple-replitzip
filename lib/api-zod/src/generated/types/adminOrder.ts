@@ -7,6 +7,8 @@
  */
 
 export interface AdminOrder {
+  /** IDs of other orders carrying the same transaction ID */
+  txidSharedWith: string[];
   /** Blockchain transaction ID submitted for this order */
   txid: string;
   /** Telegram username of the customer when known */

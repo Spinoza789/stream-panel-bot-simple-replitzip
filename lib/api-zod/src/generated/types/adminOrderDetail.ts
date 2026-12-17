@@ -7,6 +7,7 @@
  */
 import type { AdminOrder } from "./adminOrder";
 import type { AdminOrderDetailTrialGrant } from "./adminOrderDetailTrialGrant";
+import type { FailedTxid } from "./failedTxid";
 import type { OrderAccount } from "./orderAccount";
 
 export interface AdminOrderDetail {
@@ -21,4 +22,5 @@ export interface AdminOrderDetail {
   resolveReason: string;
   trialGrant: AdminOrderDetailTrialGrant;
   trialGrantReason: string;
+  failedTxids: FailedTxid[];
 }

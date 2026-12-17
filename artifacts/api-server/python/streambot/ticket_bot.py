@@ -157,6 +157,8 @@ class TicketBot:
         head = ('🎫 New ticket ' if first else '💬 Reply on ticket ') + ticket['id'] + ' · ' + ICONS.get(ticket['topic'], '') + ' ' + ticket['topic_label']
         text = (head + '\nFrom: ' + who + ' (ID ' + str(ticket['telegram_id']) + ')' + (' · reseller' if ticket['reseller'] else '') + ' · via ' + ('web panel' if ticket['channel'] == 'web' else 'bot') +
                 '\n\n' + body + '\n\n↩️ Reply to this message to answer. /close ' + ticket['id'] + ' closes it.')
+        admin_bot = getattr(self.service, 'admin_bot', None)
+        if admin_bot is not None and admin_bot.ticket(ticket['id'], text) is True: return  # the owner's own bot has it
         result = self.bot.send(self.admin, text, keep=True)
         mid = result.get('message_id') if isinstance(result, dict) else None
         if type(mid) is int and mid > 0: self.store.metadata(self.route_key(mid), ticket['id'])

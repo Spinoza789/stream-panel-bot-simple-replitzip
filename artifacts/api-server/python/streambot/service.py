@@ -17,6 +17,7 @@ class CheckoutService:
     def __init__(self, config, store, verifier, panel, rates=None):
         self.config = config; self.store = store; self.verifier = verifier; self.panel = panel
         self.health = {}
+        self.admin_bot = None  # set by AdminBot when the owner's alert bot is configured
         self.rates = rates or Rates(demo=config['mode']=='demo')
         from .resellers import Resellers
         self.resellers=Resellers(self)
@@ -32,6 +33,9 @@ class CheckoutService:
         self.logs=AdminLogs(self)
         from .trial_grant import TrialGrants
         self.trial_grants=TrialGrants(self)
+        self.environment_admin_id=config.get('support_admin_id')
+        try:self.load_admin()
+        except Exception as exc:log.warning('Saved Telegram admin could not be loaded (%s).',type(exc).__name__)
 
     def public(self, order, credentials=True):
         allowed = ('id','kind','plan','asset','amount_units','created_at','expires_at','status','txid','message','last_check')
@@ -217,11 +221,54 @@ class CheckoutService:
         except PaymentPending as exc:
             self.store.update_pending_verification(order['id'],order['txid'],message=self.pending_message(exc,asset))
         except PaymentRejected as exc:
+            self.remember_failed_txid(order['id'],order['txid'],str(exc))
             self.store.update_pending_verification(order['id'],order['txid'],message=str(exc),txid=None)
         except ChainUnavailable:
             self.health['Payments'] = ('Unavailable',int(time.time()))
             self.store.update_pending_verification(order['id'],order['txid'],message='The blockchain provider is temporarily unavailable. We will retry automatically.')
         finally: self.store.update_pending_verification(order['id'],order['txid'],last_check=int(time.time()))
+
+    ADMIN_KEY='support_admin_override'
+
+    def load_admin(self):
+        """The Telegram admin chosen on the dashboard replaces the one from the environment.
+
+        Every part of the bot reads config['support_admin_id'] when it needs it, so updating the
+        shared config switches alerts and admin commands over without a restart.
+        """
+        saved=self.store.metadata(self.ADMIN_KEY)
+        if isinstance(saved,str) and saved.isdigit() and int(saved)>0:self.config['support_admin_id']=int(saved)
+        return self.config.get('support_admin_id')
+
+    def set_admin(self,actor,telegram_id):
+        self.accounts.admin(actor)
+        if type(telegram_id) is not int or not 0<telegram_id<2**63:raise CheckoutError('Enter the numeric Telegram ID of the new admin account.')
+        previous=self.config.get('support_admin_id')
+        if telegram_id==previous:raise CheckoutError('That account is already the Telegram admin.')
+        if (self.resellers.member(telegram_id) or {}).get('status')=='suspended':raise CheckoutError('That account is a suspended reseller.')
+        with self.store.connection() as db:
+            db.execute('BEGIN IMMEDIATE')
+            self.accounts.audit(db,actor,'telegram_admin_change',telegram_id,'Owner changed the Telegram admin account',dict(previous=previous))
+            db.execute('INSERT OR REPLACE INTO metadata VALUES(?,?)',(self.ADMIN_KEY,str(telegram_id)))
+        self.config['support_admin_id']=telegram_id
+        return previous
+
+    FAILED_TXIDS='txid_failed:'
+
+    def remember_failed_txid(self,order_id,txid,reason):
+        """A rejected transaction ID is cleared from the order so the customer can submit another; keep it for the owner."""
+        try:
+            kept=[item for item in self.failed_txids(order_id) if item['txid'].lower()!=txid.lower()]
+            kept.append(dict(txid=txid,reason=reason[:300],at=int(time.time())))
+            self.store.metadata(self.FAILED_TXIDS+order_id,self.store.seal(kept[-10:]))
+            admin_bot=getattr(self,'admin_bot',None)
+            if admin_bot is not None:admin_bot.failed_txid(order_id,txid,reason)
+        except Exception as exc:  # a note for the dashboard must never stop payment checking
+            log.warning('Could not record a rejected transaction ID (%s).',type(exc).__name__)
+
+    def failed_txids(self,order_id):
+        saved=self.store.metadata(self.FAILED_TXIDS+order_id)
+        return self.store.unseal(saved) if saved else []
 
     NETWORK_LABELS={'ethereum':'Ethereum','bitcoin':'Bitcoin','solana':'Solana'}
     PENDING_PREFIX='Waiting for blockchain confirmation'

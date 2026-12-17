@@ -289,6 +289,7 @@ class Ledger:
             if not purchase:raise CheckoutError('Credit purchase not found.')
             if purchase['status']=='granted':return
             order=db.execute('SELECT * FROM orders WHERE id=?',(order_id,)).fetchone()
+            manual_txid=None
             if actor is None:
                 proof=db.execute('SELECT network,txid FROM payments WHERE order_id=?',(order_id,)).fetchone()
                 if not proof or order['status'] not in ('paid','provisioning'):
@@ -299,6 +300,14 @@ class Ledger:
                 if not isinstance(reference,str) or not 3<=len(reference)<=150:
                     raise CheckoutError('A unique payment reference is required, such as network:TXID or bank:reference.')
                 self.audit(db,actor,'manual_payment',order_id,reason,{'reference':reference})
+                # A network:TXID reference is kept on the order (so it shows, searches and is flagged if
+                # reused) and may not be a transaction that already paid for another order.
+                chain=re.fullmatch(r'([A-Za-z]+):([A-Za-z0-9]{32,100})',reference.strip())
+                if chain:
+                    manual_txid=chain.group(2)
+                    used=db.execute('SELECT order_id FROM payments WHERE network=? AND lower(txid)=? AND order_id!=?',
+                                    (chain.group(1).lower(),manual_txid.lower(),order_id)).fetchone()
+                    if used:raise CheckoutError('This transaction already paid for order '+used[0]+'. Nothing was credited.')
             reference=reference.strip().casefold()
             if db.execute('SELECT id FROM rs_purchases WHERE payment_reference=?',(reference,)).fetchone():
                 raise CheckoutError('This payment reference has already been credited.')
@@ -307,6 +316,7 @@ class Ledger:
             db.execute('INSERT INTO rs_ledger VALUES(?,?,?,?,?,?,?)',
                        (identifier(),purchase['reseller_id'],purchase['credits'],reason,'purchase:'+order_id,actor,now()))
             db.execute("UPDATE orders SET status='fulfilled',message='Credits added to your reseller balance.' WHERE id=?",(order_id,))
+            if manual_txid:db.execute('UPDATE orders SET txid=? WHERE id=? AND txid IS NULL',(manual_txid,order_id))
             # Buying credits is how someone becomes a reseller: the first verified pack activates the account.
             activated=db.execute("UPDATE rs_resellers SET status='active',updated_at=? WHERE id=? AND status='pending'",(now(),purchase['reseller_id'])).rowcount
             if activated:

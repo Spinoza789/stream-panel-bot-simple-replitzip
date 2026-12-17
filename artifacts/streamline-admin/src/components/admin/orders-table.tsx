@@ -1,8 +1,20 @@
 import { useLocation } from "wouter";
 import type { AdminOrder } from "@workspace/api-client-react";
-import { ChevronRight } from "lucide-react";
+import { AlertTriangle, ChevronRight } from "lucide-react";
 import { formatDateTime, relativeTime } from "@/lib/format";
 import { Bar, CopyId, KindTag, StatusBadge } from "./bits";
+
+/** One payment can only pay for one order: shown when another order carries the same transaction ID. */
+function DuplicateTxid({ o }: { o: AdminOrder }) {
+  if (!o.txidSharedWith.length) return null;
+  return (
+    <span className="inline-flex items-center gap-1 rounded-md bg-[#fff5e4] px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap text-[#5e4200]"
+      title={`Same transaction ID as ${o.txidSharedWith.length === 1 ? "another order" : o.txidSharedWith.length + " other orders"}`}
+      data-testid={`flag-duplicate-txid-${o.id}`}>
+      <AlertTriangle className="h-3 w-3" /> Duplicate TXID
+    </span>
+  );
+}
 
 export function OrdersTable({ orders, loading, rows = 8 }: { orders?: AdminOrder[]; loading?: boolean; rows?: number }) {
   const [, setLocation] = useLocation();
@@ -22,6 +34,7 @@ export function OrdersTable({ orders, loading, rows = 8 }: { orders?: AdminOrder
             </div>
             <div className="shrink-0 space-y-1 text-right">
               <StatusBadge status={o.status} />
+              <div><DuplicateTxid o={o} /></div>
               <div className="num text-sm"><span className="font-mono">{o.amount}</span> <span className="text-xs font-medium">{o.symbol}</span></div>
             </div>
           </div>
@@ -74,7 +87,7 @@ export function OrdersTable({ orders, loading, rows = 8 }: { orders?: AdminOrder
                   <div className={o.username ? "font-mono text-[11px] text-muted-foreground" : "font-mono text-[12.5px]"}>{o.customer || "—"}</div>
                 </td>
                 <td className="px-3 py-2.5">{o.plan || "—"}</td>
-                <td className="px-3 py-2.5"><StatusBadge status={o.status} /></td>
+                <td className="px-3 py-2.5"><div className="flex flex-wrap items-center gap-1.5"><StatusBadge status={o.status} /><DuplicateTxid o={o} /></div></td>
                 <td className="num px-3 py-2.5 text-right whitespace-nowrap">
                   <span className="font-mono">{o.amount}</span> <span className="text-xs font-medium">{o.symbol}</span>
                   <div className="text-[11px] text-muted-foreground">{o.network}</div>

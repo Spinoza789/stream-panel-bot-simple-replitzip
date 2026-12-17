@@ -422,6 +422,9 @@ export const GetAdminOverviewResponse = zod.object({
   pending: zod.number().int(),
   recent: zod.array(
     zod.object({
+      txidSharedWith: zod
+        .array(zod.string())
+        .describe("IDs of other orders carrying the same transaction ID"),
       txid: zod
         .string()
         .describe("Blockchain transaction ID submitted for this order"),
@@ -459,6 +462,9 @@ export const ListAdminOrdersQueryParams = zod.object({
 export const ListAdminOrdersResponse = zod.object({
   items: zod.array(
     zod.object({
+      txidSharedWith: zod
+        .array(zod.string())
+        .describe("IDs of other orders carrying the same transaction ID"),
       txid: zod
         .string()
         .describe("Blockchain transaction ID submitted for this order"),
@@ -501,6 +507,9 @@ export const GetAdminOrderResponse = zod.object({
   removedAt: zod.number().int(),
   canDelete: zod.boolean(),
   order: zod.object({
+    txidSharedWith: zod
+      .array(zod.string())
+      .describe("IDs of other orders carrying the same transaction ID"),
     txid: zod
       .string()
       .describe("Blockchain transaction ID submitted for this order"),
@@ -524,6 +533,20 @@ export const GetAdminOrderResponse = zod.object({
   resolveReason: zod.string(),
   trialGrant: zod.enum(["none", "available", "granted"]),
   trialGrantReason: zod.string(),
+  failedTxids: zod.array(
+    zod
+      .object({
+        txid: zod.string(),
+        reason: zod.string(),
+        at: zod.number().int(),
+        usedBy: zod
+          .array(zod.string())
+          .describe("Other orders currently carrying this transaction ID"),
+      })
+      .describe(
+        "A transaction ID the customer submitted for this order that was not accepted",
+      ),
+  ),
 });
 
 export const GetAdminStatusResponse = zod.object({
@@ -581,6 +604,30 @@ export const AllowAnotherTrialBody = zod.object({});
 export const AllowAnotherTrialResponse = zod.object({
   telegramId: zod.string(),
   told: zod.boolean(),
+  message: zod.string(),
+});
+
+export const GetTelegramAdminResponse = zod.object({
+  telegramId: zod.string().describe("Empty when no admin is set"),
+  username: zod.string(),
+  source: zod.enum(["dashboard", "environment", "none"]),
+  botRunning: zod.boolean(),
+  message: zod.string(),
+});
+
+export const setTelegramAdminBodyTelegramIdRegExp = new RegExp(
+  "^[1-9][0-9]{0,18}$",
+);
+
+export const SetTelegramAdminBody = zod.object({
+  telegramId: zod.string().regex(setTelegramAdminBodyTelegramIdRegExp),
+});
+
+export const SetTelegramAdminResponse = zod.object({
+  telegramId: zod.string().describe("Empty when no admin is set"),
+  username: zod.string(),
+  source: zod.enum(["dashboard", "environment", "none"]),
+  botRunning: zod.boolean(),
   message: zod.string(),
 });
 

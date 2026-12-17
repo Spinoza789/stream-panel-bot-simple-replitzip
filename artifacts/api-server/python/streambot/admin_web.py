@@ -120,7 +120,17 @@ def register_admin(app, service):
 
     accounts = service.accounts
 
-    def safe(row, owners, names):
+    def shared_txids(rows, db):
+        """Order ID -> other orders carrying the same transaction ID. One payment can only pay for one order."""
+        wanted = sorted({row['txid'].lower() for row in rows if row['txid']})
+        if not wanted: return {}
+        found = db.execute('SELECT id,txid FROM orders WHERE lower(txid) IN (' + ','.join('?' * len(wanted)) + ') ORDER BY created_at',
+                           tuple(wanted)).fetchall()
+        groups = {}
+        for item in found: groups.setdefault(item['txid'].lower(), []).append(item['id'])
+        return {row['id']: [oid for oid in groups.get(row['txid'].lower(), []) if oid != row['id']] for row in rows if row['txid']}
+
+    def safe(row, owners, names, shared=None):
         plan = json.loads(row['plan_json'])
         asset = json.loads(row['asset_json'])
         # Trials carry their Telegram ID on the order; paid bot orders are linked through account_links.
@@ -133,7 +143,9 @@ def register_admin(app, service):
                     customer=str(owner) if owner else 'Website checkout',
                     username=names.get(int(owner), '') if owner else '',
                     # The transaction the customer submitted; verified on-chain once the order is paid or fulfilled.
-                    txid=row['txid'] or '')
+                    txid=row['txid'] or '',
+                    # Other orders with the same transaction ID: a reused or mistakenly repeated payment proof.
+                    txidSharedWith=(shared or {}).get(row['id'], [])[:10])
 
     def safe_rows(rows, db=None):
         if db is None:
@@ -142,7 +154,8 @@ def register_admin(app, service):
         if rows:
             owners = accounts.owners(db, [row['id'] for row in rows if not row['telegram_id']])
             names = accounts.usernames(db, [row['telegram_id'] or owners.get(row['id']) for row in rows if row['telegram_id'] or owners.get(row['id'])])
-            return [safe(row, owners, names) for row in rows]
+            shared = shared_txids(rows, db)
+            return [safe(row, owners, names, shared) for row in rows]
         return []
 
     @routes.get('/overview')
@@ -250,6 +263,15 @@ def register_admin(app, service):
         if removed and removed.get('telegram_id') and order['customer'] == 'Website checkout':
             order['customer'] = str(removed['telegram_id'])  # the link was dropped on delete; the record remembers who it was
         message = messages.get(row['status'], 'Check order status.')
+        failed = service.failed_txids(order_id)
+        if failed:
+            with store.connection() as db:
+                for item in failed:
+                    item['usedBy'] = [r['id'] for r in db.execute('SELECT id FROM orders WHERE lower(txid)=? AND id!=? ORDER BY created_at LIMIT 10',
+                                                                 (item['txid'].lower(), order_id)).fetchall()]
+        if row['status'] == 'pending' and not row['txid'] and row['message']:
+            # The bot's last answer to the customer, e.g. why the transaction they submitted was not accepted.
+            message += ' Last update shown to the customer: ' + row['message']
         can_resolve, resolve_reason = False, ''
         if row['kind'] == 'paid' and row['status'] == 'review':
             with store.connection() as db:
@@ -262,7 +284,7 @@ def register_admin(app, service):
         owner = int(order['customer']) if order['customer'].isdigit() else None
         trial_grant, trial_grant_reason = service.trial_grants.state(owner)
         return jsonify(order=order, message=message, recoveryEligible=eligible, recoveryReason=reason,
-                       trialGrant=trial_grant, trialGrantReason=trial_grant_reason,
+                       trialGrant=trial_grant, trialGrantReason=trial_grant_reason, failedTxids=failed,
                        account=account, removedAt=int(removed['at']) if removed else 0,
                        canDelete=bool(account) and not removed and not plan.get('reseller_purchase'),
                        canResolve=can_resolve and not removed, resolveReason=resolve_reason)
@@ -513,6 +535,43 @@ def register_admin(app, service):
                        resellerSchema=bool(getattr(service.resellers, 'ready', False)),
                        notificationSchema=notification_ready,
                        database='PostgreSQL' if service.config.get('database_url') else 'SQLite demo')
+
+    def telegram_admin(message=''):
+        uid = service.config.get('support_admin_id')
+        with store.connection() as db:
+            name = accounts.usernames(db, [uid]).get(int(uid), '') if uid else ''
+        saved = store.metadata(service.ADMIN_KEY)
+        return dict(telegramId=str(uid) if uid else '', username=name, message=message,
+                    source='dashboard' if saved else 'environment' if uid else 'none',
+                    botRunning=getattr(service.tickets.telegram, 'bot', None) is not None)
+
+    @routes.get('/telegram-admin')
+    def get_telegram_admin():
+        return jsonify(telegram_admin())
+
+    @routes.post('/telegram-admin')
+    def set_telegram_admin():
+        data = request.get_json(silent=True)
+        value = data.get('telegramId') if isinstance(data, dict) and set(data) == {'telegramId'} else None
+        if not isinstance(value, str) or not re.fullmatch(r'[1-9][0-9]{0,18}', value):
+            raise CheckoutError('Enter the numeric Telegram ID of the new admin account, digits only.')
+        uid = int(value)
+        service.accounts.admin(request.admin_actor)
+        if uid == service.config.get('support_admin_id'): raise CheckoutError('That account is already the Telegram admin.')
+        bot = getattr(service.tickets.telegram, 'bot', None)
+        if bot:
+            # The bot can only message an account that has started it. Proving that first also catches a mistyped ID.
+            try:
+                bot.send(uid, '🛠 This Telegram account is now the admin for this bot. Tickets and admin commands come here from now on.', keep=True)
+            except Exception:
+                raise CheckoutError('The bot could not message that account, so nothing was changed. Open the bot from the new account, '
+                                    'press Start, check the ID and try again.') from None
+        previous = service.set_admin(request.admin_actor, uid)
+        try:
+            if bot and previous: bot.send(previous, 'ℹ️ This account is no longer the Telegram admin for this bot. Alerts now go to another account.', keep=True)
+        except Exception: pass
+        return jsonify(telegram_admin('Telegram admin changed.' + (' The new account has been sent a confirmation message.' if bot else
+                                                                    ' The bot is not running here, so no confirmation was sent.')))
 
     @routes.post('/orders/<order_id>/recovery')
     def preview(order_id):

@@ -828,6 +828,8 @@ export interface AdminAccess {
 }
 
 export interface AdminOrder {
+  /** IDs of other orders carrying the same transaction ID */
+  txidSharedWith: string[];
   /** Blockchain transaction ID submitted for this order */
   txid: string;
   /** Telegram username of the customer when known */
@@ -886,6 +888,17 @@ export interface OrderAccount {
   expiresAt: number;
 }
 
+/**
+ * A transaction ID the customer submitted for this order that was not accepted
+ */
+export interface FailedTxid {
+  txid: string;
+  reason: string;
+  at: number;
+  /** Other orders currently carrying this transaction ID */
+  usedBy: string[];
+}
+
 export interface AdminOrderDetail {
   account: OrderAccount | null;
   removedAt: number;
@@ -898,6 +911,30 @@ export interface AdminOrderDetail {
   resolveReason: string;
   trialGrant: AdminOrderDetailTrialGrant;
   trialGrantReason: string;
+  failedTxids: FailedTxid[];
+}
+
+export type TelegramAdminSource =
+  (typeof TelegramAdminSource)[keyof typeof TelegramAdminSource];
+
+export const TelegramAdminSource = {
+  dashboard: "dashboard",
+  environment: "environment",
+  none: "none",
+} as const;
+
+export interface TelegramAdmin {
+  /** Empty when no admin is set */
+  telegramId: string;
+  username: string;
+  source: TelegramAdminSource;
+  botRunning: boolean;
+  message: string;
+}
+
+export interface TelegramAdminInput {
+  /** @pattern ^[1-9][0-9]{0,18}$ */
+  telegramId: string;
 }
 
 export interface TrialGrantResult {

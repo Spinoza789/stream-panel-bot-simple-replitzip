@@ -68,6 +68,67 @@ class AdminWebTests(unittest.TestCase):
         old = self.call('/orders/' + self.order['id']).json
         self.assertEqual(old['order']['customer'], '42')  # the earlier trial still shows its customer
 
+    def test_orders_sharing_a_transaction_id_are_flagged(self):
+        plan = dict(next(p for p in self.service.config['plans'] if p.get('active', True)))
+        asset = next(iter(self.service.config['assets'].values()))
+        snapshot = {k: v for k, v in asset.items() if k not in ('rpc_url', 'rpc_env')}
+        ids = [self.store.create(plan, snapshot, 1000, 1, lifetime=900, owner_telegram_id=uid, request_key='dup-%d' % uid)[1]['id']
+               for uid in (51, 52, 53)]
+        self.store.update(ids[0], txid='0x' + 'AB' * 32)
+        self.store.update(ids[1], txid='0x' + 'ab' * 32)  # same transaction, different letter case
+        self.store.update(ids[2], txid='0x' + 'cd' * 32)
+        listed = {o['id']: o['txidSharedWith'] for o in self.call('/orders').json['items']}
+        self.assertEqual((listed[ids[0]], listed[ids[1]], listed[ids[2]]), ([ids[1]], [ids[0]], []))
+        self.assertEqual(listed[self.order['id']], [])
+        self.assertEqual(self.call('/orders/' + ids[0]).json['order']['txidSharedWith'], [ids[1]])
+
+    def test_rejected_transaction_ids_stay_visible_on_the_order(self):
+        from streambot.chains import PaymentRejected
+        plan = dict(next(p for p in self.service.config['plans'] if p.get('active', True)))
+        asset = next(iter(self.service.config['assets'].values()))
+        snapshot = {k: v for k, v in asset.items() if k not in ('rpc_url', 'rpc_env')}
+        first, second = [self.store.create(plan, snapshot, 1000, 1, lifetime=900, owner_telegram_id=uid, request_key='rej-%d' % uid)[1]['id']
+                         for uid in (61, 62)]
+        txid = '0x' + 'EF' * 32
+        self.service.verifier.verify.side_effect = PaymentRejected('The payment was made outside this quote\u2019s time window. Contact support.')
+        for _ in range(2):  # the same rejected TXID submitted twice is listed once
+            self.store.submit_tx(first, txid)
+            self.service.verify_order(order_id=first)
+        self.assertIsNone(self.store.get(first)['txid'])  # cleared so the customer can submit another
+        detail = self.call('/orders/' + first).json
+        self.assertEqual([(f['txid'], f['usedBy']) for f in detail['failedTxids']], [(txid, [])])
+        self.assertIn('time window', detail['failedTxids'][0]['reason'])
+        self.assertIn('time window', detail['message'])
+        self.store.update(second, txid=txid.lower())
+        self.assertEqual(self.call('/orders/' + first).json['failedTxids'][0]['usedBy'], [second])
+        self.assertEqual(self.call('/orders/' + second).json['failedTxids'], [])
+
+    def test_owner_changes_the_telegram_admin_from_settings(self):
+        from types import SimpleNamespace
+        self.service.config['support_admin_id'] = 9001
+        self.assertEqual(self.call('/telegram-admin').json['source'], 'environment')
+        sent = []; refuse = set()
+        def send(uid, text, markup=None, **kwargs):
+            if uid in refuse: raise RuntimeError('never started the bot')
+            sent.append(uid)
+        self.service.tickets.telegram = SimpleNamespace(bot=SimpleNamespace(send=send))
+        for bad in ({'telegramId': 'abc'}, {'telegramId': 77}, {}, {'telegramId': '9001'}):
+            self.assertEqual(self.call('/telegram-admin', bad).status_code, 400)
+        refuse.add(555)
+        blocked = self.call('/telegram-admin', {'telegramId': '555'})  # mistyped ID or Start never pressed
+        self.assertEqual(blocked.status_code, 400)
+        self.assertEqual(self.service.config['support_admin_id'], 9001)
+        changed = self.call('/telegram-admin', {'telegramId': '777'})
+        self.assertEqual(changed.status_code, 200, changed.json)
+        self.assertEqual((changed.json['telegramId'], changed.json['source']), ('777', 'dashboard'))
+        self.assertEqual(sent, [777, 9001])  # confirmation to the new account, notice to the old one
+        self.assertEqual(self.service.config['support_admin_id'], 777)
+        self.service.resellers.finance.admin(777)  # admin commands follow the new account...
+        with self.assertRaises(CheckoutError): self.service.resellers.finance.admin(9001)  # ...and leave the old one
+        config = load_config(env={'APP_MODE': 'demo', 'SUPPORT_ADMIN_ID': '9001'})
+        restarted = CheckoutService(config, self.store, Mock(), Mock())
+        self.assertEqual(restarted.config['support_admin_id'], 777)  # survives a restart and overrides the environment
+
     def test_paid_review_order_gets_go_ahead_over_http(self):
         plan = dict(next(p for p in self.service.config['plans'] if p.get('active', True)))
         asset = next(iter(self.service.config['assets'].values()))

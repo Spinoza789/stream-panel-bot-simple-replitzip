@@ -293,6 +293,28 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/TrialGrantResult" }
+  /admin/telegram-admin:
+    get:
+      operationId: getTelegramAdmin
+      responses:
+        "200":
+          description: The Telegram account that receives tickets and may use admin commands
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TelegramAdmin" }
+    post:
+      operationId: setTelegramAdmin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TelegramAdminInput" }
+      responses:
+        "200":
+          description: Telegram admin changed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TelegramAdmin" }
   /admin/recovery/confirm:
     post:
       operationId: confirmTrialRecovery
@@ -1262,8 +1284,9 @@ components:
         canClaimOwner: { type: boolean }
     AdminOrder:
       type: object
-      required: [id, kind, status, plan, createdAt, amount, symbol, network, customer, username, txid]
+      required: [id, kind, status, plan, createdAt, amount, symbol, network, customer, username, txid, txidSharedWith]
       properties:
+        txidSharedWith: { type: array, items: { type: string }, description: IDs of other orders carrying the same transaction ID }
         txid: { type: string, description: Blockchain transaction ID submitted for this order, empty when there is none }
         username: { type: string, description: Telegram username of the customer when known }
         id: { type: string }
@@ -1302,7 +1325,7 @@ components:
         recent: { type: array, items: { $ref: "#/components/schemas/AdminOrder" } }
     AdminOrderDetail:
       type: object
-      required: [order, message, recoveryEligible, recoveryReason, account, removedAt, canDelete, canResolve, resolveReason, trialGrant, trialGrantReason]
+      required: [order, message, recoveryEligible, recoveryReason, account, removedAt, canDelete, canResolve, resolveReason, trialGrant, trialGrantReason, failedTxids]
       properties:
         account:
           oneOf:
@@ -1318,6 +1341,31 @@ components:
         resolveReason: { type: string }
         trialGrant: { type: string, enum: [none, available, granted] }
         trialGrantReason: { type: string }
+        failedTxids: { type: array, items: { $ref: "#/components/schemas/FailedTxid" } }
+    FailedTxid:
+      type: object
+      description: A transaction ID the customer submitted for this order that was not accepted
+      required: [txid, reason, at, usedBy]
+      properties:
+        txid: { type: string }
+        reason: { type: string }
+        at: { type: integer }
+        usedBy: { type: array, items: { type: string }, description: Other orders currently carrying this transaction ID }
+    TelegramAdmin:
+      type: object
+      required: [telegramId, username, source, botRunning, message]
+      properties:
+        telegramId: { type: string, description: Empty when no admin is set }
+        username: { type: string }
+        source: { type: string, enum: [dashboard, environment, none] }
+        botRunning: { type: boolean }
+        message: { type: string }
+    TelegramAdminInput:
+      type: object
+      additionalProperties: false
+      required: [telegramId]
+      properties:
+        telegramId: { type: string, pattern: "^[1-9][0-9]{0,18}$" }
     TrialGrantResult:
       type: object
       required: [telegramId, told, message]

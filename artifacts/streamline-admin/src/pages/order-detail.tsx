@@ -105,6 +105,19 @@ function Detail() {
         </div>
       )}
 
+      {d && d.order.txidSharedWith.length > 0 && (
+        <div className="rise mb-5 flex gap-3 rounded-xl border border-[#e8b86b] bg-[#fff5e4] p-4 text-sm text-[#5e4200]" data-testid="status-duplicate-txid">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <div>
+            <p className="font-semibold">Duplicate transaction ID</p>
+            <p className="mt-0.5">The same TXID is also on {d.order.txidSharedWith.length === 1 ? "another order" : "other orders"}:{" "}
+              {d.order.txidSharedWith.map((oid, i) => (
+                <span key={oid}>{i > 0 && ", "}<Link href={`/orders/${oid}`} className="font-mono font-medium underline">{oid.slice(0, 8)}…</Link></span>
+              ))}. One payment can only pay for one order, so check them before confirming anything by hand.</p>
+          </div>
+        </div>
+      )}
+
       {resolved && (
         <div className="rise mb-5 flex gap-3 rounded-xl border border-[#b3d2f5] bg-[#eaf4ff] p-4 text-sm" data-testid="status-resolve-result">
           <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#00527c]" />
@@ -140,6 +153,28 @@ function Detail() {
               </div>
             )}
           </Panel>
+          {d && d.failedTxids.length > 0 && (
+            <Panel title="Rejected transaction IDs">
+              <ul className="space-y-3 text-sm" data-testid="list-failed-txids">
+                {d.failedTxids.map((f) => (
+                  <li key={f.txid} className="flex gap-3">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#b26a00]" />
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <CopyId value={f.txid} label="TXID" short />
+                        <span className="text-xs text-muted-foreground">{formatDateTime(f.at)}</span>
+                        {EXPLORERS[d.order.network] && /^[A-Za-z0-9]+$/.test(f.txid) && <a href={EXPLORERS[d.order.network] + f.txid} target="_blank" rel="noopener noreferrer" className="text-xs font-medium text-primary hover:underline">View on explorer</a>}
+                      </div>
+                      <p className="text-muted-foreground">{f.reason}</p>
+                      {f.usedBy.length > 0 && <p className="text-xs text-[#5e4200]">Now on {f.usedBy.map((oid, i) => (
+                        <span key={oid}>{i > 0 && ", "}<Link href={`/orders/${oid}`} className="font-mono font-medium underline">{oid.slice(0, 8)}…</Link></span>
+                      ))}</p>}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </Panel>
+          )}
           {d && d.order.kind !== "trial" && d.order.status === "review" && (
             <Panel title="Finish this order">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
