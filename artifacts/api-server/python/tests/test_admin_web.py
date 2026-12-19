@@ -102,6 +102,7 @@ class AdminWebTests(unittest.TestCase):
         self.assertEqual([(s['key'], s['state']) for s in detail['flow']['steps']],
                          [('requested', 'done'), ('txid', 'problem'), ('verified', 'waiting'), ('delivered', 'waiting')])
         self.assertEqual(detail['flow']['steps'][1]['txid'], txid)
+        self.assertEqual((detail['connections'], self.call('/orders/' + self.order['id']).json['connections']), (int(plan['connections']), 1))
         self.assertEqual([e['kind'] for e in detail['flow']['events']], ['created', 'txid_rejected'])
         self.store.update(second, txid=txid.lower())
         self.assertEqual(self.call('/orders/' + first).json['failedTxids'][0]['usedBy'], [second])

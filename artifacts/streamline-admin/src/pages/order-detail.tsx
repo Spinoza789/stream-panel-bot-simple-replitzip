@@ -151,6 +151,21 @@ function Detail() {
 
       <div className="grid gap-5 lg:grid-cols-[1fr_320px]">
         <div className="space-y-5">
+          <Panel title="Account details" aside={d && d.removedAt > 0 ? <span className="text-xs text-muted-foreground">Deleted {formatDateTime(d.removedAt)}</span> : undefined}>
+            {q.isLoading || !d ? (
+              <div className="space-y-2"><Bar className="h-4 w-full" /><Bar className="h-4 w-2/3" /></div>
+            ) : d.account ? (
+              <AccountDetails username={d.account.username} password={d.account.password} serverUrl={d.account.serverUrl} expiresAt={d.account.expiresAt} connections={d.connections} copyAll />
+            ) : (
+              <div className="flex gap-3 text-sm">
+                <KeyRound className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+                <div>
+                  <p className="font-medium">No login yet</p>
+                  <p className="text-muted-foreground">{d.order.status === "fulfilled" ? "This order did not create an account of its own (credit packs and renewals extend an existing one)." : "The username and password appear here once the account has been created."}</p>
+                </div>
+              </div>
+            )}
+          </Panel>
           <Panel title="What's happening">
             {q.isLoading || !d ? (
               <div className="space-y-2"><Bar className="h-3.5 w-full" /><Bar className="h-3.5 w-4/5" /></div>
@@ -198,21 +213,6 @@ function Detail() {
               )}
             </Panel>
           )}
-          <Panel title="Account details" aside={d && d.removedAt > 0 ? <span className="text-xs text-muted-foreground">Deleted {formatDateTime(d.removedAt)}</span> : undefined}>
-            {q.isLoading || !d ? (
-              <div className="space-y-2"><Bar className="h-4 w-full" /><Bar className="h-4 w-2/3" /></div>
-            ) : d.account ? (
-              <AccountDetails username={d.account.username} password={d.account.password} serverUrl={d.account.serverUrl} expiresAt={d.account.expiresAt} />
-            ) : (
-              <div className="flex gap-3 text-sm">
-                <KeyRound className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
-                <div>
-                  <p className="font-medium">No login yet</p>
-                  <p className="text-muted-foreground">{d.order.status === "fulfilled" ? "This order did not create an account of its own (credit packs and renewals extend an existing one)." : "The username and password appear here once the account has been created."}</p>
-                </div>
-              </div>
-            )}
-          </Panel>
           {d && d.planOptions.length > 0 && <PlanPanel order={d.order} options={d.planOptions} />}
           {d && d.failedTxids.length > 0 && (
             <Panel title="Rejected transaction IDs">
@@ -279,7 +279,7 @@ function Detail() {
           </Panel>}
         </div>
         <Panel title="Details" flush>
-          {d ? <Facts o={d.order} /> : <div className="space-y-3 p-4">{Array.from({ length: 6 }).map((_, i) => <Bar key={i} className="h-4" />)}</div>}
+          {d ? <Facts o={d.order} connections={d.connections} /> : <div className="space-y-3 p-4">{Array.from({ length: 6 }).map((_, i) => <Bar key={i} className="h-4" />)}</div>}
         </Panel>
       </div>
 
@@ -331,12 +331,13 @@ function Txid({ o }: { o: AdminOrder }) {
   );
 }
 
-function Facts({ o }: { o: AdminOrder }) {
+function Facts({ o, connections = 0 }: { o: AdminOrder; connections?: number }) {
   const rows: [string, React.ReactNode][] = [
     ["Order ID", <CopyId value={o.id} label="Order ID" />],
     ["Customer", o.customer ? <CopyId value={o.customer} label="Customer" /> : "—"],
     ["Telegram username", o.username ? <CopyId value={"@" + o.username} label="Username" /> : <span className="text-muted-foreground">{/^[1-9][0-9]*$/.test(o.customer) ? "No username set" : "—"}</span>],
     ["Plan", o.plan || "—"],
+    ...(connections > 0 ? [["Connections", <span className="num">{connections}</span>] as [string, React.ReactNode]] : []),
     ["Kind", <KindTag kind={o.kind} />],
     ["Amount", <span className="font-mono">{o.amount} <span className="font-sans font-medium">{o.symbol}</span></span>],
     ["Network", o.network || "—"],

@@ -118,7 +118,7 @@ export function SubscriptionDialog({ s, onClose }: { s: AdminSubscription; onClo
           <div className="space-y-4 text-sm">
             <div>
               <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Account details</h3>
-              <AccountDetails username={s.accountUsername} password={s.accountPassword} serverUrl={s.serverUrl} expiresAt={s.expiresAt} />
+              <AccountDetails username={s.accountUsername} password={s.accountPassword} serverUrl={s.serverUrl} expiresAt={s.expiresAt} connections={s.connections} copyAll />
             </div>
             <div>
               <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{s.source === "retail" ? "Customer" : "Sold by"}</h3>

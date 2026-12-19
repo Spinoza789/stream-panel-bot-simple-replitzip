@@ -1384,8 +1384,9 @@ components:
         recent: { type: array, items: { $ref: "#/components/schemas/AdminOrder" } }
     AdminOrderDetail:
       type: object
-      required: [order, message, recoveryEligible, recoveryReason, account, removedAt, canDelete, canResolve, resolveReason, trialGrant, trialGrantReason, failedTxids, canConfirmPayment, canClose, flow, planOptions]
+      required: [order, message, recoveryEligible, recoveryReason, account, removedAt, canDelete, canResolve, resolveReason, trialGrant, trialGrantReason, failedTxids, canConfirmPayment, canClose, flow, planOptions, connections]
       properties:
+        connections: { type: integer, description: Connections the order's plan allows; 0 when it has none (credit packs) }
         planOptions: { type: array, items: { $ref: "#/components/schemas/OrderPlanOption" } }
         flow: { $ref: "#/components/schemas/OrderFlow" }
         account:

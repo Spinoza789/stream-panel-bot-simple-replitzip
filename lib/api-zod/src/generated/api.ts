@@ -504,6 +504,12 @@ export const GetAdminOrderParams = zod.object({
 });
 
 export const GetAdminOrderResponse = zod.object({
+  connections: zod
+    .number()
+    .int()
+    .describe(
+      "Connections the order's plan allows; 0 when it has none (credit packs)",
+    ),
   planOptions: zod.array(
     zod.object({
       planId: zod.string(),

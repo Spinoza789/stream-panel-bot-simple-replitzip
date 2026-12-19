@@ -295,6 +295,7 @@ def register_admin(app, service):
                        trialGrant=trial_grant, trialGrantReason=trial_grant_reason, failedTxids=failed,
                        canConfirmPayment=payment_confirm.eligible(row) and not removed,
                        planOptions=[] if removed else order_plan.options(row),
+                       connections=0 if plan.get('reseller_purchase') else int(plan.get('connections') or (1 if row['kind'] == 'trial' else 0)),
                        canClose=row['kind'] == 'paid' and row['status'] == 'review',
                        account=account, removedAt=int(removed['at']) if removed else 0,
                        canDelete=bool(account) and not removed and not plan.get('reseller_purchase'),

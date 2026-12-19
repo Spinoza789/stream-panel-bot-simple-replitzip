@@ -13,6 +13,8 @@ import type { OrderFlow } from "./orderFlow";
 import type { OrderPlanOption } from "./orderPlanOption";
 
 export interface AdminOrderDetail {
+  /** Connections the order's plan allows; 0 when it has none (credit packs) */
+  connections: number;
   planOptions: OrderPlanOption[];
   flow: OrderFlow;
   account: OrderAccount | null;

@@ -5,12 +5,12 @@ import {
   getListAdminSubscriptionsQueryKey, getListAdminOrdersQueryKey, getGetAdminOverviewQueryKey, getGetAdminOrderQueryKey,
   type SubscriptionAddResult,
 } from "@workspace/api-client-react";
-import { AlertTriangle, Trash2 } from "lucide-react";
+import { AlertTriangle, Check, Copy, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
-import { errorMessage, formatDateTime, gbp, relativeTime } from "@/lib/format";
+import { errorMessage, formatDateTime, gbp, relativeTime, toDate } from "@/lib/format";
 import { CopyId } from "./bits";
 import { useAdminReady } from "./access";
 
@@ -57,22 +57,50 @@ export function LimitField({ label, hint, value, onChange, fallback, testId }: {
 }
 
 /** Login details of a delivered account, each value copyable. */
-export function AccountDetails({ username, password, serverUrl, expiresAt }: { username: string; password: string; serverUrl?: string; expiresAt?: number }) {
+/** The login in the form it is pasted to a customer. */
+export function accountText({ username, password, connections, expiresAt }: { username: string; password: string; connections?: number; expiresAt?: number }) {
+  const expiry = expiresAt ? toDate(expiresAt).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }) : "";
+  return ["Username: " + username, "Password: " + password, "Connections: " + (connections ? connections : ""), "Expiry Date: " + expiry].join("\n");
+}
+
+export function AccountDetails({ username, password, serverUrl, expiresAt, connections, copyAll }: { username: string; password: string; serverUrl?: string; expiresAt?: number; connections?: number; copyAll?: boolean }) {
+  const { toast } = useToast();
+  const [copied, setCopied] = useState(false);
   const rows: [string, React.ReactNode][] = [
     ["Username", username ? <CopyId value={username} label="Username" /> : "—"],
     ["Password", password ? <CopyId value={password} label="Password" /> : "—"],
   ];
+  if (connections) rows.push(["Connections", <span className="num">{connections}</span>]);
   if (serverUrl) rows.push(["Server", <CopyId value={serverUrl} label="Server" />]);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(accountText({ username, password, connections, expiresAt }));
+      setCopied(true); setTimeout(() => setCopied(false), 2000);
+      toast({ title: "Account details copied", description: "Username, password, connections and expiry date." });
+    } catch {
+      toast({ title: "Could not copy", description: "Your browser blocked the clipboard. Copy the fields one by one.", variant: "destructive" });
+    }
+  };
   if (expiresAt) rows.push(["Expires", <span><span className="num">{formatDateTime(expiresAt)}</span><span className="block text-xs text-muted-foreground">{relativeTime(expiresAt)}</span></span>]);
   return (
-    <dl className="divide-y divide-border text-sm" data-testid="account-details">
-      {rows.map(([k, v]) => (
-        <div key={k} className="flex items-start justify-between gap-4 py-2">
-          <dt className="shrink-0 text-muted-foreground">{k}</dt>
-          <dd className="min-w-0 text-right">{v}</dd>
+    <div>
+      <dl className="divide-y divide-border text-sm" data-testid="account-details">
+        {rows.map(([k, v]) => (
+          <div key={k} className="flex items-start justify-between gap-4 py-2">
+            <dt className="shrink-0 text-muted-foreground">{k}</dt>
+            <dd className="min-w-0 text-right">{v}</dd>
+          </div>
+        ))}
+      </dl>
+      {copyAll && username && (
+        <div className="pt-3">
+          <Button variant="outline" size="sm" onClick={copy} data-testid="button-copy-account">
+            {copied ? <Check className="mr-1.5 h-4 w-4" /> : <Copy className="mr-1.5 h-4 w-4" />}
+            {copied ? "Copied" : "Copy account details"}
+          </Button>
         </div>
-      ))}
-    </dl>
+      )}
+    </div>
   );
 }
 
