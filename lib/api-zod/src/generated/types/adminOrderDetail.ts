@@ -9,8 +9,12 @@ import type { AdminOrder } from "./adminOrder";
 import type { AdminOrderDetailTrialGrant } from "./adminOrderDetailTrialGrant";
 import type { FailedTxid } from "./failedTxid";
 import type { OrderAccount } from "./orderAccount";
+import type { OrderFlow } from "./orderFlow";
+import type { OrderPlanOption } from "./orderPlanOption";
 
 export interface AdminOrderDetail {
+  planOptions: OrderPlanOption[];
+  flow: OrderFlow;
   account: OrderAccount | null;
   removedAt: number;
   canDelete: boolean;

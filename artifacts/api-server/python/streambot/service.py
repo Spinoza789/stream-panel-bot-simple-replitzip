@@ -207,6 +207,8 @@ class CheckoutService:
                                 '. Copy the transaction hash from your wallet or exchange and paste it here. If you paid on a different network, contact support.')
         # Do not reserve a TXID until the blockchain proves the invoice belongs to it.
         self.store.submit_tx(order['id'],found)
+        from .order_flow import note
+        note(self.store,order['id'],'txid_submitted','Customer provided a TXID',found)
         self.store.metadata(self.TXID_SEEN+order['id'],found+'|'+str(int(time.time())))
         return self.public(self.store.get(order['id']))
 
@@ -276,6 +278,9 @@ class CheckoutService:
                 raise PaymentRejected('This transaction has already been used for order '+used[:8]+'. Each payment can only pay for one order.')
             target=self.match_payment(order,siblings,proof)
             if not self.store.claim_payment(target['id'],proof):return  # paid or changed by another worker meanwhile
+            from .order_flow import note
+            note(self.store,target['id'],'verified','Payment verified automatically'+('' if target['id']==order['id'] else ' (TXID was entered on order '+order['id'][:8]+')'),proof['txid'])
+            if target['id']!=order['id']:note(self.store,order['id'],'moved','The payment belonged to order '+target['id'][:8]+' and was applied there',proof['txid'])
             if target['id']!=order['id']:
                 self.store.update_pending_verification(order['id'],order['txid'],txid=None,
                     message='Your payment was matched to your order '+target['id'][:8]+'. Nothing more is needed for this one.')
@@ -291,6 +296,9 @@ class CheckoutService:
                 self.store.update_pending_verification(order['id'],order['txid'],message=reason,txid=None)
             else:
                 if seen[0]!=order['txid']:self.store.metadata(self.TXID_SEEN+order['id'],order['txid']+'|'+str(int(time.time())))
+                if type(progress) is int:
+                    from .order_flow import note
+                    note(self.store,order['id'],'seen','Transaction found on the blockchain; waiting for confirmations',order['txid'])
                 self.store.update_pending_verification(order['id'],order['txid'],message=self.pending_message(exc,asset))
         except PaymentRejected as exc:
             self.remember_failed_txid(order['id'],order['txid'],str(exc))
@@ -507,9 +515,15 @@ class CheckoutService:
             raise CheckoutError('Use Reseller area → Create Trial for customer trials. Your reseller limits apply there.')
         plan = dict(id='trial',name='24-hour trial',package_id=str(self.config['trial_package_id']))
         daily_limit=self.config['trial_daily_limit']
+        if another and not self.store.trial(telegram_id): another=False  # first trial ever: nothing to use up
         if another:
             used,previous=self.trial_grants.consume(telegram_id)
-            if not used: raise CheckoutError('There is no extra trial waiting for you. Contact support if you were expecting one.')
+            if not used:
+                current=self.store.trial(telegram_id)
+                if current and current['status'] not in ('fulfilled','review'):return self.public(current)  # double tap: still preparing
+                raise CheckoutError('You have no free trials left. Each paid order adds '+str(self.trial_grants.per_order())+' more.'
+                                    if self.trial_grants.allowance(telegram_id)[0] else
+                                    'There is no extra trial waiting for you. Contact support if you were expecting one.')
             if previous: plan['repeat_of']=previous
             daily_limit=10**9  # the owner allowed this one; the public daily allowance does not apply
         try:

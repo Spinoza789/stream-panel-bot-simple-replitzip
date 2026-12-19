@@ -38,7 +38,10 @@ class PaymentConfirmTests(unittest.TestCase):
     def test_late_payment_for_credits_is_confirmed_and_credited_once(self):
         oid, quoted = self.credits()
         self.paid_on_chain(quoted + 1_000_000)  # paid slightly over, two hours before now: outside any quote window
-        result = self.confirm.confirm(ACTOR, oid, '  ' + TX + ' ')
+        shown = self.confirm.confirm(ACTOR, oid, '  ' + TX + ' ')  # the amount is always shown first
+        self.assertEqual((shown['outcome'], shown['verdict'], shown['receivedUnits']), ('confirm', 'match', str(quoted + 1_000_000)))
+        self.assertEqual(self.store.get(oid)['status'], 'pending')
+        result = self.confirm.confirm(ACTOR, oid, 'https://etherscan.io/tx/' + TX[2:], accept_units=shown['receivedUnits'])
         self.assertEqual(result['outcome'], 'confirmed')
         self.assertIn('34 credits', result['message'])
         order = self.store.get(oid)
@@ -55,7 +58,7 @@ class PaymentConfirmTests(unittest.TestCase):
         for failure in (PaymentRejected('No positive payment to the configured recipient'), PaymentPending(), ChainUnavailable()):
             self.service.verifier.verify.side_effect = failure
             with self.assertRaisesRegex(CheckoutError, 'Nothing was changed'): self.confirm.confirm(ACTOR, oid, TX)
-        for bad in ('https://etherscan.io/tx/' + TX, 'short', None):
+        for bad in ('https://etherscan.io/tx/', 'short', None):
             with self.assertRaises(CheckoutError): self.confirm.confirm(ACTOR, oid, bad)
         with self.assertRaises(CheckoutError): self.confirm.confirm('nobody', oid, TX)
         self.assertEqual((self.store.get(oid)['status'], self.finance.member(42)['balance']), ('pending', 0))
@@ -75,13 +78,49 @@ class PaymentConfirmTests(unittest.TestCase):
         plan = next(p for p in self.service.config['plans'] if p.get('active', True))
         order = self.service.create_order(plan['id'], 'usdc-ethereum', owner_telegram_id=42, request_key='membership')['order']
         self.paid_on_chain(int(order['amount_units']))
-        self.assertEqual(self.confirm.confirm(ACTOR, order['id'], TX)['outcome'], 'confirmed')
+        self.assertEqual(self.confirm.confirm(ACTOR, order['id'], TX)['outcome'], 'confirm')
+        self.assertEqual(self.confirm.confirm(ACTOR, order['id'], TX, accept_units=order['amount_units'])['outcome'], 'confirmed')
         saved = self.store.get(order['id'])
         self.assertEqual((saved['status'], saved['txid']), ('paid', TX.lower()))
         with self.store.connection() as db:
             self.assertEqual(db.execute('SELECT order_id FROM payments WHERE txid=?', (TX.lower(),)).fetchone()[0], order['id'])
         credits, _ = self.credits(43, 'after')
         with self.assertRaisesRegex(CheckoutError, 'already paid'): self.confirm.confirm(ACTOR, credits, TX)
+
+    def test_order_is_moved_to_the_plan_that_was_actually_paid_for(self):
+        # Ordered 12 months with one connection, paid the price of two connections.
+        from streambot.order_plan import OrderPlan
+        plans = OrderPlan(self.service)
+        order = self.service.create_order('month-12', 'usdc-ethereum', owner_telegram_id=42, request_key='twelve')['order']
+        with self.store.connection() as db:
+            row = db.execute('SELECT * FROM orders WHERE id=?', (order['id'],)).fetchone()
+        options = {o['planId']: o for o in plans.options(row)}
+        self.assertTrue(options['month-12']['current'])
+        self.assertEqual(options['month-12']['amount'], order['amount'])
+        bigger = plans.priced(row, next(p for p in self.service.config['plans'] if p['id'] == 'month-12-2'))[1]
+        self.assertGreater(bigger, int(order['amount_units']))
+        self.paid_on_chain(bigger)
+        shown = self.confirm.confirm(ACTOR, order['id'], TX)
+        self.assertEqual((shown['outcome'], shown['verdict']), ('confirm', 'over'))
+        self.assertIn('matches 12 months · 2 connections', shown['message'])
+        with self.assertRaises(CheckoutError): plans.change('nobody', order['id'], 'month-12-2')
+        with self.assertRaises(CheckoutError): plans.change(ACTOR, order['id'], 'no-such-plan')
+        with self.assertRaises(CheckoutError): plans.change(ACTOR, order['id'], 'month-12')  # already that plan
+        changed = plans.change(ACTOR, order['id'], 'month-12-2')
+        self.assertIn('2 connections', changed['message'])
+        saved = self.store.get(order['id'])
+        wanted = next(p for p in self.service.config['plans'] if p['id'] == 'month-12-2')
+        self.assertEqual((saved['plan']['id'], saved['plan']['connections'], saved['plan']['package_id'], int(saved['amount_units'])),
+                         ('month-12-2', 2, wanted['package_id'], bigger))
+        self.assertEqual(saved['plan']['changed_from']['id'], 'month-12')
+        shown = self.confirm.confirm(ACTOR, order['id'], TX)
+        self.assertEqual(shown['verdict'], 'match')
+        self.assertEqual(self.confirm.confirm(ACTOR, order['id'], TX, accept_units=shown['receivedUnits'])['outcome'], 'confirmed')
+        self.assertEqual(self.store.get(order['id'])['status'], 'paid')
+        with self.assertRaisesRegex(CheckoutError, 'awaiting payment'): plans.change(ACTOR, order['id'], 'month-12-3')
+        with self.store.connection() as db:
+            row = db.execute('SELECT * FROM orders WHERE id=?', (order['id'],)).fetchone()
+        self.assertEqual(plans.options(row), [])
 
 
 if __name__ == '__main__':

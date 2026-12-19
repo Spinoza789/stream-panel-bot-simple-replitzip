@@ -9,7 +9,7 @@
 export interface PaymentConfirmInput {
   /**
    * @minLength 32
-   * @maxLength 110
+   * @maxLength 300
    */
   txid: string;
   /** @pattern ^[0-9]{1,40}$ */

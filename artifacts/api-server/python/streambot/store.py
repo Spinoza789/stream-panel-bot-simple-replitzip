@@ -178,6 +178,9 @@ class Store:
         if 'credentials' in values: values['credentials'] = self.seal(values['credentials'])
         with self.connection() as db:
             db.execute('UPDATE orders SET ' + ','.join(k+'=?' for k in values) + ' WHERE id=?', (*values.values(), order_id))
+        if 'status' in values:
+            from .order_flow import note
+            note(self, order_id, 'status', values['status'])
 
     def submit_tx(self,order_id,txid):
         with self.connection() as db:

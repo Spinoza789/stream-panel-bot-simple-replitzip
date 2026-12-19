@@ -504,6 +504,42 @@ export const GetAdminOrderParams = zod.object({
 });
 
 export const GetAdminOrderResponse = zod.object({
+  planOptions: zod.array(
+    zod.object({
+      planId: zod.string(),
+      label: zod.string(),
+      months: zod.number().int(),
+      connections: zod.number().int(),
+      amount: zod
+        .string()
+        .describe("What this plan costs at the rate the order was quoted at"),
+      current: zod.boolean(),
+    }),
+  ),
+  flow: zod
+    .object({
+      steps: zod.array(
+        zod.object({
+          key: zod.string(),
+          label: zod.string(),
+          state: zod.enum(["done", "current", "waiting", "problem"]),
+          detail: zod.string(),
+          at: zod.number().int().describe("Unix time"),
+          txid: zod.string(),
+        }),
+      ),
+      events: zod.array(
+        zod.object({
+          at: zod.number().int(),
+          kind: zod.string(),
+          text: zod.string(),
+          txid: zod.string(),
+        }),
+      ),
+    })
+    .describe(
+      "The path an order has taken, as fixed stages and as a dated log",
+    ),
   account: zod.union([
     zod
       .object({
@@ -598,7 +634,7 @@ export const ConfirmOrderPaymentParams = zod.object({
 });
 
 export const confirmOrderPaymentBodyTxidMin = 32;
-export const confirmOrderPaymentBodyTxidMax = 110;
+export const confirmOrderPaymentBodyTxidMax = 300;
 
 export const confirmOrderPaymentBodyAcceptUnitsRegExp = new RegExp(
   "^[0-9]{1,40}$",
@@ -618,8 +654,27 @@ export const ConfirmOrderPaymentBody = zod.object({
 export const ConfirmOrderPaymentResponse = zod.object({
   orderId: zod.string(),
   outcome: zod.enum(["confirmed", "confirm"]),
+  verdict: zod.enum(["short", "match", "over"]),
+  received: zod.string().describe("Amount received with its coin symbol"),
   message: zod.string(),
   receivedUnits: zod.string(),
+});
+
+export const ChangeOrderPlanParams = zod.object({
+  id: zod.coerce.string(),
+});
+
+export const changeOrderPlanBodyPlanIdMax = 60;
+
+export const ChangeOrderPlanBody = zod.object({
+  planId: zod.string().min(1).max(changeOrderPlanBodyPlanIdMax),
+});
+
+export const ChangeOrderPlanResponse = zod.object({
+  orderId: zod.string(),
+  planId: zod.string(),
+  amount: zod.string(),
+  message: zod.string(),
 });
 
 export const CloseOrderOffPlatformParams = zod.object({

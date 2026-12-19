@@ -277,6 +277,22 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/PaymentConfirmResult" }
+  /admin/orders/{id}/plan:
+    post:
+      operationId: changeOrderPlan
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OrderPlanInput" }
+      responses:
+        "200":
+          description: The unpaid order now asks for the chosen plan, re-priced at its own quoted rate
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrderPlanResult" }
   /admin/orders/{id}/close:
     post:
       operationId: closeOrderOffPlatform
@@ -1368,8 +1384,10 @@ components:
         recent: { type: array, items: { $ref: "#/components/schemas/AdminOrder" } }
     AdminOrderDetail:
       type: object
-      required: [order, message, recoveryEligible, recoveryReason, account, removedAt, canDelete, canResolve, resolveReason, trialGrant, trialGrantReason, failedTxids, canConfirmPayment, canClose]
+      required: [order, message, recoveryEligible, recoveryReason, account, removedAt, canDelete, canResolve, resolveReason, trialGrant, trialGrantReason, failedTxids, canConfirmPayment, canClose, flow, planOptions]
       properties:
+        planOptions: { type: array, items: { $ref: "#/components/schemas/OrderPlanOption" } }
+        flow: { $ref: "#/components/schemas/OrderFlow" }
         account:
           oneOf:
             - { $ref: "#/components/schemas/OrderAccount" }
@@ -1392,16 +1410,67 @@ components:
       additionalProperties: false
       required: [txid]
       properties:
-        txid: { type: string, minLength: 32, maxLength: 110 }
+        txid: { type: string, minLength: 32, maxLength: 300 }
         acceptUnits: { type: string, pattern: "^[0-9]{1,40}$" }
     PaymentConfirmResult:
       type: object
-      required: [orderId, outcome, message, receivedUnits]
+      required: [orderId, outcome, message, receivedUnits, verdict, received]
       properties:
         orderId: { type: string }
         outcome: { type: string, enum: [confirmed, confirm] }
+        verdict: { type: string, enum: [short, match, over] }
+        received: { type: string, description: Amount received with its coin symbol }
         message: { type: string }
         receivedUnits: { type: string }
+    OrderPlanOption:
+      type: object
+      required: [planId, label, months, connections, amount, current]
+      properties:
+        planId: { type: string }
+        label: { type: string }
+        months: { type: integer }
+        connections: { type: integer }
+        amount: { type: string, description: What this plan costs at the rate the order was quoted at }
+        current: { type: boolean }
+    OrderPlanInput:
+      type: object
+      additionalProperties: false
+      required: [planId]
+      properties:
+        planId: { type: string, minLength: 1, maxLength: 60 }
+    OrderPlanResult:
+      type: object
+      required: [orderId, planId, amount, message]
+      properties:
+        orderId: { type: string }
+        planId: { type: string }
+        amount: { type: string }
+        message: { type: string }
+    OrderFlow:
+      type: object
+      description: The path an order has taken, as fixed stages and as a dated log
+      required: [steps, events]
+      properties:
+        steps: { type: array, items: { $ref: "#/components/schemas/OrderFlowStep" } }
+        events: { type: array, items: { $ref: "#/components/schemas/OrderFlowEvent" } }
+    OrderFlowStep:
+      type: object
+      required: [key, label, state, detail, at, txid]
+      properties:
+        key: { type: string }
+        label: { type: string }
+        state: { type: string, enum: [done, current, waiting, problem] }
+        detail: { type: string }
+        at: { type: integer, description: Unix time, 0 when unknown }
+        txid: { type: string }
+    OrderFlowEvent:
+      type: object
+      required: [at, kind, text, txid]
+      properties:
+        at: { type: integer }
+        kind: { type: string }
+        text: { type: string }
+        txid: { type: string }
     FailedTxid:
       type: object
       description: A transaction ID the customer submitted for this order that was not accepted

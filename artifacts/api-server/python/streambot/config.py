@@ -72,6 +72,8 @@ def load_config(path='config.json', env=None):
         else:
             for key, value in plan.get('prices', {}).items(): units(value, config['assets'][key]['decimals'])
     if not 1 <= int(config.get('quote_minutes', 60)) <= 120: raise ValueError('Invalid quote lifetime.')
+    # Extra 24-hour trials a customer earns with each delivered paid order (0 turns this off).
+    if not 0 <= int(config.setdefault('paid_trials_per_order', 3)) <= 20: raise ValueError('paid_trials_per_order must be between 0 and 20.')
     # How long after a quote expires a payment is still accepted automatically.
     if not 0 <= int(config.setdefault('late_payment_minutes', 120)) <= 1440: raise ValueError('late_payment_minutes must be between 0 and 1440.')
     tolerance = config.setdefault('payment_tolerance_usd', {})

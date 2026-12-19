@@ -546,6 +546,43 @@ class TelegramPaymentTests(unittest.TestCase):
         self.say('0x' + 'c' * 64, uid=43)
         self.assertIsNone(self.store.get(other['id'])['txid'])
 
+    def flow(self, order_id):
+        from streambot.order_flow import describe
+        with self.store.connection() as db:
+            row = db.execute('SELECT * FROM orders WHERE id=?', (order_id,)).fetchone()
+        steps, events = describe(self.service, row)
+        return [(s['key'], s['state']) for s in steps], steps, [e['kind'] for e in events]
+
+    def test_order_flow_follows_the_order_from_request_to_delivery(self):
+        order = self.create()
+        states, steps, kinds = self.flow(order['id'])
+        self.assertEqual(states, [('requested', 'done'), ('txid', 'current'), ('verified', 'waiting'), ('delivered', 'waiting')])
+        self.assertEqual((steps[1]['label'], kinds), ('Waiting for a TXID', ['created']))
+        self.service.submit_telegram_tx(42, order['id'], TXID)
+        self.verifier.error = PaymentPending('Transaction found', confirmations=3, required=12)
+        self.service.verify_order(order_id=order['id'])
+        states, steps, kinds = self.flow(order['id'])
+        self.assertEqual(states, [('requested', 'done'), ('txid', 'done'), ('verified', 'current'), ('delivered', 'waiting')])
+        self.assertEqual(steps[1]['txid'], TXID)
+        self.assertIn('3 of 12', steps[2]['detail'])
+        self.assertEqual(kinds, ['created', 'txid_submitted', 'seen'])
+        self.proof(order)
+        self.service.verify_order(order_id=order['id'])
+        self.service.provision_pending()
+        states, steps, kinds = self.flow(order['id'])
+        self.assertEqual(states, [('requested', 'done'), ('txid', 'done'), ('verified', 'done'), ('delivered', 'done')])
+        self.assertTrue({'verified', 'chain', 'status'} <= set(kinds))
+        # A quote nobody paid: say so plainly.
+        idle = self.create(uid=77)
+        with self.store.connection() as db:
+            db.execute('UPDATE orders SET created_at=created_at-7200,expires_at=expires_at-7200 WHERE id=?', (idle['id'],))
+        states, steps, kinds = self.flow(idle['id'])
+        self.assertEqual((states[1], steps[1]['label'], kinds[-1]), (('txid', 'problem'), 'No TXID provided', 'expired'))
+        trial = self.service.create_trial(55)
+        self.service.provision_pending()
+        states, steps, kinds = self.flow(trial['id'])
+        self.assertEqual(states, [('requested', 'done'), ('delivered', 'done')])
+
     def test_txid_entry_survives_restart_and_does_not_leak_into_support(self):
         order = self.create()
         self.click('pay:tx:' + order['id'])

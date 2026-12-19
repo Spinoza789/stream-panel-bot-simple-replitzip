@@ -58,6 +58,8 @@ def register_admin(app, service):
     review = OrderReview(service)
     from .payment_confirm import PaymentConfirm
     payment_confirm = PaymentConfirm(service)
+    from .order_plan import OrderPlan
+    order_plan = OrderPlan(service)
     # One-use request nonces. The signing key lives only in this process and its supervising gateway
     # and is regenerated on every start, and a signature is accepted for 30 seconds, so remembering
     # nonces in memory for a minute gives the same replay protection as a database row per request.
@@ -287,9 +289,12 @@ def register_admin(app, service):
         if removed: message = 'This subscription was deleted from the dashboard. The order is kept for your records.'
         owner = int(order['customer']) if order['customer'].isdigit() else None
         trial_grant, trial_grant_reason = service.trial_grants.state(owner)
-        return jsonify(order=order, message=message, recoveryEligible=eligible, recoveryReason=reason,
+        from .order_flow import describe
+        steps, events = describe(service, row)
+        return jsonify(order=order, message=message, recoveryEligible=eligible, recoveryReason=reason, flow=dict(steps=steps, events=events),
                        trialGrant=trial_grant, trialGrantReason=trial_grant_reason, failedTxids=failed,
                        canConfirmPayment=payment_confirm.eligible(row) and not removed,
+                       planOptions=[] if removed else order_plan.options(row),
                        canClose=row['kind'] == 'paid' and row['status'] == 'review',
                        account=account, removedAt=int(removed['at']) if removed else 0,
                        canDelete=bool(account) and not removed and not plan.get('reseller_purchase'),
@@ -629,6 +634,13 @@ def register_admin(app, service):
                 or not isinstance(data.get('acceptUnits', ''), str)):
             raise CheckoutError('Enter the transaction ID.')
         return jsonify(payment_confirm.confirm(request.admin_actor, order_id, data['txid'], data.get('acceptUnits') or None))
+
+    @routes.post('/orders/<order_id>/plan')
+    def change_plan(order_id):
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or set(data) != {'planId'} or not isinstance(data['planId'], str):
+            raise CheckoutError('Choose a plan.')
+        return jsonify(order_plan.change(request.admin_actor, order_id, data['planId']))
 
     @routes.post('/orders/<order_id>/close')
     def close_off_platform(order_id):

@@ -99,6 +99,10 @@ class AdminWebTests(unittest.TestCase):
         self.assertEqual([(f['txid'], f['usedBy']) for f in detail['failedTxids']], [(txid, [])])
         self.assertIn('time window', detail['failedTxids'][0]['reason'])
         self.assertIn('time window', detail['message'])
+        self.assertEqual([(s['key'], s['state']) for s in detail['flow']['steps']],
+                         [('requested', 'done'), ('txid', 'problem'), ('verified', 'waiting'), ('delivered', 'waiting')])
+        self.assertEqual(detail['flow']['steps'][1]['txid'], txid)
+        self.assertEqual([e['kind'] for e in detail['flow']['events']], ['created', 'txid_rejected'])
         self.store.update(second, txid=txid.lower())
         self.assertEqual(self.call('/orders/' + first).json['failedTxids'][0]['usedBy'], [second])
         self.assertEqual(self.call('/orders/' + second).json['failedTxids'], [])
@@ -140,7 +144,10 @@ class AdminWebTests(unittest.TestCase):
         self.assertEqual(self.call(path, {}).status_code, 400)
         self.service.verifier.verify.return_value = dict(network='ethereum', txid='0x' + 'ab' * 32, amount_units=int(order['amount_units']),
                                                          block_time=int(time.time()) - 9000, confirmations=30)
-        result = self.call(path, {'txid': '0x' + 'ab' * 32})
+        shown = self.call(path, {'txid': '0x' + 'ab' * 32})
+        self.assertEqual((shown.json['outcome'], shown.json['verdict']), ('confirm', 'match'))
+        self.assertEqual(self.call('/orders/' + order['id'] + '/plan', {}).status_code, 400)
+        result = self.call(path, {'txid': '0x' + 'ab' * 32, 'acceptUnits': shown.json['receivedUnits']})
         self.assertEqual(result.status_code, 200, result.json)
         self.assertEqual(result.json['outcome'], 'confirmed')
         self.assertEqual(self.store.get(order['id'])['status'], 'paid')

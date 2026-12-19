@@ -228,9 +228,11 @@ class Menus:
                     '💎 Then ' + from_price + (' a month' if price else '') + (' · ' + coins if coins else ''))
             rows = [[b('🎁 Start my free 24-hour trial', 'menu:trial')], [b('💎 Plans and prices', 'menu:plans')]] + self.tail(s)
         grants = getattr(self.service, 'trial_grants', None)
-        if kind != 'reseller' and grants is not None and grants.pending(uid) is True:
-            # The owner allowed one more free trial; it starts only when the customer asks for it here.
-            rows.insert(0, [b('🎁 Start another free trial', 'menu:newtrial')])
+        offer = grants.offer(uid) if kind != 'reseller' and grants is not None and uid else None
+        if isinstance(offer, str):
+            # Allowed by the owner, or earned with a paid order; it starts only when the customer asks for it here.
+            # A paying customer's own login stays the first button; the owner's one-off gift goes on top.
+            rows.insert(0 if grants.pending(uid) else min(1, len(rows)), [b(offer, 'menu:newtrial')])
         return text + (self.reseller_line(s) if kind != 'reseller' else ''), {'inline_keyboard': rows}
 
     # ---------- plans ----------

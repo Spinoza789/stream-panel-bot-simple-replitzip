@@ -888,6 +888,51 @@ export const AdminOrderDetailTrialGrant = {
   granted: "granted",
 } as const;
 
+export interface OrderPlanOption {
+  planId: string;
+  label: string;
+  months: number;
+  connections: number;
+  /** What this plan costs at the rate the order was quoted at */
+  amount: string;
+  current: boolean;
+}
+
+export type OrderFlowStepState =
+  (typeof OrderFlowStepState)[keyof typeof OrderFlowStepState];
+
+export const OrderFlowStepState = {
+  done: "done",
+  current: "current",
+  waiting: "waiting",
+  problem: "problem",
+} as const;
+
+export interface OrderFlowStep {
+  key: string;
+  label: string;
+  state: OrderFlowStepState;
+  detail: string;
+  /** Unix time */
+  at: number;
+  txid: string;
+}
+
+export interface OrderFlowEvent {
+  at: number;
+  kind: string;
+  text: string;
+  txid: string;
+}
+
+/**
+ * The path an order has taken, as fixed stages and as a dated log
+ */
+export interface OrderFlow {
+  steps: OrderFlowStep[];
+  events: OrderFlowEvent[];
+}
+
 /**
  * Login details of the delivered account
  */
@@ -911,6 +956,8 @@ export interface FailedTxid {
 }
 
 export interface AdminOrderDetail {
+  planOptions: OrderPlanOption[];
+  flow: OrderFlow;
   account: OrderAccount | null;
   removedAt: number;
   canDelete: boolean;
@@ -930,7 +977,7 @@ export interface AdminOrderDetail {
 export interface PaymentConfirmInput {
   /**
    * @minLength 32
-   * @maxLength 110
+   * @maxLength 300
    */
   txid: string;
   /** @pattern ^[0-9]{1,40}$ */
@@ -945,11 +992,38 @@ export const PaymentConfirmResultOutcome = {
   confirm: "confirm",
 } as const;
 
+export type PaymentConfirmResultVerdict =
+  (typeof PaymentConfirmResultVerdict)[keyof typeof PaymentConfirmResultVerdict];
+
+export const PaymentConfirmResultVerdict = {
+  short: "short",
+  match: "match",
+  over: "over",
+} as const;
+
 export interface PaymentConfirmResult {
   orderId: string;
   outcome: PaymentConfirmResultOutcome;
+  verdict: PaymentConfirmResultVerdict;
+  /** Amount received with its coin symbol */
+  received: string;
   message: string;
   receivedUnits: string;
+}
+
+export interface OrderPlanInput {
+  /**
+   * @minLength 1
+   * @maxLength 60
+   */
+  planId: string;
+}
+
+export interface OrderPlanResult {
+  orderId: string;
+  planId: string;
+  amount: string;
+  message: string;
 }
 
 export type TelegramAdminSource =

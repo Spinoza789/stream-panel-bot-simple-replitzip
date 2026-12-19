@@ -12,6 +12,8 @@ import {
   useAllowAnotherTrial,
   useConfirmOrderPayment,
   useCloseOrderOffPlatform,
+  useChangeOrderPlan,
+  type OrderPlanOption,
   type PaymentConfirmResult,
   type AdminOrder,
   type OrderResolveResult,
@@ -156,6 +158,46 @@ function Detail() {
               <p className="text-[15px] leading-relaxed" data-testid="text-order-message">{d.message || "No explanation available for this status."}</p>
             )}
           </Panel>
+          {d && (
+            <Panel title="Order flow">
+              <ol className="space-y-4" data-testid="list-order-flow">
+                {d.flow.steps.map((s, i) => (
+                  <li key={s.key} className="flex gap-3 text-sm">
+                    <div className="flex flex-col items-center">
+                      {s.state === "done" ? <CheckCircle2 className="h-5 w-5 shrink-0 text-primary" /> : s.state === "problem" ? <AlertTriangle className="h-5 w-5 shrink-0 text-[#b26a00]" /> : s.state === "current" ? <Clock className="h-5 w-5 shrink-0 text-primary" /> : <span className="m-0.5 h-4 w-4 shrink-0 rounded-full border-2 border-muted-foreground/40" />}
+                      {i < d.flow.steps.length - 1 && <span className="mt-1 w-px flex-1 bg-border" />}
+                    </div>
+                    <div className="min-w-0 pb-1">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <span className={s.state === "waiting" ? "font-medium text-muted-foreground" : "font-medium"}>{s.label}</span>
+                        {s.at > 0 && <span className="text-xs text-muted-foreground">{formatDateTime(s.at)}</span>}
+                      </div>
+                      {s.txid && (
+                        <div className="flex flex-wrap items-center gap-x-2">
+                          <CopyId value={s.txid} label="TXID" short />
+                          {EXPLORERS[d.order.network] && /^[A-Za-z0-9]+$/.test(s.txid) && <a href={EXPLORERS[d.order.network] + s.txid} target="_blank" rel="noopener noreferrer" className="text-xs font-medium text-primary hover:underline">View on explorer</a>}
+                        </div>
+                      )}
+                      {s.detail && <p className="whitespace-pre-line text-muted-foreground">{s.detail}</p>}
+                    </div>
+                  </li>
+                ))}
+              </ol>
+              {d.flow.events.length > 0 && (
+                <details className="mt-4 border-t pt-3 text-sm">
+                  <summary className="cursor-pointer font-medium">Full history ({d.flow.events.length})</summary>
+                  <ul className="mt-3 space-y-2" data-testid="list-order-events">
+                    {d.flow.events.map((e, i) => (
+                      <li key={i} className="grid gap-x-3 sm:grid-cols-[9.5rem_1fr]">
+                        <span className="text-xs text-muted-foreground sm:pt-0.5">{formatDateTime(e.at)}</span>
+                        <span className="min-w-0">{e.text}{e.txid && <span className="ml-2 inline-block align-middle"><CopyId value={e.txid} label="TXID" short /></span>}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+            </Panel>
+          )}
           <Panel title="Account details" aside={d && d.removedAt > 0 ? <span className="text-xs text-muted-foreground">Deleted {formatDateTime(d.removedAt)}</span> : undefined}>
             {q.isLoading || !d ? (
               <div className="space-y-2"><Bar className="h-4 w-full" /><Bar className="h-4 w-2/3" /></div>
@@ -171,6 +213,7 @@ function Detail() {
               </div>
             )}
           </Panel>
+          {d && d.planOptions.length > 0 && <PlanPanel order={d.order} options={d.planOptions} />}
           {d && d.failedTxids.length > 0 && (
             <Panel title="Rejected transaction IDs">
               <ul className="space-y-3 text-sm" data-testid="list-failed-txids">
@@ -358,6 +401,54 @@ function AllowTrialDialog({ open, onOpenChange, orderId, customer, label, onDone
 }
 
 /** Owner confirms a payment the bot refused (late, or made against an older quote). The chain is still checked. */
+function PlanPanel({ order, options }: { order: AdminOrder; options: OrderPlanOption[] }) {
+  const qc = useQueryClient();
+  const { toast } = useToast();
+  const change = useChangeOrderPlan();
+  const current = options.find((o) => o.current);
+  const [planId, setPlanId] = useState(current?.planId ?? "");
+  useEffect(() => { setPlanId(current?.planId ?? ""); }, [current?.planId, order.id]);
+  const chosen = options.find((o) => o.planId === planId);
+
+  const save = () => {
+    if (!chosen || chosen.current) return;
+    change.mutate(
+      { id: order.id, data: { planId } },
+      {
+        onSuccess: (r) => toast({ title: "Plan changed", description: r.message }),
+        onSettled: () => {
+          qc.invalidateQueries({ queryKey: getGetAdminOrderQueryKey(order.id) });
+          qc.invalidateQueries({ queryKey: getListAdminOrdersQueryKey() });
+        },
+      },
+    );
+  };
+
+  return (
+    <Panel title="Subscription and connections">
+      <div className="space-y-3 text-sm">
+        <p className="text-muted-foreground">
+          {current ? <>This order is for <span className="font-medium text-foreground">{current.label}</span>.</> : <>This order is for {order.plan}.</>} If the customer paid for something else, change it here before confirming the payment. The amount is re-priced at the rate the order was quoted at.
+        </p>
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <select value={planId} onChange={(e) => { setPlanId(e.target.value); change.reset(); }} disabled={change.isPending} aria-label="Plan"
+            className="h-9 min-w-0 flex-1 rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring" data-testid="select-order-plan">
+            {!current && <option value="">Choose a plan…</option>}
+            {options.map((o) => (
+              <option key={o.planId} value={o.planId}>{o.label} · {o.amount} {order.symbol}{o.current ? " (current)" : ""}</option>
+            ))}
+          </select>
+          <Button onClick={save} disabled={!chosen || chosen.current || change.isPending} data-testid="button-change-plan">
+            {change.isPending ? "Changing…" : "Change plan"}
+          </Button>
+        </div>
+        {chosen && !chosen.current && <p className="text-xs text-muted-foreground">The order will ask for <span className="font-mono">{chosen.amount}</span> {order.symbol} instead of <span className="font-mono">{order.amount}</span>. Nothing is delivered until the payment is confirmed.</p>}
+        {change.isError && <ErrorState title="Not changed" message={errorMessage(change.error)} />}
+      </div>
+    </Panel>
+  );
+}
+
 function ConfirmPaymentDialog({ open, onOpenChange, order, onDone }: { open: boolean; onOpenChange: (o: boolean) => void; order: AdminOrder; onDone: (message: string) => void }) {
   const qc = useQueryClient();
   const { toast } = useToast();
@@ -366,7 +457,7 @@ function ConfirmPaymentDialog({ open, onOpenChange, order, onDone }: { open: boo
   const [short, setShort] = useState<PaymentConfirmResult | null>(null);
   const reset = confirm.reset;
   const clean = txid.trim();
-  const valid = /^[A-Za-z0-9]{32,100}$/.test(clean);
+  const valid = clean.length >= 32 && clean.length <= 300;
 
   useEffect(() => { if (open) { setTxid(""); setShort(null); reset(); } }, [open, reset]);
 
@@ -398,13 +489,19 @@ function ConfirmPaymentDialog({ open, onOpenChange, order, onDone }: { open: boo
           <DialogDescription>{order.plan} · <span className="font-mono">{order.amount}</span> {order.symbol} on {order.network}</DialogDescription>
         </DialogHeader>
         <div className="space-y-3 text-sm">
-          <p className="text-muted-foreground">Paste the transaction ID the customer paid with. It is checked on the blockchain: it must be a confirmed {order.symbol} payment to your wallet that has not paid for another order. A late payment or one made against an older quote is accepted.</p>
+          <p className="text-muted-foreground">Paste the transaction ID (or explorer link) the customer paid with. It is checked on the blockchain: it must be a confirmed {order.symbol} payment to your wallet that has not paid for another order. You are shown the amount received before anything is confirmed.</p>
           <textarea value={txid} onChange={(e) => { setTxid(e.target.value); setShort(null); }} rows={2} spellCheck={false} placeholder="Transaction ID"
             aria-label="Transaction ID" disabled={confirm.isPending}
             className="w-full resize-none rounded-md border border-input bg-background px-3 py-2 font-mono text-xs break-all outline-none focus-visible:ring-2 focus-visible:ring-ring" data-testid="input-confirm-txid" />
-          {short && (
+          {short && short.verdict === "match" && (
+            <div className="rounded-lg border bg-muted/40 p-3" data-testid="text-payment-match">
+              <div className="mb-1 flex items-center gap-2 font-semibold"><CheckCircle2 className="h-4 w-4 text-primary" /> Received {short.received}</div>
+              <p className="text-muted-foreground">{short.message}</p>
+            </div>
+          )}
+          {short && short.verdict !== "match" && (
             <div className="rounded-lg border border-[#e8b86b] bg-[#fff5e4] p-3 text-[#5e4200]" data-testid="text-payment-short">
-              <div className="mb-1 flex items-center gap-2 font-semibold"><AlertTriangle className="h-4 w-4" /> The payment is short</div>
+              <div className="mb-1 flex items-center gap-2 font-semibold"><AlertTriangle className="h-4 w-4" /> Received {short.received}: {short.verdict === "short" ? "less than the order asks" : "more than the order asks"}</div>
               <p>{short.message}</p>
             </div>
           )}
@@ -413,7 +510,7 @@ function ConfirmPaymentDialog({ open, onOpenChange, order, onDone }: { open: boo
         <DialogFooter className="gap-2">
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={confirm.isPending} data-testid="button-cancel-confirm-payment">Cancel</Button>
           <Button onClick={submit} disabled={!valid || confirm.isPending} data-testid="button-submit-confirm-payment">
-            {confirm.isPending ? "Checking the blockchain…" : short ? "Accept the smaller amount" : <><CircleCheck className="mr-1.5 h-4 w-4" /> Check and confirm</>}
+            {confirm.isPending ? "Checking the blockchain…" : short ? (short.verdict === "short" ? "Accept the smaller amount" : "Confirm payment") : <><FileSearch className="mr-1.5 h-4 w-4" /> Check payment</>}
           </Button>
         </DialogFooter>
       </DialogContent>

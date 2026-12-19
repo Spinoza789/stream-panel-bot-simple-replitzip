@@ -3,7 +3,8 @@
 A customer who pays after the quote expired, or pays an old quote, is refused by the normal check.
 Here the owner supplies the transaction ID. The chain is still read: the transaction must be a real,
 confirmed payment of this order's coin to this order's wallet, and must not have paid for anything
-else. Only the quote's time window is waived, and a short amount needs a second, explicit yes.
+else. Only the quote's time window is waived. The owner is always shown what was actually received
+next to what the order asks for, and nothing happens until they confirm that exact figure.
 """
 import json
 import re
@@ -54,25 +55,35 @@ class PaymentConfirm:
     def confirm(self, actor, order_id, txid, accept_units=None):
         self.service.accounts.admin(actor)
         if not isinstance(order_id, str) or not re.fullmatch(r'[a-f0-9]{24}', order_id): raise CheckoutError('Order not found.')
-        txid = txid.strip() if isinstance(txid, str) else ''
-        if not re.fullmatch(r'[A-Za-z0-9]{32,100}', txid): raise CheckoutError('Paste the transaction ID only, not an explorer link.')
         with self.store.connection() as db:
             row = db.execute('SELECT * FROM orders WHERE id=?', (order_id,)).fetchone()
             if not row or not self.eligible(row): raise CheckoutError('Only an order that is still awaiting payment can be confirmed this way.')
             order = self.store.decode(row)
             network = order['asset']['network']
-            if network == 'ethereum': txid = txid.lower()
+            # A bare hash, an explorer link or a hash missing its 0x are all fine.
+            txid = self.service.extract_txid(txid, network) or (txid.strip() if isinstance(txid, str) else '')
+            if not re.fullmatch(r'[A-Za-z0-9]{32,100}', txid): raise CheckoutError('That is not a transaction ID for ' + network + '. Paste the transaction hash.')
             other = self.used(db, order_id, network, txid)
         if other: raise CheckoutError('That transaction already paid for order ' + other + '. Nothing was changed.')
         proof = self.proof(order, txid)
         asset = order['asset']; amount = lambda units: display_units(units, asset['decimals']) + ' ' + asset['symbol']
         received = proof['amount_units']; quoted = int(order['amount_units'])
-        low, _ = self.service.tolerance_range(order)
+        low, high = self.service.tolerance_range(order)
         when = time.strftime('%d %b %Y %H:%M UTC', time.gmtime(proof['block_time'])) if type(proof.get('block_time')) is int else 'an unknown time'
         facts = 'Received ' + amount(received) + ' on ' + when + '; the order asks for ' + amount(quoted) + '.'
-        if received < low and accept_units != str(received):
-            return dict(orderId=order_id, outcome='confirm', receivedUnits=str(received),
-                        message=facts + ' That is ' + amount(quoted - received) + ' short. Confirm only if you accept the smaller amount.')
+        verdict = 'short' if received < low else 'over' if received > high else 'match'
+        if accept_units != str(received):
+            # Always show the owner the amount first; the second call must name the same figure.
+            if verdict == 'match': note = ' The amount matches this order.'
+            else:
+                note = (' That is ' + amount(quoted - received) + ' short.' if verdict == 'short' else ' That is ' + amount(received - quoted) + ' more than the order asks for.')
+                from .order_plan import OrderPlan
+                plans = OrderPlan(self.service); fit = plans.matching(row, received)
+                if fit and fit['id'] != order['plan'].get('id'):
+                    note += ' The amount matches ' + plans.label(fit) + ': change the plan on this order first if that is what they paid for.'
+                elif verdict == 'short': note += ' Confirm only if you accept the smaller amount.'
+                else: note += ' Confirming delivers this order\'s plan as it stands.'
+            return dict(orderId=order_id, outcome='confirm', verdict=verdict, receivedUnits=str(received), received=amount(received), message=facts + note)
         reason = 'Owner confirmed on the dashboard after an on-chain check: received ' + amount(received) + ', quoted ' + amount(quoted)
         purchase = order['plan'].get('reseller_purchase')
         if purchase:
@@ -89,5 +100,5 @@ class PaymentConfirm:
                 if changed != 1: raise CheckoutError('This order changed while it was being checked. Nothing was done; open it again.')
                 db.execute('INSERT INTO payments VALUES(?,?,?,?)', (network, txid, order_id, json.dumps(proof)))
             done = 'The order is queued and the account is being prepared.'
-        return dict(orderId=order_id, outcome='confirmed', receivedUnits=str(received),
+        return dict(orderId=order_id, outcome='confirmed', verdict=verdict, receivedUnits=str(received), received=amount(received),
                     message=facts + ' ' + done + ' The customer is told in Telegram.')

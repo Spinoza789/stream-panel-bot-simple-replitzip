@@ -6,10 +6,14 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { PaymentConfirmResultOutcome } from "./paymentConfirmResultOutcome";
+import type { PaymentConfirmResultVerdict } from "./paymentConfirmResultVerdict";
 
 export interface PaymentConfirmResult {
   orderId: string;
   outcome: PaymentConfirmResultOutcome;
+  verdict: PaymentConfirmResultVerdict;
+  /** Amount received with its coin symbol */
+  received: string;
   message: string;
   receivedUnits: string;
 }
