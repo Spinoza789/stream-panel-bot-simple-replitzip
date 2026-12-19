@@ -5,11 +5,17 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
+import type { AdminOrder } from "./adminOrder";
 import type { AdminTicket } from "./adminTicket";
+import type { AdminTicketDetailMentionedTxidsItem } from "./adminTicketDetailMentionedTxidsItem";
 import type { TicketMessage } from "./ticketMessage";
 
 export interface AdminTicketDetail {
   ticket: AdminTicket;
+  /** The customer's orders, newest first, unpaid ones included */
+  orders: AdminOrder[];
+  /** Transaction IDs the customer wrote in the ticket and the orders that carry them */
+  mentionedTxids: AdminTicketDetailMentionedTxidsItem[];
   messages: TicketMessage[];
   delivered?: boolean;
 }

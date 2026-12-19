@@ -95,6 +95,35 @@ class OrderReview:
                                         dict(outcome=plan['outcome'], evidence=plan['evidence']))
             db.execute('DELETE FROM metadata WHERE key=?', (REASON_KEY + order_id,))
 
+    # ---- sorted out off platform ---------------------------------------------------------------
+    OFF_PLATFORM = 'Sorted out directly with support.'
+
+    def close_off_platform(self, actor, order_id):
+        """Take a paid order out of review without doing anything: the owner dealt with it outside the platform.
+
+        Nothing is created or extended on the panel and the customer is not messaged. The order is kept
+        as completed with no login of its own, so it stops counting as review and never shows as a subscription.
+        """
+        self.service.accounts.admin(actor)
+        if not isinstance(order_id, str) or not re.fullmatch(r'[a-f0-9]{24}', order_id): raise CheckoutError('Order not found.')
+        with panel_lock(self.service.panel):  # never while the worker is part-way through this order
+            with self.store.connection() as db:
+                db.execute('BEGIN IMMEDIATE')
+                row = db.execute('SELECT * FROM orders WHERE id=?', (order_id,)).fetchone()
+                if not row or row['kind'] != 'paid' or row['status'] != 'review':
+                    raise CheckoutError('Only a paid order in review can be marked as sorted off platform.')
+                plan = json.loads(row['plan_json'])
+                plan['off_platform'] = dict(at=int(time.time()))
+                self.service.accounts.audit(db, actor, 'order_sorted_off_platform', order_id, 'Owner marked the order as sorted out off platform', {})
+                db.execute("UPDATE orders SET status='fulfilled',credentials=NULL,plan_json=?,message=? WHERE id=? AND status='review'",
+                           (json.dumps(plan), self.OFF_PLATFORM, order_id))
+                # Nothing was delivered here, so neither the customer nor the owner's alert bot is told it was.
+                db.execute('INSERT OR REPLACE INTO metadata VALUES(?,?)', ('tg_notice:' + order_id, 'fulfilled:' + self.OFF_PLATFORM))
+                db.execute('INSERT OR REPLACE INTO metadata VALUES(?,?)', ('admin_notice:' + order_id, 'fulfilled'))
+                db.execute('DELETE FROM metadata WHERE key=?', (REASON_KEY + order_id,))
+        return dict(orderId=order_id, outcome='closed', panelId='',
+                    message='The order is out of review. Nothing was changed on the panel and the customer was not messaged.')
+
     # ---- renewal / trial upgrade ---------------------------------------------------------------
     def _known_expiry(self, original):
         """The latest expiry our own records hold for the login an order extends."""

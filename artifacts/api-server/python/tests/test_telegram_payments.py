@@ -281,7 +281,7 @@ class TelegramPaymentTests(unittest.TestCase):
         low, high = self.service.tolerance_range(order)
         bad = [{'amount_units': low - 1}, {'amount_units': high + 1},
                {'network': 'bitcoin'}, {'block_time': order['created_at'] - 1},
-               {'block_time': order['expires_at'] + 1}]
+               {'block_time': order['expires_at'] + self.service.late_grace() + 1}]
         for overrides in bad:
             self.service.submit_telegram_tx(42, order['id'], TXID)
             self.proof(order, **overrides)
@@ -300,8 +300,9 @@ class TelegramPaymentTests(unittest.TestCase):
         self.assertEqual(order['plan']['tolerance_under_units'], '1000000')
         for request, delta in (('under', -1_000_000), ('over', 5_000_000), ('bit-short', -12)):
             order = self.create(request=request)
-            self.service.submit_telegram_tx(42, order['id'], TXID[:-4] + request.ljust(4, 'f')[:4])
-            self.proof(order, amount_units=int(order['amount_units']) + delta, txid=TXID[:-4] + request.ljust(4, 'f')[:4])
+            txid = TXID[:-1] + str(len(request) % 10)
+            self.service.submit_telegram_tx(42, order['id'], txid)
+            self.proof(order, amount_units=int(order['amount_units']) + delta, txid=txid)
             self.service.verify_order(order_id=order['id'])
             self.assertEqual(self.store.get(order['id'])['status'], 'paid', request)
 
@@ -455,6 +456,96 @@ class TelegramPaymentTests(unittest.TestCase):
         self.assertEqual(self.store.get(second['id'])['status'], 'pending')
         self.assertIn('already been used', self.store.get(second['id'])['message'])
 
+    def say(self, text, uid=42):
+        self.calls.clear()
+        self.bot.handle({'message': {'message_id': 9, 'from': {'id': uid}, 'chat': {'id': uid, 'type': 'private'}, 'text': text}})
+        return [p for m, p in self.calls if m == 'sendMessage']
+
+    def test_hash_is_taken_out_of_a_link_or_a_sentence(self):
+        order = self.create()
+        for text in ('https://etherscan.io/tx/' + TXID, 'Here is my Txid: ' + TXID.upper().replace('0X', '0x') + ' thanks', 'a' * 64):
+            self.store.update(order['id'], txid=None)
+            self.service.submit_telegram_tx(42, order['id'], text)
+            self.assertEqual(self.store.get(order['id'])['txid'], TXID, text)
+        self.assertEqual(self.service.failed_txids(order['id']), [])
+
+    def test_payment_shortly_after_the_quote_expired_is_still_accepted(self):
+        order = self.create()
+        self.service.submit_telegram_tx(42, order['id'], TXID)
+        self.proof(order, block_time=order['expires_at'] + 7 * 60)
+        self.service.verify_order(order_id=order['id'])
+        self.assertEqual(self.store.get(order['id'])['status'], 'paid')
+
+    def test_payment_typed_on_a_newer_order_pays_the_order_it_was_made_for(self):
+        # Paid the first quote a few minutes late, then opened a second order and entered the TXID there.
+        first = self.create(plan='month-3')
+        second = self.create(request='again')
+        self.assertNotEqual(first['amount_units'], second['amount_units'])
+        with self.store.connection() as db:
+            db.execute('UPDATE orders SET created_at=created_at-4500,expires_at=expires_at-4500 WHERE id=?', (first['id'],))
+        first = self.store.get(first['id'])
+        self.service.submit_telegram_tx(42, second['id'], TXID)
+        self.proof(first, block_time=first['expires_at'] + 420)
+        self.service.verify_order(order_id=second['id'])
+        self.assertEqual(self.store.get(first['id'])['status'], 'paid')
+        self.assertEqual(self.store.get(first['id'])['txid'], TXID)
+        left = self.store.get(second['id'])
+        self.assertEqual((left['status'], left['txid']), ('pending', None))
+        self.assertIn(first['id'][:8], left['message'])
+
+    def test_another_customers_quote_is_never_paid_by_mistake(self):
+        mine = self.create(plan='month-3')
+        theirs = self.create(uid=43)
+        self.service.submit_telegram_tx(42, mine['id'], TXID)
+        self.proof(mine, amount_units=int(theirs['amount_units']))
+        self.service.verify_order(order_id=mine['id'])
+        self.assertEqual(self.store.get(mine['id'])['status'], 'pending')
+        self.assertEqual(self.store.get(theirs['id'])['status'], 'pending')
+        self.assertEqual(self.service.failed_txids(mine['id'])[0]['txid'], TXID)
+
+    def test_transaction_never_found_is_given_up_on_and_kept_for_the_owner(self):
+        order = self.create()
+        self.service.submit_telegram_tx(42, order['id'], TXID)
+        self.verifier.error = PaymentPending('Transaction not found yet')
+        self.service.verify_order(order_id=order['id'])
+        self.assertEqual(self.store.get(order['id'])['txid'], TXID)
+        self.store.metadata(self.service.TXID_SEEN + order['id'], TXID + '|' + str(int(time.time()) - 3700))
+        self.verifier.error = PaymentPending('Transaction found', confirmations=3, required=12)
+        self.service.verify_order(order_id=order['id'])
+        self.assertEqual(self.store.get(order['id'])['txid'], TXID)      # seen on the chain: keep waiting
+        self.verifier.error = PaymentPending('Transaction not found yet')
+        self.service.verify_order(order_id=order['id'])
+        checked = self.store.get(order['id'])
+        self.assertIsNone(checked['txid'])
+        self.assertIn('could not find this transaction on Ethereum', checked['message'])
+        self.assertEqual(self.service.failed_txids(order['id'])[0]['txid'], TXID)
+
+    def test_reused_transaction_is_kept_for_the_owner(self):
+        first = self.create()
+        self.service.submit_telegram_tx(42, first['id'], TXID)
+        self.proof(first)
+        self.service.verify_order(order_id=first['id'])
+        second = self.create(uid=43)
+        self.service.submit_telegram_tx(43, second['id'], TXID)
+        self.service.verify_order(order_id=second['id'])
+        failed = self.service.failed_txids(second['id'])
+        self.assertEqual(failed[0]['txid'], TXID)
+        self.assertIn(first['id'][:8], failed[0]['reason'])
+
+    def test_hash_sent_without_tapping_the_button_is_submitted(self):
+        self.assertEqual(self.store.get(self.create()['id'])['txid'], None)
+        order = self.store.telegram_orders(42)[0]
+        self.say('https://etherscan.io/tx/' + TXID)
+        self.assertEqual(self.store.get(order['id'])['txid'], TXID)
+        # Ordinary chat, and a hash from someone with nothing to pay, are left alone.
+        other = self.create(uid=43)
+        self.say('hello there', uid=43)
+        self.say('0x' + 'c' * 64, uid=44)
+        self.assertIsNone(self.store.get(other['id'])['txid'])
+        self.bot.tickets.state(43, dict(ticket='new', topic='payment'))
+        self.say('0x' + 'c' * 64, uid=43)
+        self.assertIsNone(self.store.get(other['id'])['txid'])
+
     def test_txid_entry_survives_restart_and_does_not_leak_into_support(self):
         order = self.create()
         self.click('pay:tx:' + order['id'])
@@ -466,9 +557,12 @@ class TelegramPaymentTests(unittest.TestCase):
 
     def test_bad_txid_is_not_accepted_and_live_demo_action_is_blocked(self):
         order = self.create()
-        for text in ('bad', 'https://explorer.example/tx/' + TXID, 'a' * 32 + ' ' + 'b' * 32):
+        for text in ('bad', 'a' * 32 + ' ' + 'b' * 32, TXID + ' or ' + '0x' + 'b' * 64, 'T' + 'a' * 33):
             with self.assertRaises(CheckoutError):
                 self.service.submit_telegram_tx(42, order['id'], text)
+        # What they typed is kept for the owner even though it could not be used.
+        self.assertEqual([item['txid'] for item in self.service.failed_txids(order['id'])][0], 'bad')
+        self.assertEqual(len(self.service.failed_txids(order['id'])), 4)
         self.click('pay:demo:' + order['id'])
         self.assertEqual(self.store.get(order['id'])['status'], 'pending')
 

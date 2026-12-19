@@ -11,6 +11,7 @@ import {
   useResolveAdminOrder,
   useAllowAnotherTrial,
   useConfirmOrderPayment,
+  useCloseOrderOffPlatform,
   type PaymentConfirmResult,
   type AdminOrder,
   type OrderResolveResult,
@@ -45,6 +46,7 @@ function Detail() {
   const [resolved, setResolved] = useState<OrderResolveResult | null>(null);
   const [granting, setGranting] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [closing, setClosing] = useState(false);
   const [paymentNote, setPaymentNote] = useState("");
   const [grantNote, setGrantNote] = useState("");
 
@@ -83,6 +85,7 @@ function Detail() {
             {d.trialGrant === "available" && <Button variant="outline" onClick={() => setGranting(true)} data-testid="button-allow-trial"><Gift className="mr-1.5 h-4 w-4" /> Try another trial</Button>}
             {d.trialGrant === "granted" && <Button variant="outline" disabled data-testid="button-trial-allowed"><Gift className="mr-1.5 h-4 w-4" /> Another trial allowed</Button>}
             {d.canConfirmPayment && <Button onClick={() => setConfirming(true)} data-testid="button-confirm-payment"><CircleCheck className="mr-1.5 h-4 w-4" /> Confirm payment</Button>}
+            {d.canClose && <Button variant="outline" onClick={() => setClosing(true)} data-testid="button-sorted-off-platform"><CheckCircle2 className="mr-1.5 h-4 w-4" /> Sorted off platform</Button>}
             {d.canResolve && <Button onClick={() => setResolving(true)} data-testid="button-go-ahead"><CircleCheck className="mr-1.5 h-4 w-4" /> Go ahead</Button>}
             {d.recoveryEligible && <Button onClick={() => setOpen(true)} data-testid="button-start-recovery"><LifeBuoy className="mr-1.5 h-4 w-4" /> Recover trial</Button>}
           </>
@@ -137,7 +140,7 @@ function Detail() {
         <div className="rise mb-5 flex gap-3 rounded-xl border border-[#b3d2f5] bg-[#eaf4ff] p-4 text-sm" data-testid="status-resolve-result">
           <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#00527c]" />
           <div>
-            <p className="font-semibold text-[#00527c]">{resolved.outcome === "fulfilled" ? "Order delivered" : "Order queued for delivery"}</p>
+            <p className="font-semibold text-[#00527c]">{resolved.outcome === "closed" ? "Taken out of review" : resolved.outcome === "fulfilled" ? "Order delivered" : "Order queued for delivery"}</p>
             <p className="mt-0.5 text-[#303030]">{resolved.message}</p>
             {resolved.outcome === "queued" && <p className="mt-1 text-xs text-muted-foreground">Watch this order's status; it updates every 30 seconds. If it comes back to review, the reason is shown above.</p>}
           </div>
@@ -200,7 +203,10 @@ function Detail() {
                     <p className="text-muted-foreground" data-testid="text-resolve-reason">{d.canResolve ? "The panel is checked first: if the customer already has what they paid for, the order is marked delivered; if not, it is delivered once." : d.resolveReason}</p>
                   </div>
                 </div>
-                {d.canResolve && <Button onClick={() => setResolving(true)} data-testid="button-go-ahead-inline">Go ahead</Button>}
+                <div className="flex shrink-0 flex-wrap gap-2">
+                  {d.canClose && <Button variant="outline" onClick={() => setClosing(true)} data-testid="button-sorted-off-platform-inline">Sorted off platform</Button>}
+                  {d.canResolve && <Button onClick={() => setResolving(true)} data-testid="button-go-ahead-inline">Go ahead</Button>}
+                </div>
               </div>
             </Panel>
           )}
@@ -246,6 +252,7 @@ function Detail() {
       )}
       {d && <AllowTrialDialog open={granting} onOpenChange={setGranting} orderId={d.order.id} customer={d.order.customer} label={d.order.username ? "@" + d.order.username : d.order.customer} onDone={setGrantNote} />}
       {d && <ConfirmPaymentDialog open={confirming} onOpenChange={setConfirming} order={d.order} onDone={setPaymentNote} />}
+      {d && <CloseDialog open={closing} onOpenChange={setClosing} orderId={d.order.id} onDone={setResolved} />}
       {d && <ResolveDialog open={resolving} onOpenChange={setResolving} orderId={d.order.id} onDone={setResolved} />}
       {d && (
         <RecoveryDialog
@@ -408,6 +415,53 @@ function ConfirmPaymentDialog({ open, onOpenChange, order, onDone }: { open: boo
           <Button onClick={submit} disabled={!valid || confirm.isPending} data-testid="button-submit-confirm-payment">
             {confirm.isPending ? "Checking the blockchain…" : short ? "Accept the smaller amount" : <><CircleCheck className="mr-1.5 h-4 w-4" /> Check and confirm</>}
           </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Takes a paid order out of review without doing anything: the owner dealt with it outside the platform. */
+function CloseDialog({ open, onOpenChange, orderId, onDone }: { open: boolean; onOpenChange: (o: boolean) => void; orderId: string; onDone: (r: OrderResolveResult) => void }) {
+  const qc = useQueryClient();
+  const { toast } = useToast();
+  const close = useCloseOrderOffPlatform();
+  const reset = close.reset;
+
+  useEffect(() => { if (open) reset(); }, [open, reset]);
+
+  const submit = () => {
+    close.mutate(
+      { id: orderId, data: {} },
+      {
+        onSuccess: (r) => {
+          onDone(r);
+          toast({ title: "Taken out of review", description: r.message });
+          onOpenChange(false);
+        },
+        onSettled: () => {
+          qc.invalidateQueries({ queryKey: getGetAdminOrderQueryKey(orderId) });
+          qc.invalidateQueries({ queryKey: getListAdminOrdersQueryKey() });
+          qc.invalidateQueries({ queryKey: getGetAdminOverviewQueryKey() });
+        },
+      },
+    );
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => { if (!close.isPending) onOpenChange(o); }}>
+      <DialogContent className="max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Sorted out off platform</DialogTitle>
+          <DialogDescription>Order <span className="font-mono">{orderId}</span></DialogDescription>
+        </DialogHeader>
+        <div className="space-y-3 text-sm">
+          <p className="text-muted-foreground">Use this when you have already dealt with the customer yourself. The order leaves review and is kept as completed. <b>Nothing is created or extended on the panel, and the customer is not messaged.</b> This cannot be undone from the dashboard.</p>
+          {close.isError && <ErrorState title="Nothing was changed" message={errorMessage(close.error)} />}
+        </div>
+        <DialogFooter className="gap-2">
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={close.isPending} data-testid="button-cancel-sorted">Cancel</Button>
+          <Button onClick={submit} disabled={close.isPending} data-testid="button-confirm-sorted">{close.isPending ? "Saving…" : "Take out of review"}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

@@ -346,8 +346,37 @@ export interface TicketMessage {
   createdAt: number;
 }
 
+export type AdminTicketDetailMentionedTxidsItem = {
+  txid: string;
+  orders: string[];
+};
+
+export interface AdminOrder {
+  /** IDs of other orders carrying the same transaction ID */
+  txidSharedWith: string[];
+  /** Last transaction ID the customer submitted that was not accepted; only set in ticket context */
+  rejectedTxid?: string;
+  /** Blockchain transaction ID submitted for this order */
+  txid: string;
+  /** Telegram username of the customer when known */
+  username: string;
+  id: string;
+  kind: string;
+  status: string;
+  plan: string;
+  createdAt: number;
+  amount: string;
+  symbol: string;
+  network: string;
+  customer: string;
+}
+
 export interface AdminTicketDetail {
   ticket: AdminTicket;
+  /** The customer's orders, newest first, unpaid ones included */
+  orders: AdminOrder[];
+  /** Transaction IDs the customer wrote in the ticket and the orders that carry them */
+  mentionedTxids: AdminTicketDetailMentionedTxidsItem[];
   messages: TicketMessage[];
   delivered?: boolean;
 }
@@ -827,24 +856,6 @@ export interface AdminAccess {
   canClaimOwner: boolean;
 }
 
-export interface AdminOrder {
-  /** IDs of other orders carrying the same transaction ID */
-  txidSharedWith: string[];
-  /** Blockchain transaction ID submitted for this order */
-  txid: string;
-  /** Telegram username of the customer when known */
-  username: string;
-  id: string;
-  kind: string;
-  status: string;
-  plan: string;
-  createdAt: number;
-  amount: string;
-  symbol: string;
-  network: string;
-  customer: string;
-}
-
 export interface AdminOrderPage {
   items: AdminOrder[];
   page: number;
@@ -913,6 +924,7 @@ export interface AdminOrderDetail {
   trialGrantReason: string;
   failedTxids: FailedTxid[];
   canConfirmPayment: boolean;
+  canClose: boolean;
 }
 
 export interface PaymentConfirmInput {
@@ -981,6 +993,7 @@ export const OrderResolveResultOutcome = {
   fulfilled: "fulfilled",
   queued: "queued",
   confirm: "confirm",
+  closed: "closed",
 } as const;
 
 export interface OrderResolveResult {

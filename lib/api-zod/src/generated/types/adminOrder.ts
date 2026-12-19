@@ -9,6 +9,8 @@
 export interface AdminOrder {
   /** IDs of other orders carrying the same transaction ID */
   txidSharedWith: string[];
+  /** Last transaction ID the customer submitted that was not accepted; only set in ticket context */
+  rejectedTxid?: string;
   /** Blockchain transaction ID submitted for this order */
   txid: string;
   /** Telegram username of the customer when known */

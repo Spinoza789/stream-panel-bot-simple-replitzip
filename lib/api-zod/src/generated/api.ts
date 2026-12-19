@@ -425,6 +425,12 @@ export const GetAdminOverviewResponse = zod.object({
       txidSharedWith: zod
         .array(zod.string())
         .describe("IDs of other orders carrying the same transaction ID"),
+      rejectedTxid: zod
+        .string()
+        .optional()
+        .describe(
+          "Last transaction ID the customer submitted that was not accepted; only set in ticket context",
+        ),
       txid: zod
         .string()
         .describe("Blockchain transaction ID submitted for this order"),
@@ -465,6 +471,12 @@ export const ListAdminOrdersResponse = zod.object({
       txidSharedWith: zod
         .array(zod.string())
         .describe("IDs of other orders carrying the same transaction ID"),
+      rejectedTxid: zod
+        .string()
+        .optional()
+        .describe(
+          "Last transaction ID the customer submitted that was not accepted; only set in ticket context",
+        ),
       txid: zod
         .string()
         .describe("Blockchain transaction ID submitted for this order"),
@@ -510,6 +522,12 @@ export const GetAdminOrderResponse = zod.object({
     txidSharedWith: zod
       .array(zod.string())
       .describe("IDs of other orders carrying the same transaction ID"),
+    rejectedTxid: zod
+      .string()
+      .optional()
+      .describe(
+        "Last transaction ID the customer submitted that was not accepted; only set in ticket context",
+      ),
     txid: zod
       .string()
       .describe("Blockchain transaction ID submitted for this order"),
@@ -548,6 +566,7 @@ export const GetAdminOrderResponse = zod.object({
       ),
   ),
   canConfirmPayment: zod.boolean(),
+  canClose: zod.boolean(),
 });
 
 export const GetAdminStatusResponse = zod.object({
@@ -603,6 +622,19 @@ export const ConfirmOrderPaymentResponse = zod.object({
   receivedUnits: zod.string(),
 });
 
+export const CloseOrderOffPlatformParams = zod.object({
+  id: zod.coerce.string(),
+});
+
+export const CloseOrderOffPlatformBody = zod.object({});
+
+export const CloseOrderOffPlatformResponse = zod.object({
+  orderId: zod.string(),
+  outcome: zod.enum(["fulfilled", "queued", "confirm", "closed"]),
+  message: zod.string(),
+  panelId: zod.string(),
+});
+
 export const ResolveAdminOrderParams = zod.object({
   id: zod.coerce.string(),
 });
@@ -620,7 +652,7 @@ export const ResolveAdminOrderBody = zod.object({
 
 export const ResolveAdminOrderResponse = zod.object({
   orderId: zod.string(),
-  outcome: zod.enum(["fulfilled", "queued", "confirm"]),
+  outcome: zod.enum(["fulfilled", "queued", "confirm", "closed"]),
   message: zod.string(),
   panelId: zod.string(),
 });
@@ -1634,6 +1666,46 @@ export const OpenAdminTicketResponse = zod.object({
     lastSender: zod.string(),
     preview: zod.string(),
   }),
+  orders: zod
+    .array(
+      zod.object({
+        txidSharedWith: zod
+          .array(zod.string())
+          .describe("IDs of other orders carrying the same transaction ID"),
+        rejectedTxid: zod
+          .string()
+          .optional()
+          .describe(
+            "Last transaction ID the customer submitted that was not accepted; only set in ticket context",
+          ),
+        txid: zod
+          .string()
+          .describe("Blockchain transaction ID submitted for this order"),
+        username: zod
+          .string()
+          .describe("Telegram username of the customer when known"),
+        id: zod.string(),
+        kind: zod.string(),
+        status: zod.string(),
+        plan: zod.string(),
+        createdAt: zod.number().int(),
+        amount: zod.string(),
+        symbol: zod.string(),
+        network: zod.string(),
+        customer: zod.string(),
+      }),
+    )
+    .describe("The customer's orders, newest first, unpaid ones included"),
+  mentionedTxids: zod
+    .array(
+      zod.object({
+        txid: zod.string(),
+        orders: zod.array(zod.string()),
+      }),
+    )
+    .describe(
+      "Transaction IDs the customer wrote in the ticket and the orders that carry them",
+    ),
   messages: zod.array(
     zod.object({
       id: zod.string(),
@@ -1666,6 +1738,46 @@ export const GetAdminTicketResponse = zod.object({
     lastSender: zod.string(),
     preview: zod.string(),
   }),
+  orders: zod
+    .array(
+      zod.object({
+        txidSharedWith: zod
+          .array(zod.string())
+          .describe("IDs of other orders carrying the same transaction ID"),
+        rejectedTxid: zod
+          .string()
+          .optional()
+          .describe(
+            "Last transaction ID the customer submitted that was not accepted; only set in ticket context",
+          ),
+        txid: zod
+          .string()
+          .describe("Blockchain transaction ID submitted for this order"),
+        username: zod
+          .string()
+          .describe("Telegram username of the customer when known"),
+        id: zod.string(),
+        kind: zod.string(),
+        status: zod.string(),
+        plan: zod.string(),
+        createdAt: zod.number().int(),
+        amount: zod.string(),
+        symbol: zod.string(),
+        network: zod.string(),
+        customer: zod.string(),
+      }),
+    )
+    .describe("The customer's orders, newest first, unpaid ones included"),
+  mentionedTxids: zod
+    .array(
+      zod.object({
+        txid: zod.string(),
+        orders: zod.array(zod.string()),
+      }),
+    )
+    .describe(
+      "Transaction IDs the customer wrote in the ticket and the orders that carry them",
+    ),
   messages: zod.array(
     zod.object({
       id: zod.string(),
@@ -1704,6 +1816,46 @@ export const ReplyAdminTicketResponse = zod.object({
     lastSender: zod.string(),
     preview: zod.string(),
   }),
+  orders: zod
+    .array(
+      zod.object({
+        txidSharedWith: zod
+          .array(zod.string())
+          .describe("IDs of other orders carrying the same transaction ID"),
+        rejectedTxid: zod
+          .string()
+          .optional()
+          .describe(
+            "Last transaction ID the customer submitted that was not accepted; only set in ticket context",
+          ),
+        txid: zod
+          .string()
+          .describe("Blockchain transaction ID submitted for this order"),
+        username: zod
+          .string()
+          .describe("Telegram username of the customer when known"),
+        id: zod.string(),
+        kind: zod.string(),
+        status: zod.string(),
+        plan: zod.string(),
+        createdAt: zod.number().int(),
+        amount: zod.string(),
+        symbol: zod.string(),
+        network: zod.string(),
+        customer: zod.string(),
+      }),
+    )
+    .describe("The customer's orders, newest first, unpaid ones included"),
+  mentionedTxids: zod
+    .array(
+      zod.object({
+        txid: zod.string(),
+        orders: zod.array(zod.string()),
+      }),
+    )
+    .describe(
+      "Transaction IDs the customer wrote in the ticket and the orders that carry them",
+    ),
   messages: zod.array(
     zod.object({
       id: zod.string(),
@@ -1740,6 +1892,46 @@ export const SetAdminTicketStatusResponse = zod.object({
     lastSender: zod.string(),
     preview: zod.string(),
   }),
+  orders: zod
+    .array(
+      zod.object({
+        txidSharedWith: zod
+          .array(zod.string())
+          .describe("IDs of other orders carrying the same transaction ID"),
+        rejectedTxid: zod
+          .string()
+          .optional()
+          .describe(
+            "Last transaction ID the customer submitted that was not accepted; only set in ticket context",
+          ),
+        txid: zod
+          .string()
+          .describe("Blockchain transaction ID submitted for this order"),
+        username: zod
+          .string()
+          .describe("Telegram username of the customer when known"),
+        id: zod.string(),
+        kind: zod.string(),
+        status: zod.string(),
+        plan: zod.string(),
+        createdAt: zod.number().int(),
+        amount: zod.string(),
+        symbol: zod.string(),
+        network: zod.string(),
+        customer: zod.string(),
+      }),
+    )
+    .describe("The customer's orders, newest first, unpaid ones included"),
+  mentionedTxids: zod
+    .array(
+      zod.object({
+        txid: zod.string(),
+        orders: zod.array(zod.string()),
+      }),
+    )
+    .describe(
+      "Transaction IDs the customer wrote in the ticket and the orders that carry them",
+    ),
   messages: zod.array(
     zod.object({
       id: zod.string(),

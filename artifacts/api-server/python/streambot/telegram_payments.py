@@ -128,6 +128,8 @@ class TelegramCheckout:
         """The payment message: only what is needed to pay. Everything else lives behind Details & help."""
         plan, asset = order['plan'], order['asset']
         demo = self.service.config['mode'] == 'demo'
+        if order['status']=='fulfilled' and plan.get('off_platform'):
+            return '<b>✅ Sorted out with support</b>\n'+escape(str(plan.get('name','')))+'\nThis order was completed directly with support.\nOrder: '+escape(order['id'])
         if order['status']=='fulfilled' and plan.get('reseller_purchase'):
             purchase=plan['reseller_purchase']['package']
             return ('DEMO — simulated payment.\n\n' if demo else '')+'<b>'+escape(str(purchase['credits']))+' credits added to your reseller account.</b>\nYour reseller account is active: open the Reseller dashboard or /reseller to create trials and subscriptions.\nPurchase: '+escape(order['id'])
@@ -312,7 +314,7 @@ class TelegramCheckout:
         value = self.store.metadata(self.session_key(uid))
         session = self.store.unseal(value) if value else None
         if not explicit and (command.startswith('/') or not session):
-            return False
+            return (not command.startswith('/')) and self.loose_txid(uid, text)
         try:
             if explicit:
                 parts = text.split()
@@ -332,6 +334,30 @@ class TelegramCheckout:
             order = self.service.submit_telegram_tx(uid, oid, txid)
             self.clear_session(uid)
             self.show_order(uid, order)
+        except CheckoutError as exc:
+            self.bot.send(uid, str(exc))
+        return True
+
+    def loose_txid(self, uid, text):
+        """A transaction hash or explorer link sent on its own, without tapping "I've paid" first.
+
+        Customers often just paste the hash into the chat. If it fits exactly one coin network of
+        their unpaid orders, submit it on the newest of those orders instead of ignoring it.
+        """
+        if not text or len(text) > 300 or len(text.split()) != 1:
+            return False
+        tickets = getattr(self.bot, 'tickets', None)
+        if tickets is not None and tickets.state(uid):
+            return False  # they are writing a support ticket
+        waiting = [o for o in self.store.telegram_orders(uid, limit=10) if o['status'] == 'pending' and not o['txid']]
+        fits = [o for o in waiting if self.service.extract_txid(text, o['asset'].get('network'))]
+        if not fits or len({o['asset'].get('network') for o in fits}) != 1:
+            return False
+        order = max(fits, key=lambda o: o['created_at'])
+        try:
+            if not self.store.limit('tg_verify:' + digest(f"{uid}:{order['id']}"), 12, 60):
+                raise CheckoutError('Please wait a minute before submitting another transaction.')
+            self.show_order(uid, self.service.submit_telegram_tx(uid, order['id'], text))
         except CheckoutError as exc:
             self.bot.send(uid, str(exc))
         return True

@@ -3,9 +3,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   useListAdminTickets, getListAdminTicketsQueryKey, useGetAdminTicket, getGetAdminTicketQueryKey,
   useReplyAdminTicket, useSetAdminTicketStatus, getGetAdminOverviewQueryKey,
-  type ListAdminTicketsParams, type AdminTicket,
+  type ListAdminTicketsParams, type AdminTicket, type AdminOrder, type AdminTicketDetail,
 } from "@workspace/api-client-react";
-import { ChevronLeft, ChevronRight, LifeBuoy, MessageSquarePlus, Search, X } from "lucide-react";
+import { AlertTriangle, ChevronLeft, ChevronRight, ExternalLink, LifeBuoy, MessageSquarePlus, Search, X } from "lucide-react";
 import { NewTicketDialog } from "@/components/admin/create";
 import { AdminShell } from "@/components/admin/shell";
 import { LIVE, useAdminReady } from "@/components/admin/access";
@@ -145,6 +145,80 @@ function TicketsList() {
   );
 }
 
+const EXPLORERS: Record<string, string> = {
+  ethereum: "https://etherscan.io/tx/",
+  solana: "https://solscan.io/tx/",
+  bitcoin: "https://mempool.space/tx/",
+};
+
+function orderHref(id: string) {
+  return `${import.meta.env.BASE_URL.replace(/\/$/, "")}/orders/${id}`;
+}
+
+function TxidLine({ txid, network, note }: { txid: string; network?: string; note?: string }) {
+  const explorer = network ? EXPLORERS[network] : undefined;
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+      <span className="text-muted-foreground">{note ?? "TXID"}</span>
+      <CopyId value={txid} label="TXID" short />
+      {explorer && /^[A-Za-z0-9]+$/.test(txid) && <a href={explorer + txid} target="_blank" rel="noopener noreferrer" className="font-medium text-primary hover:underline">Explorer</a>}
+    </div>
+  );
+}
+
+/** The customer's orders beside the conversation, so a payment question can be answered without leaving the ticket. */
+function TicketOrders({ d }: { d: AdminTicketDetail }) {
+  return (
+    <div className="space-y-4 text-sm" data-testid="panel-ticket-orders">
+      {d.mentionedTxids.length > 0 && (
+        <section>
+          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">TXIDs in this ticket</h3>
+          <ul className="space-y-2">
+            {d.mentionedTxids.map((m) => (
+              <li key={m.txid} className="rounded-lg border border-border bg-card p-2.5">
+                <TxidLine txid={m.txid} network={m.txid.startsWith("0x") ? "ethereum" : undefined} />
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {m.orders.length === 0 ? "Not on any order yet." : <>On order {m.orders.map((oid, i) => (
+                    <span key={oid}>{i > 0 && ", "}<a href={orderHref(oid)} target="_blank" rel="noopener noreferrer" className="font-mono font-medium text-foreground underline">{oid.slice(0, 8)}…</a></span>
+                  ))}</>}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      <section>
+        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Orders ({d.orders.length})</h3>
+        {d.orders.length === 0 ? <p className="text-xs text-muted-foreground">This customer has no orders.</p> : (
+          <ul className="space-y-2">
+            {d.orders.map((o: AdminOrder) => (
+              <li key={o.id} className="rounded-lg border border-border bg-card p-2.5" data-testid={`ticket-order-${o.id}`}>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="truncate font-medium">{o.plan || "—"}</div>
+                    <div className="num text-xs text-muted-foreground">{formatDateTime(o.createdAt)}</div>
+                  </div>
+                  <StatusBadge status={o.status} />
+                </div>
+                {o.kind !== "trial" && <div className="num mt-1 text-xs"><span className="font-mono">{o.amount}</span> <span className="font-medium">{o.symbol}</span> <span className="text-muted-foreground">· {o.network}</span></div>}
+                <div className="mt-1 space-y-0.5">
+                  {o.txid ? <TxidLine txid={o.txid} network={o.network} />
+                    : o.rejectedTxid ? <TxidLine txid={o.rejectedTxid} network={o.network} note="Rejected TXID" />
+                    : o.kind !== "trial" && <div className="text-xs text-muted-foreground">TXID: none submitted</div>}
+                  {o.txidSharedWith.length > 0 && <div className="flex items-center gap-1 text-xs font-medium text-[#5e4200]"><AlertTriangle className="h-3 w-3" /> Duplicate TXID</div>}
+                </div>
+                <a href={orderHref(o.id)} target="_blank" rel="noopener noreferrer" className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline">
+                  <span className="font-mono">{o.id.slice(0, 8)}…</span> Open order <ExternalLink className="h-3 w-3" />
+                </a>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}
+
 function TicketDialog({ id, onClose }: { id: string; onClose: () => void }) {
   const qc = useQueryClient();
   const { toast } = useToast();
@@ -176,7 +250,7 @@ function TicketDialog({ id, onClose }: { id: string; onClose: () => void }) {
   const t = d?.ticket;
   return (
     <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
-      <DialogContent className="flex max-h-[90dvh] max-w-2xl flex-col overflow-hidden p-0">
+      <DialogContent className="flex max-h-[90dvh] max-w-5xl flex-col overflow-hidden p-0">
         <DialogHeader className="border-b border-border px-5 pb-3 pt-5">
           <DialogTitle className="flex flex-wrap items-center gap-2">{t ? t.topicLabel : "Ticket"} <span className="font-mono text-sm font-normal text-muted-foreground">{id}</span>{t && <StatusBadge status={t.status === "open" ? "needs reply" : t.status} tone={tone(t.status)} />}</DialogTitle>
           <DialogDescription className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -187,7 +261,9 @@ function TicketDialog({ id, onClose }: { id: string; onClose: () => void }) {
             </>}
           </DialogDescription>
         </DialogHeader>
-        <div className="flex-1 overflow-y-auto bg-[#f7f7f7] px-5 py-4 dark:bg-black/20">
+        <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className="min-h-[120px] flex-1 overflow-y-auto bg-[#f7f7f7] px-5 py-4 dark:bg-black/20">
           {q.isError && <ErrorState message={errorMessage(q.error)} onRetry={() => q.refetch()} />}
           {!d ? <div className="space-y-2"><Bar className="h-4" /><Bar className="h-4 w-2/3" /></div> : (
             <div className="flex flex-col gap-2.5">
@@ -210,6 +286,11 @@ function TicketDialog({ id, onClose }: { id: string; onClose: () => void }) {
             <Button type="submit" size="sm" disabled={reply.isPending || !body.trim()} data-testid="button-ticket-send">{reply.isPending ? "Sending…" : "Send reply"}</Button>
           </div>
         </form>
+        </div>
+        <aside className="max-h-[35dvh] shrink-0 overflow-y-auto border-t border-border bg-[#fbfbfb] px-4 py-4 md:max-h-none md:w-[320px] md:border-l md:border-t-0 dark:bg-black/10">
+          {d ? <TicketOrders d={d} /> : <div className="space-y-2"><Bar className="h-4" /><Bar className="h-16" /></div>}
+        </aside>
+        </div>
       </DialogContent>
     </Dialog>
   );

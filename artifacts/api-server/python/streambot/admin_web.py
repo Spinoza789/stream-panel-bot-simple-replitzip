@@ -282,12 +282,15 @@ def register_admin(app, service):
             message = ('The payment is verified, but delivery stopped and needs your go-ahead.'
                        + (' What stopped it: ' + why + '.' if why else '')
                        + (' Go ahead checks the panel first, so nothing is extended or created twice.' if can_resolve else ''))
+        if row['status'] == 'fulfilled' and plan.get('off_platform'):
+            message = 'You marked this order as sorted out off platform. Nothing was delivered through the platform for it.'
         if removed: message = 'This subscription was deleted from the dashboard. The order is kept for your records.'
         owner = int(order['customer']) if order['customer'].isdigit() else None
         trial_grant, trial_grant_reason = service.trial_grants.state(owner)
         return jsonify(order=order, message=message, recoveryEligible=eligible, recoveryReason=reason,
                        trialGrant=trial_grant, trialGrantReason=trial_grant_reason, failedTxids=failed,
                        canConfirmPayment=payment_confirm.eligible(row) and not removed,
+                       canClose=row['kind'] == 'paid' and row['status'] == 'review',
                        account=account, removedAt=int(removed['at']) if removed else 0,
                        canDelete=bool(account) and not removed and not plan.get('reseller_purchase'),
                        canResolve=can_resolve and not removed, resolveReason=resolve_reason)
@@ -481,9 +484,31 @@ def register_admin(app, service):
                     status=t['status'], channel=t['channel'], reseller=bool(t['reseller']), createdAt=int(t['created_at']), updatedAt=int(t['updated_at']),
                     messages=int(t.get('messages', 0)), lastSender=t.get('last_sender', ''), preview=t.get('preview', ''))
 
+    TXID_PATTERN = re.compile(r'(?<![A-Za-z0-9])(0x[0-9a-fA-F]{64}|[0-9a-fA-F]{64}|[1-9A-HJ-NP-Za-km-z]{80,90})(?![A-Za-z0-9])')
+
+    def ticket_context(t, messages):
+        """The customer's orders (newest first, unpaid ones included) and any transaction IDs they wrote in the ticket."""
+        uid = int(t['telegram_id'])
+        with store.connection() as db:
+            rows = db.execute('SELECT * FROM orders WHERE telegram_id=? OR id IN (SELECT order_id FROM account_links WHERE telegram_id=?) '
+                              'ORDER BY created_at DESC,id DESC LIMIT 20', (uid, uid)).fetchall()
+            orders = safe_rows(rows, db)
+            mentioned = []
+            for m in messages:
+                if m['sender'] == 'support': continue
+                for txid in TXID_PATTERN.findall(m['body']):
+                    if any(item['txid'].lower() == txid.lower() for item in mentioned): continue
+                    found = db.execute('SELECT id FROM orders WHERE lower(txid)=? ORDER BY created_at LIMIT 5', (txid.lower(),)).fetchall()
+                    mentioned.append(dict(txid=txid, orders=[r['id'] for r in found]))
+        for order in orders:
+            failed = service.failed_txids(order['id']) if not order['txid'] else []
+            if failed: order['rejectedTxid'] = failed[-1]['txid']
+        return orders, mentioned[:10]
+
     def ticket_detail(tid):
         t, messages = service.tickets.admin_get(request.admin_actor, tid)
-        return dict(ticket=ticket_public(dict(t, messages=len(messages), last_sender=messages[-1]['sender'] if messages else '', preview=messages[-1]['body'][:120] if messages else '')),
+        orders, mentioned = ticket_context(t, messages)
+        return dict(orders=orders, mentionedTxids=mentioned, ticket=ticket_public(dict(t, messages=len(messages), last_sender=messages[-1]['sender'] if messages else '', preview=messages[-1]['body'][:120] if messages else '')),
                     messages=[dict(id=m['id'], sender=m['sender'], body=m['body'], actor=m['actor'], createdAt=int(m['created_at'])) for m in messages])
 
     @routes.get('/tickets')
@@ -604,6 +629,11 @@ def register_admin(app, service):
                 or not isinstance(data.get('acceptUnits', ''), str)):
             raise CheckoutError('Enter the transaction ID.')
         return jsonify(payment_confirm.confirm(request.admin_actor, order_id, data['txid'], data.get('acceptUnits') or None))
+
+    @routes.post('/orders/<order_id>/close')
+    def close_off_platform(order_id):
+        if request.get_json(silent=True) != {}: raise CheckoutError('Invalid request.')
+        return jsonify(review.close_off_platform(request.admin_actor, order_id))
 
     @routes.post('/orders/<order_id>/resolve')
     def resolve(order_id):

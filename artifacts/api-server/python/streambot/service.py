@@ -133,7 +133,7 @@ class CheckoutService:
         if not panel_id.isdigit():return None
         for order in self.store.telegram_orders(telegram_id):
             # Only an upgrade of this trial counts: an earlier trial (see trial_grant) may have had its own.
-            if (order['plan'].get('trial_upgrade') and order['plan'].get('renew_of')==trial['id']
+            if (order['plan'].get('trial_upgrade') and order['plan'].get('renew_of')==trial['id'] and not order['plan'].get('off_platform')
                     and order['status'] in ('paid','provisioning','fulfilled')):return None
         return dict(id=trial['id'],panel_id=panel_id,expires_at=(trial.get('credentials') or {}).get('expires_at'))
 
@@ -197,13 +197,65 @@ class CheckoutService:
         return self._submit_tx(order,txid)
 
     def _submit_tx(self,order,txid):
-        if not isinstance(txid,str) or not 32<=len(txid.strip())<=100: raise CheckoutError('Enter a transaction ID, not an explorer link.')
-        if '://' in txid or any(c.isspace() for c in txid.strip()):
-            raise CheckoutError('Paste only the transaction hash, not an explorer link.')
         if order['status'] != 'pending': return self.public(order)
+        found=self.extract_txid(txid,order['asset'].get('network'))
+        if not found:
+            # Keep what was sent so the owner can see the attempt; it is not a usable transaction ID.
+            if isinstance(txid,str) and txid.strip():
+                self.remember_failed_txid(order['id'],txid.strip()[:120],'Not a transaction ID for '+str(order['asset'].get('network'))+' (as typed by the customer)')
+            raise CheckoutError('That does not look like a transaction ID for '+self.NETWORK_LABELS.get(order['asset'].get('network'),'this network')+
+                                '. Copy the transaction hash from your wallet or exchange and paste it here. If you paid on a different network, contact support.')
         # Do not reserve a TXID until the blockchain proves the invoice belongs to it.
-        self.store.submit_tx(order['id'],txid.strip())
+        self.store.submit_tx(order['id'],found)
+        self.store.metadata(self.TXID_SEEN+order['id'],found+'|'+str(int(time.time())))
         return self.public(self.store.get(order['id']))
+
+    TXID_SEEN='txid_seen:'
+    TXID_SHAPES={'ethereum':r'(?:0x)?[0-9a-fA-F]{64}','bitcoin':r'[0-9a-fA-F]{64}','solana':r'[1-9A-HJ-NP-Za-km-z]{80,90}'}
+
+    @classmethod
+    def extract_txid(cls,text,network):
+        """The transaction hash inside what the customer pasted: a bare hash, an explorer link, or a sentence containing one."""
+        import re
+        shape=cls.TXID_SHAPES.get(network)
+        if not shape or not isinstance(text,str) or len(text)>2000:return None
+        found=re.findall(r'(?<![A-Za-z0-9])('+shape+r')(?![A-Za-z0-9])',text)
+        if len({item.lower() for item in found})!=1:return None  # nothing usable, or several different hashes
+        txid=found[0]
+        if network=='ethereum':txid=(txid if txid.startswith('0x') else '0x'+txid).lower()
+        return txid
+
+    NOT_FOUND_AFTER=3600
+
+    def late_grace(self):
+        return int(self.config.get('late_payment_minutes',120))*60
+
+    def match_payment(self,order,siblings,proof):
+        """The order a verified payment pays for: the one it was submitted on, or another unpaid order of the same customer.
+
+        A customer often pays one quote and then submits the transaction on a newer one, or pays a few
+        minutes after the quote ran out. The payment is accepted for whichever of their own orders it
+        fits: paid no earlier than that order was created, no later than the grace period after its
+        quote expired, and for the right amount. Other customers' quotes still protect each other.
+        """
+        from .chains import PaymentRejected
+        grace=self.late_grace();own={order['id']}|{o['id'] for o in siblings}
+        fits=[];amount_error=None;in_window=False
+        for candidate in [order]+siblings:
+            if not candidate['created_at']<=proof['block_time']<=candidate['expires_at']+grace:continue
+            in_window=True
+            try:self.amount_check(candidate,proof,grace=grace,own=own)
+            except PaymentRejected as exc:
+                if candidate is order or amount_error is None:amount_error=exc
+                continue
+            fits.append(candidate)
+        if not fits:
+            if amount_error:raise amount_error
+            raise PaymentRejected('The payment was made outside this quote’s time window. Do not pay again; contact support with your TXID.' if not in_window
+                                  else 'The received amount does not match this order. Do not pay again; contact support with your TXID.')
+        exact=[c for c in fits if int(c['amount_units'])==proof['amount_units']]
+        if exact:return exact[0]
+        return order if order in fits else fits[0]
 
     def verify_order(self, token=None, *, order_id=None):
         from .chains import PaymentPending, PaymentRejected, ChainUnavailable
@@ -212,14 +264,34 @@ class CheckoutService:
         asset = dict(order['asset'])
         asset['rpc_url'] = self.config['assets'][asset['id']].get('rpc_url','')
         try:
-            proof = self.verifier.verify(asset,order['txid'],order['created_at'],order['expires_at'])
+            # The same customer's other unpaid orders for this coin from the last day: the payment may belong to one of them.
+            siblings=[o for o in self.store.sibling_orders(order['id'],order['created_at']-86400) if o['asset'].get('id')==asset['id']]
+            window=[order]+siblings
+            proof = self.verifier.verify(asset,order['txid'],min(o['created_at'] for o in window),max(o['expires_at'] for o in window)+self.late_grace())
             self.health['Payments']=('Connected',int(time.time()))
             if proof['network'] != asset['network']: raise PaymentRejected('Wrong payment network.')
-            if not order['created_at'] <= proof['block_time'] <= order['expires_at']: raise PaymentRejected('The payment was made outside this quote’s time window. Contact support.')
-            self.amount_check(order,proof)
-            self.store.claim_payment(order['id'],proof)
+            used=self.store.payment_owner(proof['network'],proof['txid'])
+            if used:
+                if used==order['id']:return
+                raise PaymentRejected('This transaction has already been used for order '+used[:8]+'. Each payment can only pay for one order.')
+            target=self.match_payment(order,siblings,proof)
+            if not self.store.claim_payment(target['id'],proof):return  # paid or changed by another worker meanwhile
+            if target['id']!=order['id']:
+                self.store.update_pending_verification(order['id'],order['txid'],txid=None,
+                    message='Your payment was matched to your order '+target['id'][:8]+'. Nothing more is needed for this one.')
         except PaymentPending as exc:
-            self.store.update_pending_verification(order['id'],order['txid'],message=self.pending_message(exc,asset))
+            seen=(self.store.metadata(self.TXID_SEEN+order['id']) or '').rpartition('|')
+            progress=getattr(exc,'confirmations',None)
+            stuck=progress is None or (progress==0 and asset['network']!='bitcoin')  # an unconfirmed Bitcoin payment can take hours
+            if stuck and seen[0]==order['txid'] and seen[2].isdigit() and time.time()-int(seen[2])>self.NOT_FOUND_AFTER:
+                # Never seen on this chain: usually paid on a different network, or a mistyped hash. Free the order for the right TXID.
+                reason=('We could not find this transaction on '+self.NETWORK_LABELS.get(asset['network'],'this network')+
+                        '. Check which network you paid on and submit the correct TXID, or contact support. Do not pay again.')
+                self.remember_failed_txid(order['id'],order['txid'],reason)
+                self.store.update_pending_verification(order['id'],order['txid'],message=reason,txid=None)
+            else:
+                if seen[0]!=order['txid']:self.store.metadata(self.TXID_SEEN+order['id'],order['txid']+'|'+str(int(time.time())))
+                self.store.update_pending_verification(order['id'],order['txid'],message=self.pending_message(exc,asset))
         except PaymentRejected as exc:
             self.remember_failed_txid(order['id'],order['txid'],str(exc))
             self.store.update_pending_verification(order['id'],order['txid'],message=str(exc),txid=None)
@@ -316,7 +388,7 @@ class CheckoutService:
         quoted=int(order['amount_units']); plan=order['plan']
         return quoted-int(plan.get('tolerance_under_units',0)), quoted+int(plan.get('tolerance_over_units',0))
 
-    def amount_check(self,order,proof):
+    def amount_check(self,order,proof,grace=0,own=()):
         """Accept the exact quote, or an amount within the tolerance, unless it plainly belongs to another open order.
 
         The exact figure (with its identifying suffix) always wins: a payment that equals
@@ -329,10 +401,12 @@ class CheckoutService:
         low,high=self.tolerance_range(order)
         if not low<=received<=high:
             raise PaymentRejected('The received amount does not match this order. Do not pay again; contact support with your TXID.')
-        for other in self.store.competing_orders(order['asset']['id'],order['id'],proof['block_time']):
+        # The customer's own other orders are not rivals: match_payment chooses between them.
+        rivals=[o for o in self.store.competing_orders(order['asset']['id'],order['id'],proof['block_time'],grace) if o['id'] not in own]
+        for other in rivals:
             if received==int(other['amount_units']):
                 raise PaymentRejected('The received amount matches a different order exactly. Do not pay again; contact support with your TXID.')
-        for other in self.store.competing_orders(order['asset']['id'],order['id'],proof['block_time']):
+        for other in rivals:
             other_low,other_high=self.tolerance_range(other)
             if other_low<=received<=other_high:
                 raise PaymentRejected('The received amount is close to more than one open order, so it must be matched by hand. Do not pay again; contact support with your TXID.')

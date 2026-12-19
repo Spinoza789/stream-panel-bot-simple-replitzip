@@ -132,7 +132,7 @@ class Scenarios:
 
     def test_paid_order_shows_its_transaction_id_and_can_be_found_by_it(self):
         quote = self.service.create_order('month-1', next(iter(self.service.config['assets'])), owner_telegram_id=800, request_key='quote-800-a')
-        order_id = quote['order']['id']; txid = 'ab' * 32
+        order_id = quote['order']['id']; txid = '0x' + 'ab' * 32
         self.assertEqual(self.call('/orders/' + order_id).json['order']['txid'], '')
         self.service.submit_telegram_tx(800, order_id, txid)
         self.assertEqual(self.call('/orders/' + order_id).json['order']['txid'], txid)           # submitted, awaiting verification

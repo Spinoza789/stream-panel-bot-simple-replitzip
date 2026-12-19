@@ -193,11 +193,26 @@ class Store:
                        " WHERE id=? AND status='pending' AND txid=?",
                        (*values.values(), order_id, expected_txid))
 
-    def competing_orders(self, asset_id, exclude_id, block_time):
-        """Other unpaid quotes for the same asset whose payment window contains block_time."""
+    def competing_orders(self, asset_id, exclude_id, block_time, grace=0):
+        """Other unpaid quotes for the same asset whose payment window (plus the late-payment grace) contains block_time."""
         with self.connection() as db:
             rows = db.execute("SELECT * FROM orders WHERE kind='paid' AND status='pending' AND json_extract(asset_json,'$.id')=? "
-                              "AND id!=? AND created_at<=? AND expires_at>=?", (asset_id, exclude_id, block_time, block_time)).fetchall()
+                              "AND id!=? AND created_at<=? AND expires_at>=?", (asset_id, exclude_id, block_time, block_time - grace)).fetchall()
+            return [self.decode(row) for row in rows]
+
+    def payment_owner(self, network, txid):
+        """The order a transaction has already paid for, if any."""
+        with self.connection() as db:
+            row = db.execute('SELECT order_id FROM payments WHERE network=? AND txid=?', (network, txid)).fetchone()
+            return row['order_id'] if row else None
+
+    def sibling_orders(self, order_id, since):
+        """The same customer's other unpaid orders created since `since` (newest first); empty for website checkouts."""
+        with self.connection() as db:
+            rows = db.execute("SELECT o.* FROM orders o JOIN account_links a ON a.order_id=o.id "
+                              "WHERE a.telegram_id=(SELECT telegram_id FROM account_links WHERE order_id=?) "
+                              "AND o.id!=? AND o.kind='paid' AND o.status='pending' AND o.created_at>=? "
+                              "ORDER BY o.created_at DESC LIMIT 20", (order_id, order_id, since)).fetchall()
             return [self.decode(row) for row in rows]
 
     def claim_payment(self, order_id, proof):

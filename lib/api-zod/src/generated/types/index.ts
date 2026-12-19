@@ -30,6 +30,7 @@ export * from "./adminSubscriptionPage";
 export * from "./adminSubscriptionSource";
 export * from "./adminTicket";
 export * from "./adminTicketDetail";
+export * from "./adminTicketDetailMentionedTxidsItem";
 export * from "./adminTicketPage";
 export * from "./adminTicketStatus";
 export * from "./authUser";

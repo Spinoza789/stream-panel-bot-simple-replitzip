@@ -277,6 +277,22 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/PaymentConfirmResult" }
+  /admin/orders/{id}/close:
+    post:
+      operationId: closeOrderOffPlatform
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RecoveryPreviewInput" }
+      responses:
+        "200":
+          description: Paid order taken out of review; nothing delivered and nobody messaged
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrderResolveResult" }
   /admin/orders/{id}/resolve:
     post:
       operationId: resolveAdminOrder
@@ -945,9 +961,19 @@ components:
         createdAt: { type: integer }
     AdminTicketDetail:
       type: object
-      required: [ticket, messages]
+      required: [ticket, messages, orders, mentionedTxids]
       properties:
         ticket: { $ref: "#/components/schemas/AdminTicket" }
+        orders: { type: array, items: { $ref: "#/components/schemas/AdminOrder" }, description: "The customer's orders, newest first, unpaid ones included" }
+        mentionedTxids:
+          type: array
+          description: Transaction IDs the customer wrote in the ticket and the orders that carry them
+          items:
+            type: object
+            required: [txid, orders]
+            properties:
+              txid: { type: string }
+              orders: { type: array, items: { type: string } }
         messages: { type: array, items: { $ref: "#/components/schemas/TicketMessage" } }
         delivered: { type: boolean }
     TicketCreateInput:
@@ -1303,6 +1329,7 @@ components:
       required: [id, kind, status, plan, createdAt, amount, symbol, network, customer, username, txid, txidSharedWith]
       properties:
         txidSharedWith: { type: array, items: { type: string }, description: IDs of other orders carrying the same transaction ID }
+        rejectedTxid: { type: string, description: Last transaction ID the customer submitted that was not accepted; only set in ticket context }
         txid: { type: string, description: Blockchain transaction ID submitted for this order, empty when there is none }
         username: { type: string, description: Telegram username of the customer when known }
         id: { type: string }
@@ -1341,7 +1368,7 @@ components:
         recent: { type: array, items: { $ref: "#/components/schemas/AdminOrder" } }
     AdminOrderDetail:
       type: object
-      required: [order, message, recoveryEligible, recoveryReason, account, removedAt, canDelete, canResolve, resolveReason, trialGrant, trialGrantReason, failedTxids, canConfirmPayment]
+      required: [order, message, recoveryEligible, recoveryReason, account, removedAt, canDelete, canResolve, resolveReason, trialGrant, trialGrantReason, failedTxids, canConfirmPayment, canClose]
       properties:
         account:
           oneOf:
@@ -1359,6 +1386,7 @@ components:
         trialGrantReason: { type: string }
         failedTxids: { type: array, items: { $ref: "#/components/schemas/FailedTxid" } }
         canConfirmPayment: { type: boolean }
+        canClose: { type: boolean }
     PaymentConfirmInput:
       type: object
       additionalProperties: false
@@ -1415,7 +1443,7 @@ components:
       required: [orderId, outcome, message, panelId]
       properties:
         orderId: { type: string }
-        outcome: { type: string, enum: [fulfilled, queued, confirm] }
+        outcome: { type: string, enum: [fulfilled, queued, confirm, closed] }
         message: { type: string }
         panelId: { type: string }
     OrderAccount:

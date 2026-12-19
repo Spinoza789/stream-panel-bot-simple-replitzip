@@ -146,6 +146,27 @@ class AdminWebTests(unittest.TestCase):
         self.assertEqual(self.store.get(order['id'])['status'], 'paid')
         self.assertFalse(self.call('/orders/' + order['id']).json['canConfirmPayment'])
 
+    def test_ticket_shows_the_customers_orders_and_the_txids_they_wrote(self):
+        from streambot.chains import PaymentRejected
+        plan = dict(next(p for p in self.service.config['plans'] if p.get('active', True)))
+        asset = next(iter(self.service.config['assets'].values()))
+        snapshot = {k: v for k, v in asset.items() if k not in ('rpc_url', 'rpc_env')}
+        mine = [self.store.create(dict(plan, id=plan['id'] + str(n)), snapshot, 1000, 1, lifetime=900, owner_telegram_id=42, request_key='tk-%d' % n)[1]['id'] for n in (1, 2)]
+        theirs = self.store.create(plan, snapshot, 1000, 1, lifetime=900, owner_telegram_id=77, request_key='tk-other')[1]['id']
+        paid, rejected = '0x' + 'ab' * 32, '0x' + 'cd' * 32
+        self.store.update(mine[0], status='fulfilled', txid=paid)
+        self.service.verifier.verify.side_effect = PaymentRejected('Transaction is outside the invoice time window')
+        self.store.submit_tx(mine[1], rejected); self.service.verify_order(order_id=mine[1])
+        ticket = self.service.tickets.open(42, 'payment', 'Paid twice.\n' + paid.upper().replace('0X', '0x') + '\nand ' + rejected + ' please check', username='buyer')
+        detail = self.call('/tickets/' + ticket['id']).json
+        orders = {o['id']: o for o in detail['orders']}
+        self.assertEqual(set(orders), {self.order['id'], *mine})  # trial, delivered and still-pending orders; nobody else's
+        self.assertNotIn(theirs, orders)
+        self.assertEqual(orders[mine[0]]['txid'], paid)
+        self.assertEqual((orders[mine[1]]['status'], orders[mine[1]]['txid'], orders[mine[1]]['rejectedTxid']), ('pending', '', rejected))
+        mentioned = {m['txid'].lower(): m['orders'] for m in detail['mentionedTxids']}
+        self.assertEqual(mentioned, {paid: [mine[0]], rejected: []})
+
     def test_paid_review_order_gets_go_ahead_over_http(self):
         plan = dict(next(p for p in self.service.config['plans'] if p.get('active', True)))
         asset = next(iter(self.service.config['assets'].values()))
@@ -164,6 +185,22 @@ class AdminWebTests(unittest.TestCase):
         self.assertEqual(result.json['outcome'], 'queued')
         self.assertEqual(self.store.get(order['id'])['status'], 'paid')
         self.assertEqual(self.call('/orders/' + order['id'] + '/resolve', {}).status_code, 400)
+
+    def test_sorted_off_platform_over_http(self):
+        plan = dict(next(p for p in self.service.config['plans'] if p.get('active', True)))
+        asset = next(iter(self.service.config['assets'].values()))
+        _, order = self.store.create(plan, {k: v for k, v in asset.items() if k not in ('rpc_url', 'rpc_env')}, 1000, 1,
+                                     lifetime=900, owner_telegram_id=42, request_key='off-platform')
+        self.store.update(order['id'], status='review')
+        self.assertTrue(self.call('/orders/' + order['id']).json['canClose'])
+        self.assertFalse(self.call('/orders/' + self.order['id']).json['canClose'])
+        self.assertEqual(self.call('/orders/' + order['id'] + '/close', {'x': 1}).status_code, 400)
+        result = self.call('/orders/' + order['id'] + '/close', {})
+        self.assertEqual(result.status_code, 200, result.json)
+        detail = self.call('/orders/' + order['id']).json
+        self.assertEqual((detail['order']['status'], detail['canClose'], detail['canResolve']), ('fulfilled', False, False))
+        self.assertIn('off platform', detail['message'])
+        self.assertEqual(self.call('/overview').json['review'], 1)  # only the fixture trial is still in review
 
     def preview(self):
         result = self.call('/orders/' + self.order['id'] + '/recovery', {})

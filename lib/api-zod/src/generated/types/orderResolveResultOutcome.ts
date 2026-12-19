@@ -13,4 +13,5 @@ export const OrderResolveResultOutcome = {
   fulfilled: "fulfilled",
   queued: "queued",
   confirm: "confirm",
+  closed: "closed",
 } as const;

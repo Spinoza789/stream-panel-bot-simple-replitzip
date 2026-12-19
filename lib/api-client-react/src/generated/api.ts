@@ -2906,6 +2906,124 @@ export const useConfirmOrderPayment = <
   );
 };
 
+export const getCloseOrderOffPlatformUrl = (id: string) => {
+  return `/api/admin/orders/${id}/close`;
+};
+
+export const closeOrderOffPlatform = async (
+  id: string,
+  recoveryPreviewInput: RecoveryPreviewInput,
+  options?: Parameters<typeof customFetch>[1],
+): Promise<OrderResolveResult> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<
+      string | readonly string[] | undefined
+    >(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return customFetch<OrderResolveResult>(getCloseOrderOffPlatformUrl(id), {
+    ...options,
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...getHeaders(options?.headers),
+    },
+    body: JSON.stringify(recoveryPreviewInput),
+  });
+};
+
+export const getCloseOrderOffPlatformMutationKey = () =>
+  ["closeOrderOffPlatform"] as const;
+
+export const getCloseOrderOffPlatformMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof closeOrderOffPlatform>>,
+    TError,
+    CloseOrderOffPlatformMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof closeOrderOffPlatform>>,
+  TError,
+  CloseOrderOffPlatformMutationVariables,
+  TContext
+> => {
+  const mutationKey = getCloseOrderOffPlatformMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof closeOrderOffPlatform>>,
+    CloseOrderOffPlatformMutationVariables
+  > = (props) => {
+    const { id, data } = props ?? {};
+
+    return closeOrderOffPlatform(id, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type CloseOrderOffPlatformMutationResult = NonNullable<
+  Awaited<ReturnType<typeof closeOrderOffPlatform>>
+>;
+export type CloseOrderOffPlatformMutationBody = BodyType<RecoveryPreviewInput>;
+export type CloseOrderOffPlatformMutationError = ErrorType<unknown>;
+export type CloseOrderOffPlatformMutationVariables = {
+  id: string;
+  data: BodyType<RecoveryPreviewInput>;
+};
+
+export const useCloseOrderOffPlatform = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof closeOrderOffPlatform>>,
+      TError,
+      CloseOrderOffPlatformMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof closeOrderOffPlatform>>,
+  TError,
+  CloseOrderOffPlatformMutationVariables,
+  TContext
+> => {
+  return useMutation(
+    getCloseOrderOffPlatformMutationOptions(options),
+    queryClient,
+  );
+};
+
 export const getResolveAdminOrderUrl = (id: string) => {
   return `/api/admin/orders/${id}/resolve`;
 };

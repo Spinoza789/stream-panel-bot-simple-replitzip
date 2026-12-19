@@ -133,6 +133,27 @@ class OrderReviewTests(unittest.TestCase):
         self.panel.account_snapshot.return_value = {'1': {}, '5': {}, '6': {}}
         with self.assertRaisesRegex(CheckoutError, '2 unclaimed lines'): self.review.resolve(ACTOR, oid)
 
+    def test_sorted_off_platform_leaves_review_without_touching_the_panel_or_the_customer(self):
+        oid, _ = self.upgrade(self.now - 3600)
+        result = self.review.close_off_platform(ACTOR, oid)
+        self.assertEqual(result['outcome'], 'closed')
+        order = self.store.get(oid)
+        self.assertEqual((order['status'], order['credentials']), ('fulfilled', None))
+        self.assertIn('off_platform', order['plan'])
+        self.provider.read.assert_not_called(); self.panel.account_snapshot.assert_not_called()
+        self.assertEqual(self.store.telegram_orders(), [])  # no pending customer notification
+        from streambot.menu import Menus
+        from types import SimpleNamespace
+        menus = Menus(SimpleNamespace(service=self.service, store=self.store, gbp=str, is_admin=lambda uid: False))
+        self.assertIsNone(menus.subscription(42))  # never shown as a membership
+        self.assertIsNotNone(self.service.trial_upgrade_target(42))  # the trial can still be upgraded properly later
+        with self.assertRaises(CheckoutError): self.review.close_off_platform(ACTOR, oid)  # no longer in review
+        with self.assertRaises(CheckoutError): self.review.resolve(ACTOR, oid)
+        trial = self.service.create_trial(43)
+        self.store.update(trial['id'], status='review')
+        with self.assertRaises(CheckoutError): self.review.close_off_platform(ACTOR, trial['id'])  # trials keep their own recovery
+        with self.assertRaises(CheckoutError): self.review.close_off_platform('nobody', self.paid(dict(id='x'))[0])
+
     def test_failure_reason_is_kept_and_cleared_by_the_go_ahead(self):
         trial = self.trial(self.now - 3600)
         oid, _ = self.paid(dict(renew_of=trial, renew_panel_id='77', trial_upgrade=True), status='paid')
