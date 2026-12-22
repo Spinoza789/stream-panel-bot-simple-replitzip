@@ -736,9 +736,8 @@ export const listPanelLinesQueryPageDefault = 1;
 
 export const ListPanelLinesQueryParams = zod.object({
   q: zod.coerce.string().max(listPanelLinesQueryQMax).optional(),
-  filter: zod
-    .enum(["active", "expiring", "expired", "disabled", "unlinked"])
-    .optional(),
+  filter: zod.enum(["active", "expiring", "expired", "disabled"]).optional(),
+  kind: zod.enum(["trial", "paid"]).optional(),
   page: zod.coerce
     .number()
     .int()
@@ -753,6 +752,7 @@ export const ListPanelLinesResponse = zod.object({
   problemAt: zod.number().int(),
   lines: zod.array(
     zod.object({
+      kind: zod.enum(["trial", "paid"]),
       notes: zod.string(),
       speed: zod.string(),
       stream: zod.string().describe("What the line is watching now"),
@@ -767,10 +767,8 @@ export const ListPanelLinesResponse = zod.object({
       enabled: zod.boolean(),
       state: zod.enum(["active", "expiring", "expired", "disabled"]),
       source: zod
-        .enum(["order", "trial", "reseller", ""])
-        .describe(
-          "Where the platform delivered this line; empty when it was made on the panel by hand",
-        ),
+        .enum(["order", "trial", "reseller"])
+        .describe("Where the platform delivered this line"),
       orderId: zod.string(),
     }),
   ),
@@ -778,12 +776,19 @@ export const ListPanelLinesResponse = zod.object({
   page: zod.number().int(),
   pages: zod.number().int(),
   counts: zod.object({
+    trials: zod.number().int(),
+    subscriptions: zod.number().int(),
     all: zod.number().int(),
     active: zod.number().int(),
     expiring: zod.number().int(),
     expired: zod.number().int(),
     disabled: zod.number().int(),
-    unlinked: zod.number().int(),
+    unlinked: zod
+      .number()
+      .int()
+      .describe(
+        "Other lines on the same panel login that this platform did not deliver; counted",
+      ),
   }),
   checkedAt: zod.number().int(),
   refreshing: zod.boolean(),

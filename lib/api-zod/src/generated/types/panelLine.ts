@@ -5,10 +5,12 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
+import type { PanelLineKind } from "./panelLineKind";
 import type { PanelLineSource } from "./panelLineSource";
 import type { PanelLineState } from "./panelLineState";
 
 export interface PanelLine {
+  kind: PanelLineKind;
   notes: string;
   speed: string;
   /** What the line is watching now */
@@ -24,7 +26,7 @@ export interface PanelLine {
   watching: number;
   enabled: boolean;
   state: PanelLineState;
-  /** Where the platform delivered this line; empty when it was made on the panel by hand */
+  /** Where the platform delivered this line */
   source: PanelLineSource;
   orderId: string;
 }

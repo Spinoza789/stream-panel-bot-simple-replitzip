@@ -6,6 +6,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { ListPanelLinesFilter } from "./listPanelLinesFilter";
+import type { ListPanelLinesKind } from "./listPanelLinesKind";
 
 export type ListPanelLinesParams = {
   /**
@@ -13,6 +14,7 @@ export type ListPanelLinesParams = {
    */
   q?: string;
   filter?: ListPanelLinesFilter;
+  kind?: ListPanelLinesKind;
   /**
    * @minimum 1
    */

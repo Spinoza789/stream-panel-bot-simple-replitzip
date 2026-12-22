@@ -1013,6 +1013,13 @@ export interface PaymentConfirmResult {
   receivedUnits: string;
 }
 
+export type PanelLineKind = (typeof PanelLineKind)[keyof typeof PanelLineKind];
+
+export const PanelLineKind = {
+  trial: "trial",
+  paid: "paid",
+} as const;
+
 export type PanelLineState =
   (typeof PanelLineState)[keyof typeof PanelLineState];
 
@@ -1024,7 +1031,7 @@ export const PanelLineState = {
 } as const;
 
 /**
- * Where the platform delivered this line; empty when it was made on the panel by hand
+ * Where the platform delivered this line
  */
 export type PanelLineSource =
   (typeof PanelLineSource)[keyof typeof PanelLineSource];
@@ -1033,10 +1040,10 @@ export const PanelLineSource = {
   order: "order",
   trial: "trial",
   reseller: "reseller",
-  "": "",
 } as const;
 
 export interface PanelLine {
+  kind: PanelLineKind;
   notes: string;
   speed: string;
   /** What the line is watching now */
@@ -1052,17 +1059,20 @@ export interface PanelLine {
   watching: number;
   enabled: boolean;
   state: PanelLineState;
-  /** Where the platform delivered this line; empty when it was made on the panel by hand */
+  /** Where the platform delivered this line */
   source: PanelLineSource;
   orderId: string;
 }
 
 export interface PanelLineCounts {
+  trials: number;
+  subscriptions: number;
   all: number;
   active: number;
   expiring: number;
   expired: number;
   disabled: number;
+  /** Other lines on the same panel login that this platform did not deliver; counted */
   unlinked: number;
 }
 
@@ -1236,6 +1246,7 @@ export type ListPanelLinesParams = {
    */
   q?: string;
   filter?: ListPanelLinesFilter;
+  kind?: ListPanelLinesKind;
   /**
    * @minimum 1
    */
@@ -1250,7 +1261,14 @@ export const ListPanelLinesFilter = {
   expiring: "expiring",
   expired: "expired",
   disabled: "disabled",
-  unlinked: "unlinked",
+} as const;
+
+export type ListPanelLinesKind =
+  (typeof ListPanelLinesKind)[keyof typeof ListPanelLinesKind];
+
+export const ListPanelLinesKind = {
+  trial: "trial",
+  paid: "paid",
 } as const;
 
 export type ListAdminResellersParams = {

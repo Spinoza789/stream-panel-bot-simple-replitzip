@@ -7,7 +7,7 @@
  */
 
 /**
- * Where the platform delivered this line; empty when it was made on the panel by hand
+ * Where the platform delivered this line
  */
 export type PanelLineSource =
   (typeof PanelLineSource)[keyof typeof PanelLineSource];
@@ -16,5 +16,4 @@ export const PanelLineSource = {
   order: "order",
   trial: "trial",
   reseller: "reseller",
-  "": "",
 } as const;

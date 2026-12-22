@@ -14,13 +14,12 @@ import { errorMessage, relativeTime, toDate } from "@/lib/format";
 import { usePageMeta } from "@/lib/meta";
 
 type Filter = "" | ListPanelLinesFilter;
-const FILTERS: { value: Filter; label: string; count: "all" | "active" | "expiring" | "expired" | "disabled" | "unlinked" }[] = [
+const FILTERS: { value: Filter; label: string; count: "all" | "active" | "expiring" | "expired" | "disabled" }[] = [
   { value: "", label: "All", count: "all" },
   { value: "active", label: "Active", count: "active" },
   { value: "expiring", label: "Almost expired", count: "expiring" },
   { value: "expired", label: "Expired", count: "expired" },
   { value: "disabled", label: "Disabled", count: "disabled" },
-  { value: "unlinked", label: "Not from the platform", count: "unlinked" },
 ];
 
 function daysLeft(expiresAt: number) {
@@ -40,9 +39,8 @@ function StateBadge({ line }: { line: PanelLine }) {
 }
 
 function Source({ line }: { line: PanelLine }) {
-  if (line.source === "reseller") return <span className="text-xs text-muted-foreground">Reseller</span>;
-  if (line.orderId) return <Link href={`/orders/${line.orderId}`} className="text-xs font-medium text-primary hover:underline">{line.source === "trial" ? "Trial" : "Order"} {line.orderId.slice(0, 8)}…</Link>;
-  return <span className="text-xs text-[#b26a00]">Not from the platform</span>;
+  if (line.source === "reseller") return <span className="text-xs text-muted-foreground">Reseller {line.kind === "trial" ? "trial" : "subscription"}</span>;
+  return <Link href={`/orders/${line.orderId}`} className="text-xs font-medium text-primary hover:underline">{line.source === "trial" ? "Trial" : "Order"} {line.orderId.slice(0, 8)}…</Link>;
 }
 
 function CopyLine({ line }: { line: PanelLine }) {
@@ -65,20 +63,21 @@ function CopyLine({ line }: { line: PanelLine }) {
 }
 
 export default function PanelLinesPage() {
-  usePageMeta("Panel lines", "Every line on your own panel login, read straight from the panel.");
+  usePageMeta("Panel lines", "The subscriptions and trials sold here, as they stand on the panel.");
   const ready = useAdminReady();
   const qc = useQueryClient();
   const { toast } = useToast();
   const [typed, setTyped] = useState("");
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<Filter>("");
+  const [kind, setKind] = useState<"" | "paid" | "trial">("");
   const [page, setPage] = useState(1);
-  const params = { ...(q ? { q } : {}), ...(filter ? { filter } : {}), page };
+  const params = { ...(q ? { q } : {}), ...(filter ? { filter } : {}), ...(kind ? { kind } : {}), page };
   const list = useListPanelLines(params, { query: { enabled: ready, queryKey: getListPanelLinesQueryKey(params), refetchInterval: 15_000, retry: false, placeholderData: (prev) => prev } });
   const refresh = useRefreshPanelLines();
   const d = list.data;
 
-  useEffect(() => { setPage(1); }, [q, filter]);
+  useEffect(() => { setPage(1); }, [q, filter, kind]);
   const search = (e: FormEvent) => { e.preventDefault(); setQ(typed.trim().slice(0, 80)); };
   const ask = () => refresh.mutate({ data: {} }, {
     onSuccess: () => { toast({ title: "Refreshing from the panel", description: "The list updates here in a few seconds." }); qc.invalidateQueries({ queryKey: getListPanelLinesQueryKey() }); },
@@ -89,7 +88,7 @@ export default function PanelLinesPage() {
     <AdminShell>
       <PageHeader
         title="Panel lines"
-        description={d ? (d.checkedAt ? <>Every line on your panel login. Read from the panel {relativeTime(d.checkedAt)}.</> : d.live ? "Waiting for the first read from the panel. This takes up to a minute after the site starts." : "The panel is only read when the site is running live.") : "Every line on your panel login."}
+        description={d ? (d.checkedAt ? <>Subscriptions and trials sold through this site, as they stand on the panel. Read {relativeTime(d.checkedAt)}.{d.counts.unlinked > 0 && <> {d.counts.unlinked} other {d.counts.unlinked === 1 ? "line" : "lines"} on the same panel login {d.counts.unlinked === 1 ? "is" : "are"} not shown.</>}</> : d.live ? "Waiting for the first read from the panel. This takes up to a minute after the site starts." : "The panel is only read when the site is running live.") : "Subscriptions and trials sold through this site, as they stand on the panel."}
         actions={
           <div className="flex gap-2">
             {d?.panelUrl && <Button variant="outline" asChild><a href={d.panelUrl + "/lines"} target="_blank" rel="noopener noreferrer" data-testid="link-open-panel"><ExternalLink className="mr-1.5 h-4 w-4" /> Open panel</a></Button>}
@@ -116,6 +115,13 @@ export default function PanelLinesPage() {
               className="h-9 w-full rounded-md border border-input bg-background pl-9 pr-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring" />
           </form>
           <div className="flex flex-wrap gap-1.5">
+            {([["", "Everything"], ["paid", "Subscriptions"], ["trial", "Trials"]] as const).map(([value, label]) => (
+              <button key={value} onClick={() => setKind(value)} data-testid={`kind-lines-${value || "all"}`}
+                className={cn("rounded-full border px-3 py-1 text-xs font-medium transition-colors", kind === value ? "border-foreground bg-foreground text-background" : "border-border text-muted-foreground hover:text-foreground")}>
+                {label}{d && value ? ` · ${value === "trial" ? d.counts.trials : d.counts.subscriptions}` : ""}
+              </button>
+            ))}
+            <span className="mx-1 hidden w-px self-stretch bg-border sm:block" />
             {FILTERS.map((f) => (
               <button key={f.value} onClick={() => setFilter(f.value)} data-testid={`filter-lines-${f.value || "all"}`}
                 className={cn("rounded-full border px-3 py-1 text-xs font-medium transition-colors", filter === f.value ? "border-primary bg-primary text-primary-foreground" : "border-border text-muted-foreground hover:text-foreground")}>
@@ -127,7 +133,7 @@ export default function PanelLinesPage() {
         {list.isError ? (
           <div className="p-4"><ErrorState message={errorMessage(list.error)} onRetry={() => list.refetch()} /></div>
         ) : d && d.lines.length === 0 ? (
-          <div className="p-6"><EmptyState icon={<Server className="h-5 w-5" />} title={d.checkedAt ? "No lines match" : "Nothing read from the panel yet"}>{d.checkedAt ? "Try a different search or filter." : d.live ? "The list appears here after the first read. Press Refresh to ask for it now." : "Publish the site in live mode to read the panel."}</EmptyState></div>
+          <div className="p-6"><EmptyState icon={<Server className="h-5 w-5" />} title={d.checkedAt ? (d.counts.all ? "No lines match" : "No lines from this site on the panel") : "Nothing read from the panel yet"}>{d.checkedAt ? (d.counts.all ? "Try a different search or filter." : "Lines appear here once an order or trial has been delivered.") : d.live ? "The list appears here after the first read. Press Refresh to ask for it now." : "Publish the site in live mode to read the panel."}</EmptyState></div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[1180px] text-sm">
@@ -163,6 +169,7 @@ export default function PanelLinesPage() {
                         </div>
                         <div className="mt-1 flex flex-wrap gap-1 empty:hidden">
                           {line.isp && <span className="rounded-full bg-[#2f9e9e] px-2 py-0.5 text-[11px] font-semibold text-white">ISP: {line.isp}</span>}
+                          {line.kind === "trial" && <span className="rounded-full border border-border px-2 py-0.5 text-[11px] font-semibold text-muted-foreground">TRIAL</span>}
                           <StateBadge line={line} />
                         </div>
                       </td>

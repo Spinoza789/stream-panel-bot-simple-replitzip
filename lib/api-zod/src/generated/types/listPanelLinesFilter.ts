@@ -14,5 +14,4 @@ export const ListPanelLinesFilter = {
   expiring: "expiring",
   expired: "expired",
   disabled: "disabled",
-  unlinked: "unlinked",
 } as const;

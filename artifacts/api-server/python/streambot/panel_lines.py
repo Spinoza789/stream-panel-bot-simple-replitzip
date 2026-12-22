@@ -1,4 +1,9 @@
-"""Every line on the owner's upstream panel, for the owner's dashboard only.
+"""The platform's own lines on the owner's upstream panel, for the owner's dashboard only.
+
+The panel login is shared with lines that were not sold here (made by hand, or by another
+site using the same login). Only lines this platform delivered are shown: a retail order, a
+trial or a reseller subscription with the same panel ID (or, for old orders without one, the
+same username). Everything else on the login is counted but never listed.
 
 The list is read from the panel by the account worker and kept, sealed (it holds passwords),
 in one metadata entry. The dashboard reads that copy, so a page view never waits on the panel
@@ -21,7 +26,7 @@ from .service import CheckoutError
 
 log = logging.getLogger(__name__)
 DAY = 86400
-FILTERS = ('', 'active', 'expiring', 'expired', 'disabled', 'unlinked')
+FILTERS = ('', 'active', 'expiring', 'expired', 'disabled')
 PAGE = 50
 
 
@@ -112,17 +117,20 @@ class PanelLines:
         return data if isinstance(data, dict) and isinstance(data.get('lines'), list) else dict(at=0, lines=[])
 
     def links(self):
-        """panel ID -> where the platform delivered it."""
-        found = {}
+        """(panel ID -> where the platform delivered it, username -> the same for orders that recorded no panel ID)."""
+        found, names = {}, {}
         with self.store.connection() as db:
             for row in db.execute("SELECT id,kind,credentials FROM orders WHERE credentials IS NOT NULL AND status='fulfilled' ORDER BY created_at").fetchall():
-                try: panel_id = str((self.store.unseal(row['credentials']) or {}).get('panel_id') or '')
+                try: credentials = self.store.unseal(row['credentials']) or {}
                 except Exception: continue
-                if panel_id: found[panel_id] = dict(source='trial' if row['kind'] == 'trial' else 'order', orderId=row['id'])
+                link = dict(source='trial' if row['kind'] == 'trial' else 'order', orderId=row['id'], kind='trial' if row['kind'] == 'trial' else 'paid')
+                panel_id = str(credentials.get('panel_id') or '')
+                if panel_id: found[panel_id] = link
+                elif isinstance(credentials.get('username'), str) and credentials['username']: names[credentials['username']] = link
             if self.service.resellers.ready:
-                for row in db.execute('SELECT provider_id FROM rs_subscriptions').fetchall():
-                    found.setdefault(str(row['provider_id']), dict(source='reseller', orderId=''))
-        return found
+                for row in db.execute('SELECT provider_id,kind FROM rs_subscriptions').fetchall():
+                    found.setdefault(str(row['provider_id']), dict(source='reseller', orderId='', kind='trial' if row['kind'] == 'trial' else 'paid'))
+        return found, names
 
     def state(self, line, now):
         if not line['enabled']: return 'disabled'
@@ -130,26 +138,27 @@ class PanelLines:
         if line['expiresAt'] and line['expiresAt'] - now <= self.SOON: return 'expiring'
         return 'active'
 
-    def view(self, actor, search='', only='', page=1):
+    def view(self, actor, search='', only='', page=1, kind=''):
         self.service.accounts.admin(actor)
-        if only not in FILTERS or not isinstance(search, str) or len(search) > 80 or type(page) is not int or not 1 <= page <= 100000:
+        if kind not in ('', 'trial', 'paid') or only not in FILTERS or not isinstance(search, str) or len(search) > 80 or type(page) is not int or not 1 <= page <= 100000:
             raise CheckoutError('Invalid filter.')
-        data = self.saved(); now = int(time.time()); links = self.links()
+        data = self.saved(); now = int(time.time()); links, names = self.links()
         try: problem = json.loads(self.store.metadata(self.PROBLEM) or '{}')
         except ValueError: problem = {}
         rows = []
         for line in data['lines']:
             line = dict(dict(notes='', speed='', stream='', ip='', isp=''), **line)  # copies saved before these fields existed
-            link = links.get(line['id'], dict(source='', orderId=''))
-            rows.append(dict(line, state=self.state(line, now), source=link['source'], orderId=link['orderId']))
-        counts = dict(all=len(rows), active=0, expiring=0, expired=0, disabled=0, unlinked=0)
-        for row in rows:
-            counts[row['state']] += 1
-            if not row['source']: counts['unlinked'] += 1
+            link = links.get(line['id']) or names.get(line['username'])
+            if not link: continue  # not sold through this platform: never listed
+            rows.append(dict(line, state=self.state(line, now), source=link['source'], orderId=link['orderId'], kind=link['kind']))
+        counts = dict(all=len(rows), active=0, expiring=0, expired=0, disabled=0, unlinked=len(data['lines']) - len(rows),
+                      trials=sum(1 for r in rows if r['kind'] == 'trial'), subscriptions=sum(1 for r in rows if r['kind'] == 'paid'))
+        if kind: rows = [r for r in rows if r['kind'] == kind]
+        for row in rows: counts[row['state']] += 1
+        counts['all'] = len(rows)
         needle = search.strip().lower()
         if needle: rows = [r for r in rows if needle == r['id'] or any(needle in r[k].lower() for k in ('username', 'password', 'notes', 'ip', 'isp'))]
-        if only == 'unlinked': rows = [r for r in rows if not r['source']]
-        elif only: rows = [r for r in rows if r['state'] == only]
+        if only: rows = [r for r in rows if r['state'] == only]
         rows.sort(key=lambda r: int(r['id']) if r['id'].isdigit() else 0, reverse=True)
         pages = max(1, -(-len(rows) // PAGE)); page = min(page, pages)
         return dict(lines=rows[(page - 1) * PAGE:page * PAGE], total=len(rows), page=page, pages=pages, counts=counts,

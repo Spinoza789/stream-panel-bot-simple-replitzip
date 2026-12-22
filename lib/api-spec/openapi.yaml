@@ -346,11 +346,12 @@ paths:
       operationId: listPanelLines
       parameters:
         - { name: q, in: query, schema: { type: string, maxLength: 80 } }
-        - { name: filter, in: query, schema: { type: string, enum: [active, expiring, expired, disabled, unlinked] } }
+        - { name: filter, in: query, schema: { type: string, enum: [active, expiring, expired, disabled] } }
+        - { name: kind, in: query, schema: { type: string, enum: [trial, paid] } }
         - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
       responses:
         "200":
-          description: Every line on the owner's upstream panel, from the copy the worker last read
+          description: The platform's own lines on the owner's upstream panel, from the copy the worker last read
           content:
             application/json:
               schema: { $ref: "#/components/schemas/PanelLinePage" }
@@ -1461,8 +1462,9 @@ components:
         receivedUnits: { type: string }
     PanelLine:
       type: object
-      required: [id, username, password, expiresAt, connections, watching, enabled, state, source, orderId, notes, speed, stream, ip, isp]
+      required: [id, username, password, expiresAt, connections, watching, enabled, state, source, orderId, notes, speed, stream, ip, isp, kind]
       properties:
+        kind: { type: string, enum: [trial, paid] }
         notes: { type: string }
         speed: { type: string }
         stream: { type: string, description: What the line is watching now, as the panel reports it }
@@ -1476,18 +1478,20 @@ components:
         watching: { type: integer }
         enabled: { type: boolean }
         state: { type: string, enum: [active, expiring, expired, disabled] }
-        source: { type: string, enum: [order, trial, reseller, ""], description: Where the platform delivered this line; empty when it was made on the panel by hand }
+        source: { type: string, enum: [order, trial, reseller], description: Where the platform delivered this line }
         orderId: { type: string }
     PanelLineCounts:
       type: object
-      required: [all, active, expiring, expired, disabled, unlinked]
+      required: [all, active, expiring, expired, disabled, unlinked, trials, subscriptions]
       properties:
+        trials: { type: integer }
+        subscriptions: { type: integer }
         all: { type: integer }
         active: { type: integer }
         expiring: { type: integer }
         expired: { type: integer }
         disabled: { type: integer }
-        unlinked: { type: integer }
+        unlinked: { type: integer, description: Other lines on the same panel login that this platform did not deliver; counted, never listed }
     PanelLinePage:
       type: object
       required: [lines, total, page, pages, counts, checkedAt, refreshing, panelUrl, live, problem, problemAt]

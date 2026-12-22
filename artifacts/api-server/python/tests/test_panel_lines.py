@@ -38,6 +38,14 @@ class PanelLinesTests(unittest.TestCase):
         ]
         self.service = CheckoutService(config, self.store, Mock(), self.panel)
         self.lines = PanelLines(self.service)
+        self.orders = {}
+        for uid, panel_id in enumerate(('101', '102', '103', '104', '105'), start=40):  # all five were delivered here
+            self.orders[panel_id] = self.deliver(uid, panel_id=panel_id)
+
+    def deliver(self, uid, **credentials):
+        trial = self.service.create_trial(uid)
+        self.store.update(trial['id'], status='fulfilled', credentials=dict(dict(username='u', password='p'), **credentials))
+        return trial['id']
 
     def test_nothing_is_shown_until_the_worker_has_read_the_panel(self):
         view = self.lines.view(ACTOR)
@@ -48,7 +56,7 @@ class PanelLinesTests(unittest.TestCase):
         view = self.lines.view(ACTOR)
         self.assertEqual([(l['id'], l['state'], l['watching'], l['connections']) for l in view['lines']],
                          [('105', 'active', 0, 0), ('104', 'disabled', 0, 3), ('103', 'expired', 0, 1), ('102', 'expiring', 0, 1), ('101', 'active', 1, 2)])
-        self.assertEqual(view['counts'], dict(all=5, active=2, expiring=1, expired=1, disabled=1, unlinked=5))
+        self.assertEqual(view['counts'], dict(all=5, active=2, expiring=1, expired=1, disabled=1, unlinked=0, trials=5, subscriptions=0))
         self.assertEqual(view['lines'][0]['expiresAt'], 0)  # an unreadable date is shown as unknown, not guessed
         self.assertEqual(view['panelUrl'], 'https://panel.example.invalid')
         self.assertGreater(view['checkedAt'], 0)
@@ -59,15 +67,27 @@ class PanelLinesTests(unittest.TestCase):
         with self.assertRaises(CheckoutError): self.lines.view('nobody')
         self.assertNotIn('p1', self.store.metadata(PanelLines.KEY))  # passwords are sealed at rest
 
-    def test_lines_delivered_by_the_platform_point_at_their_order(self):
-        trial = self.service.create_trial(42)
-        self.store.update(trial['id'], status='fulfilled', credentials=dict(username='aaa', password='p1', panel_id='101'))
+    def test_only_lines_sold_here_are_listed(self):
+        # The same panel login also holds lines from elsewhere: they are counted and never shown.
+        self.panel.line_rows.return_value += [
+            dict(panel_id='900', username='other-site', password='x', expires_at=stamp(86400 * 30), connections='0/1', enabled='1'),
+            dict(panel_id='901', username='old-order', password='y', expires_at=stamp(86400 * 30), connections='0/1', enabled='1')]
+        old = self.deliver(60, username='old-order')  # delivered before panel IDs were recorded: matched by username
         self.lines.refresh()
         view = self.lines.view(ACTOR)
-        linked = next(l for l in view['lines'] if l['id'] == '101')
-        self.assertEqual((linked['source'], linked['orderId']), ('trial', trial['id']))
-        self.assertEqual(view['counts']['unlinked'], 4)
-        self.assertNotIn('101', [l['id'] for l in self.lines.view(ACTOR, only='unlinked')['lines']])
+        self.assertEqual([l['id'] for l in view['lines']], ['901', '105', '104', '103', '102', '101'])
+        self.assertEqual((view['counts']['all'], view['counts']['unlinked']), (6, 1))
+        linked = {l['id']: (l['source'], l['orderId']) for l in view['lines']}
+        self.assertEqual((linked['101'], linked['901']), (('trial', self.orders['101']), ('trial', old)))
+        self.assertEqual(self.lines.view(ACTOR, search='other-site')['lines'], [])
+        with self.assertRaises(CheckoutError): self.lines.view(ACTOR, only='unlinked')
+        # Trials and paid subscriptions can be looked at separately.
+        with self.store.connection() as db:
+            db.execute("UPDATE orders SET kind='paid',telegram_id=NULL WHERE id=?", (self.orders['101'],))
+        view = self.lines.view(ACTOR, kind='paid')
+        self.assertEqual(([l['id'] for l in view['lines']], view['counts']['subscriptions'], view['counts']['trials'], view['counts']['all']), (['101'], 1, 5, 1))
+        self.assertEqual(len(self.lines.view(ACTOR, kind='trial')['lines']), 5)
+        with self.assertRaises(CheckoutError): self.lines.view(ACTOR, kind='other')
 
     def test_notes_speed_watching_ip_and_isp_come_from_the_panels_own_record(self):
         rows = self.panel.line_rows.return_value

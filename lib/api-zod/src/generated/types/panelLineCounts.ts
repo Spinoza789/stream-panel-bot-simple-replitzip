@@ -7,10 +7,13 @@
  */
 
 export interface PanelLineCounts {
+  trials: number;
+  subscriptions: number;
   all: number;
   active: number;
   expiring: number;
   expired: number;
   disabled: number;
+  /** Other lines on the same panel login that this platform did not deliver; counted */
   unlinked: number;
 }

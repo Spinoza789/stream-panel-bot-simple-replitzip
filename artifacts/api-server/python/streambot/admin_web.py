@@ -586,7 +586,7 @@ def register_admin(app, service):
     def list_panel_lines():
         try: page = int(request.args.get('page', '1'))
         except ValueError: raise CheckoutError('Invalid filter.') from None
-        return jsonify(panel_lines.view(request.admin_actor, request.args.get('q', ''), request.args.get('filter', ''), page))
+        return jsonify(panel_lines.view(request.admin_actor, request.args.get('q', ''), request.args.get('filter', ''), page, request.args.get('kind', '')))
 
     @routes.post('/panel-lines/refresh')
     def refresh_panel_lines():
