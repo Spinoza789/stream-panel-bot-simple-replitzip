@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "wouter";
 import { useQueryClient } from "@tanstack/react-query";
 import { useListPanelLines, getListPanelLinesQueryKey, useRefreshPanelLines, type ListPanelLinesFilter, type PanelLine } from "@workspace/api-client-react";
-import { Check, Copy, ExternalLink, RefreshCw, Search, Server } from "lucide-react";
+import { AlertTriangle, Check, Copy, ExternalLink, RefreshCw, Search, Server } from "lucide-react";
 import { AdminShell } from "@/components/admin/shell";
 import { useAdminReady } from "@/components/admin/access";
 import { accountText } from "@/components/admin/subscriptions";
@@ -74,7 +74,7 @@ export default function PanelLinesPage() {
   const [filter, setFilter] = useState<Filter>("");
   const [page, setPage] = useState(1);
   const params = { ...(q ? { q } : {}), ...(filter ? { filter } : {}), page };
-  const list = useListPanelLines(params, { query: { enabled: ready, queryKey: getListPanelLinesQueryKey(params), refetchInterval: 15_000, placeholderData: (prev) => prev } });
+  const list = useListPanelLines(params, { query: { enabled: ready, queryKey: getListPanelLinesQueryKey(params), refetchInterval: 15_000, retry: false, placeholderData: (prev) => prev } });
   const refresh = useRefreshPanelLines();
   const d = list.data;
 
@@ -99,6 +99,15 @@ export default function PanelLinesPage() {
           </div>
         }
       />
+      {d?.problem && (
+        <div className="mb-4 flex gap-3 rounded-lg border border-[#e8b86b] bg-[#fff5e4] p-3 text-sm text-[#5e4200]" data-testid="text-lines-problem">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <div>
+            <p className="font-semibold">The panel could not be read {d.problemAt ? relativeTime(d.problemAt) : "last time"}</p>
+            <p>{d.problem}. {d.checkedAt ? "The list below is the last one that was read." : "Nothing has been read yet."} It is tried again every 10 minutes, or press Refresh.</p>
+          </div>
+        </div>
+      )}
       <Panel flush>
         <div className="flex flex-col gap-3 border-b border-border p-3 lg:flex-row lg:items-center">
           <form onSubmit={search} role="search" className="relative lg:w-72">

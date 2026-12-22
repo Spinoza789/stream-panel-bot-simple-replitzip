@@ -1490,8 +1490,10 @@ components:
         unlinked: { type: integer }
     PanelLinePage:
       type: object
-      required: [lines, total, page, pages, counts, checkedAt, refreshing, panelUrl, live]
+      required: [lines, total, page, pages, counts, checkedAt, refreshing, panelUrl, live, problem, problemAt]
       properties:
+        problem: { type: string, description: Why the last read from the panel failed; empty when it worked }
+        problemAt: { type: integer }
         lines: { type: array, items: { $ref: "#/components/schemas/PanelLine" } }
         total: { type: integer }
         page: { type: integer }

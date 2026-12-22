@@ -747,6 +747,10 @@ export const ListPanelLinesQueryParams = zod.object({
 });
 
 export const ListPanelLinesResponse = zod.object({
+  problem: zod
+    .string()
+    .describe("Why the last read from the panel failed; empty when it worked"),
+  problemAt: zod.number().int(),
   lines: zod.array(
     zod.object({
       notes: zod.string(),

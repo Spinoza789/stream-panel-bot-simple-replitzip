@@ -98,7 +98,14 @@ class PanelLinesTests(unittest.TestCase):
         self.lines.refresh()
         self.panel.line_rows.side_effect = PanelError('down')
         self.assertFalse(self.lines.refresh(force=True))
-        self.assertEqual(self.lines.view(ACTOR)['counts']['all'], 5)
+        view = self.lines.view(ACTOR)
+        self.assertEqual((view['counts']['all'], view['problem'], view['problemAt'] > 0), (5, 'down', True))  # the owner is told why
+        self.panel.line_rows.side_effect = KeyError('secret detail')
+        self.lines.refresh(force=True)
+        self.assertEqual(self.lines.view(ACTOR)['problem'], 'Unexpected error (KeyError)')  # never raw internals
+        self.panel.line_rows.side_effect = None
+        self.assertTrue(self.lines.refresh(force=True))
+        self.assertEqual(self.lines.view(ACTOR)['problem'], '')
         self.service.config['mode'] = 'demo'
         self.panel.line_rows.side_effect = None
         self.assertFalse(self.lines.refresh(force=True))  # the panel is never read outside live mode

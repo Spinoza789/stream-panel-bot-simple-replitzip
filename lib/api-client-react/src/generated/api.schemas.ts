@@ -1067,6 +1067,9 @@ export interface PanelLineCounts {
 }
 
 export interface PanelLinePage {
+  /** Why the last read from the panel failed; empty when it worked */
+  problem: string;
+  problemAt: number;
   lines: PanelLine[];
   total: number;
   page: number;

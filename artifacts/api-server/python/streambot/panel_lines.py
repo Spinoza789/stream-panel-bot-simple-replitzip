@@ -32,6 +32,7 @@ def plain(value):
 class PanelLines:
     KEY = 'panel_lines'
     WANTED = 'panel_lines_refresh'
+    PROBLEM = 'panel_lines_problem'
     EVERY = 600        # routine refresh
     SOON = 7 * DAY     # "expiring soon"
 
@@ -89,9 +90,14 @@ class PanelLines:
             with panel_lock(panel): rows = read()
             lines = [self.line(account) for account in rows]
             self.store.metadata(self.KEY, self.store.seal(dict(at=int(time.time()), lines=lines)))
+            self.store.metadata(self.PROBLEM, '')
             return True
         except Exception as exc:
             log.warning('Panel line list could not be read (%s).', type(exc).__name__)
+            # PanelError texts are our own fixed wording; anything else is named by its type only.
+            reason = str(exc) if isinstance(exc, PanelError) and str(exc) else 'Unexpected error (' + type(exc).__name__ + ')'
+            try: self.store.metadata(self.PROBLEM, json.dumps(dict(at=int(time.time()), reason=reason[:200])))
+            except Exception: pass
             return False
 
     # ---- dashboard side -------------------------------------------------------------------
@@ -129,6 +135,8 @@ class PanelLines:
         if only not in FILTERS or not isinstance(search, str) or len(search) > 80 or type(page) is not int or not 1 <= page <= 100000:
             raise CheckoutError('Invalid filter.')
         data = self.saved(); now = int(time.time()); links = self.links()
+        try: problem = json.loads(self.store.metadata(self.PROBLEM) or '{}')
+        except ValueError: problem = {}
         rows = []
         for line in data['lines']:
             line = dict(dict(notes='', speed='', stream='', ip='', isp=''), **line)  # copies saved before these fields existed
@@ -145,6 +153,7 @@ class PanelLines:
         rows.sort(key=lambda r: int(r['id']) if r['id'].isdigit() else 0, reverse=True)
         pages = max(1, -(-len(rows) // PAGE)); page = min(page, pages)
         return dict(lines=rows[(page - 1) * PAGE:page * PAGE], total=len(rows), page=page, pages=pages, counts=counts,
+                    problem=str(problem.get('reason') or ''), problemAt=int(problem.get('at') or 0),
                     checkedAt=int(data.get('at') or 0), refreshing=bool(self.store.metadata(self.WANTED)),
                     panelUrl=str(self.service.config.get('panel_base_url') or '').rstrip('/'),
                     live=self.service.config.get('mode') == 'live')
