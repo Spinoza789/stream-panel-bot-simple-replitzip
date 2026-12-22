@@ -8,15 +8,18 @@
 
 export interface SubscriptionAddInput {
   /** @minimum 1 */
-  telegramId: number;
+  telegramId?: number;
+  /**
+   * A numeric Telegram ID, a known @username, or a name for a customer who is not on Telegram
+   * @minLength 1
+   * @maxLength 60
+   */
+  customer?: string;
   /**
    * @minLength 1
    * @maxLength 40
    */
   planId: string;
-  /**
-   * @minLength 3
-   * @maxLength 500
-   */
-  reason: string;
+  /** @maxLength 500 */
+  reason?: string;
 }

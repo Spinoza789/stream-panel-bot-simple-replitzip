@@ -144,7 +144,7 @@ def register_admin(app, service):
                     createdAt=row['created_at'],
                     amount=display_units(row['amount_units'], asset.get('decimals', 0)),
                     symbol=asset.get('symbol', ''), network=asset.get('network', ''),
-                    customer=str(owner) if owner else 'Website checkout',
+                    customer=str(owner) if owner else (plan.get('customer_note') or 'Website checkout'),
                     username=names.get(int(owner), '') if owner else '',
                     # The transaction the customer submitted; verified on-chain once the order is paid or fulfilled.
                     txid=row['txid'] or '',
@@ -396,9 +396,15 @@ def register_admin(app, service):
     @routes.post('/subscriptions')
     def add_subscription():
         data = request.get_json(silent=True) or {}
-        order_id = accounts.add(request.admin_actor, data.get('telegramId'), data.get('planId'), str(data.get('reason', '')))
+        customer = data.get('customer') if 'customer' in data else data.get('telegramId')
+        if 'customer' not in data and type(customer) is not int: raise CheckoutError('Enter the customer’s numeric Telegram ID.')
+        if 'customer' in data and not isinstance(customer, str): raise CheckoutError('Enter a Telegram ID, an @username or a name.')
+        order_id = accounts.add(request.admin_actor, customer, data.get('planId'), str(data.get('reason') or ''))
         what = 'Trial' if data.get('planId') == 'trial' else 'Membership'
-        return jsonify(orderId=order_id, message=what + ' queued. The account is created in the background and the login is sent to the customer in Telegram.')
+        named = accounts.who(customer)[0] is None
+        return jsonify(orderId=order_id, message=what + ' queued. The account is created in the background and ' +
+                       ('the login appears on the order for you to pass on; nothing is sent in Telegram.' if named
+                        else 'the login is sent to the customer in Telegram.'))
 
     @routes.post('/subscriptions/<source>/<sid>/delete')
     def delete_subscription(source, sid):

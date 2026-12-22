@@ -6,7 +6,7 @@
   "trial_daily_limit": 20,
   "quote_minutes": 1440,
   "payment_tolerance_usd": {"under": "1", "over": "5"},
-  "panel_base_url": "https://pppnc-xi7y162dn7.mobazzz.com",
+  "panel_base_url": "https://ds-pro.uk",
   "assets": {
     "usdc-ethereum": {
       "network": "ethereum",

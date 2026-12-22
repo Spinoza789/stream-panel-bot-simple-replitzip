@@ -1235,12 +1235,13 @@ components:
         active: { type: integer }
     SubscriptionAddInput:
       type: object
-      required: [telegramId, planId, reason]
+      required: [planId]
       additionalProperties: false
       properties:
         telegramId: { type: integer, minimum: 1 }
+        customer: { type: string, minLength: 1, maxLength: 60, description: "A numeric Telegram ID, a known @username, or a name for a customer who is not on Telegram" }
         planId: { type: string, minLength: 1, maxLength: 40 }
-        reason: { type: string, minLength: 3, maxLength: 500 }
+        reason: { type: string, maxLength: 500 }
     SubscriptionAddResult:
       type: object
       required: [orderId, message]

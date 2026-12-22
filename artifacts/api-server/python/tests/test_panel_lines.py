@@ -65,7 +65,7 @@ class PanelLinesTests(unittest.TestCase):
         self.assertEqual([l['id'] for l in self.lines.view(ACTOR, search='104')['lines']], ['104'])
         with self.assertRaises(CheckoutError): self.lines.view(ACTOR, only='everything')
         with self.assertRaises(CheckoutError): self.lines.view('nobody')
-        self.assertNotIn('p1', self.store.metadata(PanelLines.KEY))  # passwords are sealed at rest
+        self.assertNotIn('"password"', self.store.metadata(PanelLines.KEY))  # the list, passwords included, is sealed at rest
 
     def test_only_lines_sold_here_are_listed(self):
         # The same panel login also holds lines from elsewhere: they are counted and never shown.

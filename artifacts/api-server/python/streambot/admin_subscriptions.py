@@ -141,7 +141,7 @@ class AdminSubscriptions:
             items.append(dict(
                 id=root['id'], source='retail', kind='paid' if paid else 'trial',
                 status='active' if latest['account']['expiresAt'] > now else 'expired',
-                customer=str(owner) if owner else 'Website checkout', telegramId=owner or 0,
+                customer=str(owner) if owner else (root['plan'].get('customer_note') or 'Website checkout'), telegramId=owner or 0,
                 telegramUsername=names.get(owner, '') if owner else '',
                 resellerTelegramId=0, resellerUsername='', customerRef='',
                 accountUsername=latest['account']['username'], accountPassword=latest['account']['password'],
@@ -228,13 +228,40 @@ class AdminSubscriptions:
         return dict(groups=ordered, expired=expired, total=len(items), active=len(items) - len(expired))
 
     # ---- add: a complimentary membership for a Telegram user ---------------------------------
-    def add(self, actor, telegram_id, plan_id, reason):
-        """Queue a membership without payment. The provisioning worker creates the account and the bot delivers the login."""
+    DEFAULT_REASON = 'Added by the owner on the dashboard'
+
+    def who(self, customer):
+        """(Telegram ID, None) for a numeric ID or a known @username; (None, name) for a customer who is not on Telegram."""
+        if type(customer) is int:
+            if not 0 < customer < 2 ** 63: raise CheckoutError('Enter the customer’s numeric Telegram ID.')
+            return customer, None
+        text = ' '.join(customer.split()) if isinstance(customer, str) else ''
+        if re.fullmatch(r'[1-9][0-9]{0,18}', text): return int(text), None
+        if text.startswith('@'):
+            wanted = text[1:].casefold()
+            if not re.fullmatch(r'[a-z0-9_]{3,32}', wanted): raise CheckoutError('That is not a Telegram @username.')
+            with self.store.connection() as db:
+                matches = sorted(uid for uid, name in self.usernames(db).items() if str(name).lstrip('@').casefold() == wanted)
+            if len(matches) == 1: return matches[0], None
+            if matches: raise CheckoutError('More than one customer has used @' + wanted + '. Enter their numeric Telegram ID instead.')
+            raise CheckoutError('Nobody called @' + wanted + ' has used the bot yet. Ask them to start the bot, enter their numeric Telegram ID, '
+                                'or type their name without the @ to add them without Telegram.')
+        if not 2 <= len(text) <= 60 or any(ord(c) < 32 for c in text):
+            raise CheckoutError('Enter a Telegram ID, an @username, or a name of 2–60 characters.')
+        return None, text
+
+    def add(self, actor, customer, plan_id, reason=''):
+        """Queue a membership without payment. The provisioning worker creates the account.
+
+        For a Telegram customer the bot delivers the login. A customer given only by name has no
+        Telegram link: the login appears on the order for the owner to pass on.
+        """
         self.admin(actor)
-        if type(telegram_id) is not int or not 0 < telegram_id < 2 ** 63:
-            raise CheckoutError('Enter the customer’s numeric Telegram ID.')
+        telegram_id, note = self.who(customer)
+        reason = reason.strip() if isinstance(reason, str) and reason.strip() else self.DEFAULT_REASON
         if self.config['mode'] == 'live' and not self.config.get('panel_writes'):
             raise CheckoutError('Panel account creation is switched off, so no account can be created. Nothing was added.')
+        if note: return self._add_named(actor, note, plan_id, reason)
         if plan_id == 'trial': return self._add_trial(actor, telegram_id, reason)
         plan = next((p for p in self.config.get('plans', []) if p['id'] == plan_id and p.get('package_id')), None) if isinstance(plan_id, str) else None
         if not plan: raise CheckoutError('Choose a plan.')
@@ -253,6 +280,26 @@ class AdminSubscriptions:
                         'paid', 'Membership added by support. Preparing your account.'))
             db.execute('INSERT INTO account_links VALUES(?,?)', (telegram_id, order_id))
             db.execute('INSERT INTO metadata VALUES(?,?)', ('tg_order:' + order_id, '1'))
+        return order_id
+
+    def _add_named(self, actor, name, plan_id, reason):
+        """A membership or trial for someone who is not on Telegram: nothing is sent, the owner passes the login on."""
+        now = int(time.time()); order_id = secrets.token_hex(12)
+        if plan_id == 'trial':
+            kind = 'trial'; asset = dict(id='trial', network='none', decimals=0)
+            plan = dict(id='trial', name='24-hour trial', package_id=str(self.config['trial_package_id']))
+        else:
+            plan = next((p for p in self.config.get('plans', []) if p['id'] == plan_id and p.get('package_id')), None) if isinstance(plan_id, str) else None
+            if not plan: raise CheckoutError('Choose a plan.')
+            kind = 'paid'; asset = dict(id='admin', symbol='', network='none', decimals=0); plan = dict(plan)
+            plan.pop('reseller_purchase', None)
+        plan.update(admin_grant=dict(at=now), customer_note=name)
+        with self.store.connection() as db:
+            db.execute('BEGIN IMMEDIATE')
+            self.audit(db, actor, 'trial_add' if kind == 'trial' else 'subscription_add', name, reason, dict(order_id=order_id, plan=plan['id']))
+            db.execute('INSERT INTO orders(id,token_hash,kind,telegram_id,plan_json,asset_json,amount_units,created_at,expires_at,status,message) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+                       (order_id, digest(secrets.token_urlsafe(32)), kind, None, json.dumps(plan), json.dumps(asset), '0', now, now + 3600,
+                        'paid', 'Added by support. Preparing the account.'))
         return order_id
 
     def _add_trial(self, actor, telegram_id, reason):

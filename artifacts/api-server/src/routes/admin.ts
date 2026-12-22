@@ -174,7 +174,7 @@ router.use(async (req, res) => {
       target = "/subscriptions/groups?" + params.toString(); schema = ListAdminSubscriptionGroupsResponse;
     } else if (req.method === "POST" && req.path === "/subscriptions") {
       const parsed = AddAdminSubscriptionBody.safeParse(req.body);
-      if (!parsed.success) { res.status(400).json({ error: "Enter a numeric Telegram ID, choose a plan and give a reason." }); return; }
+      if (!parsed.success) { res.status(400).json({ error: "Enter the customer and choose a plan." }); return; }
       target = "/subscriptions"; schema = AddAdminSubscriptionResponse; body = parsed.data;
     } else if (req.method === "POST" && /^\/subscriptions\/(retail|reseller)\/[a-f0-9]{24}\/delete$/.test(req.path)) {
       const parsed = DeleteAdminSubscriptionBody.safeParse(req.body);

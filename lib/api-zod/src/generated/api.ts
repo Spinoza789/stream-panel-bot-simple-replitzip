@@ -1503,18 +1503,24 @@ export const ListAdminSubscriptionsResponse = zod.object({
   trials: zod.number().int(),
 });
 
+export const addAdminSubscriptionBodyCustomerMax = 60;
+
 export const addAdminSubscriptionBodyPlanIdMax = 40;
 
-export const addAdminSubscriptionBodyReasonMin = 3;
 export const addAdminSubscriptionBodyReasonMax = 500;
 
 export const AddAdminSubscriptionBody = zod.object({
-  telegramId: zod.number().int().min(1),
-  planId: zod.string().min(1).max(addAdminSubscriptionBodyPlanIdMax),
-  reason: zod
+  telegramId: zod.number().int().min(1).optional(),
+  customer: zod
     .string()
-    .min(addAdminSubscriptionBodyReasonMin)
-    .max(addAdminSubscriptionBodyReasonMax),
+    .min(1)
+    .max(addAdminSubscriptionBodyCustomerMax)
+    .optional()
+    .describe(
+      "A numeric Telegram ID, a known @username, or a name for a customer who is not on Telegram",
+    ),
+  planId: zod.string().min(1).max(addAdminSubscriptionBodyPlanIdMax),
+  reason: zod.string().max(addAdminSubscriptionBodyReasonMax).optional(),
 });
 
 export const AddAdminSubscriptionResponse = zod.object({

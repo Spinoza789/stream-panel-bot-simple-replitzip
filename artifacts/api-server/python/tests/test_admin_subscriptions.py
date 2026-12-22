@@ -230,13 +230,39 @@ class Scenarios:
 
     def test_add_validates_customer_plan_reason_and_panel_switch(self):
         for body in ({'telegramId': 0, 'planId': 'month-1', 'reason': 'Bad ID'}, {'telegramId': '800', 'planId': 'month-1', 'reason': 'Text ID'},
-                     {'telegramId': 800, 'planId': 'nope', 'reason': 'Bad plan'}, {'telegramId': 800, 'planId': 'month-1', 'reason': ''}):
+                     {'telegramId': 800, 'planId': 'nope', 'reason': 'Bad plan'}, {'customer': 'x', 'planId': 'month-1'},
+                     {'customer': '@nobody_here', 'planId': 'month-1'}, {'customer': '@bad name', 'planId': 'month-1'}):
             self.assertEqual(self.call('/subscriptions', body).status_code, 400)
         self.service.config['panel_writes'] = False
         self.assertEqual(self.call('/subscriptions', {'telegramId': 800, 'planId': 'month-1', 'reason': 'Writes off'}).status_code, 400)
         with self.store.connection() as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM orders WHERE kind='paid'").fetchone()[0], 0)
         with self.assertRaises(CheckoutError): self.accounts.add(123, 800, 'month-1', 'Not the administrator')
+
+    def test_customer_can_be_given_by_username_or_just_a_name(self):
+        self.message(700, 'alice_tv')
+        # A known @username is the same as typing the Telegram ID; the reason may be left out.
+        by_name = self.call('/subscriptions', {'customer': '@Alice_TV', 'planId': 'month-1'})
+        self.assertEqual(by_name.status_code, 200, by_name.json)
+        self.assertIn('sent to the customer in Telegram', by_name.json['message'])
+        order = self.call('/orders/' + by_name.json['orderId']).json['order']
+        self.assertEqual((order['customer'], order['username']), ('700', 'alice_tv'))
+        self.assertEqual(self.call('/subscriptions', {'customer': ' 801 ', 'planId': 'month-1'}).status_code, 200)
+        # Someone who is not on Telegram: no link, nothing sent, the name shows on the order and in Subscriptions.
+        named = self.call('/subscriptions', {'customer': 'John from the gym', 'planId': 'month-3', 'reason': ''})
+        self.assertEqual(named.status_code, 200, named.json)
+        self.assertIn('nothing is sent in Telegram', named.json['message'])
+        self.assertEqual(self.call('/orders/' + named.json['orderId']).json['order']['customer'], 'John from the gym')
+        trial = self.call('/subscriptions', {'customer': 'Sarah (WhatsApp)', 'planId': 'trial'})
+        self.assertEqual(trial.status_code, 200, trial.json)
+        self.service.provision_pending()
+        detail = self.call('/orders/' + trial.json['orderId']).json
+        self.assertEqual((detail['order']['status'], detail['order']['kind'], detail['order']['customer']), ('fulfilled', 'trial', 'Sarah (WhatsApp)'))
+        self.assertTrue(detail['account']['username'])
+        listed = [s['customer'] for s in self.call('/subscriptions?q=gym').json['items']]
+        self.assertEqual(listed, ['John from the gym'])
+        with self.store.connection() as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM account_links WHERE order_id IN (?,?)', (named.json['orderId'], trial.json['orderId'])).fetchone()[0], 0)
 
     # ---- delete ----
     def test_deleting_a_membership_needs_confirmation_and_unlinks_the_customer(self):

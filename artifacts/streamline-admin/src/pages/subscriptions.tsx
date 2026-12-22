@@ -15,7 +15,7 @@ import { usePageMeta } from "@/lib/meta";
 
 /** Who the account belongs to: a Telegram customer for direct sales, the reseller's own note for resold accounts. */
 function customerName(s: AdminSubscription) {
-  if (s.source === "retail") return s.telegramUsername ? "@" + s.telegramUsername : s.telegramId ? "No username set" : "Website checkout";
+  if (s.source === "retail") return s.telegramUsername ? "@" + s.telegramUsername : s.telegramId ? "No username set" : s.customer || "Website checkout";
   return s.customerRef || "No customer note";
 }
 function resellerName(s: AdminSubscription) {

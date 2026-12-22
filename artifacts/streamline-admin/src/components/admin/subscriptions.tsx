@@ -185,11 +185,13 @@ export function AddSubscriptionDialog({ open, onClose, telegramId, onAdded }: { 
   const plans = card.data?.plans ?? [];
   const chosen = plans.find((p) => p.id === plan);
   const trial = plan === "trial";
-  const valid = /^[1-9][0-9]{0,15}$/.test(tid.trim()) && (trial || !!chosen) && reason.trim().length >= 3;
+  const who = tid.trim();
+  const byName = who.length > 0 && !/^[0-9]+$/.test(who) && !who.startsWith("@");
+  const valid = who.length >= 2 && (trial || !!chosen);
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!valid) return;
-    add.mutate({ data: { telegramId: Number(tid.trim()), planId: plan, reason: reason.trim() } }, {
+    add.mutate({ data: { customer: who, planId: plan, ...(reason.trim() ? { reason: reason.trim() } : {}) } }, {
       onSuccess: (r) => { toast({ title: trial ? "Trial added" : "Subscription added", description: r.message }); refresh(); onAdded?.(r); onClose(); },
     });
   };
@@ -199,13 +201,15 @@ export function AddSubscriptionDialog({ open, onClose, telegramId, onAdded }: { 
         <form onSubmit={submit}>
           <DialogHeader>
             <DialogTitle>Add a trial or subscription</DialogTitle>
-            <DialogDescription>Creates a new account for this Telegram user without payment. The bot sends them the login when it is ready.</DialogDescription>
+            <DialogDescription>Creates a new account without payment. Telegram customers get the login from the bot when it is ready.</DialogDescription>
           </DialogHeader>
           <div className="my-4 space-y-3 text-sm">
             <div>
-              <label className="text-xs font-medium text-muted-foreground" htmlFor="add-tid">Customer's Telegram ID</label>
-              <Input id="add-tid" value={tid} onChange={(e) => setTid(e.target.value.replace(/\D/g, ""))} inputMode="numeric" maxLength={16} placeholder="e.g. 6946255817" className="mt-1 h-9 font-mono" data-testid="input-add-telegram-id" />
-              <p className="mt-1 text-[11px] text-muted-foreground">The number, not the @username. They must have started the bot to receive the login.</p>
+              <label className="text-xs font-medium text-muted-foreground" htmlFor="add-tid">Customer</label>
+              <Input id="add-tid" value={tid} onChange={(e) => setTid(e.target.value)} maxLength={60} placeholder="Telegram ID, @username or a name" className="mt-1 h-9" data-testid="input-add-telegram-id" />
+              <p className="mt-1 text-[11px] text-muted-foreground">{byName
+                ? "Not a Telegram customer: nothing is sent to them. The login appears on the order for you to copy and pass on."
+                : "A Telegram ID or @username of someone who has started the bot gets the login in Telegram. Or type a name for a customer who is not on Telegram."}</p>
             </div>
             <div>
               <label className="text-xs font-medium text-muted-foreground" htmlFor="add-plan">Plan</label>
@@ -217,11 +221,11 @@ export function AddSubscriptionDialog({ open, onClose, telegramId, onAdded }: { 
               {card.isError && <p className="mt-1 text-xs text-destructive">{errorMessage(card.error)}</p>}
             </div>
             <div>
-              <label className="text-xs font-medium text-muted-foreground" htmlFor="add-reason">Reason (kept in the audit log)</label>
+              <label className="text-xs font-medium text-muted-foreground" htmlFor="add-reason">Reason (optional, kept in the audit log)</label>
               <Input id="add-reason" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} placeholder="e.g. Paid by bank transfer" className="mt-1 h-9" data-testid="input-add-reason" />
             </div>
             <p className="rounded-lg bg-muted/60 p-2.5 text-xs text-muted-foreground">{trial
-              ? "This creates a real trial line on the IPTV panel. Each Telegram user gets one free trial ever, so this uses theirs."
+              ? (byName ? "This creates a real trial line on the IPTV panel." : "This creates a real trial line on the IPTV panel. Each Telegram user gets one free trial ever, so this uses theirs.")
               : "This creates a real line on the IPTV panel and uses panel credit. It is not counted as revenue."}</p>
             {add.isError && <p className="text-xs text-destructive">{errorMessage(add.error)}</p>}
           </div>
