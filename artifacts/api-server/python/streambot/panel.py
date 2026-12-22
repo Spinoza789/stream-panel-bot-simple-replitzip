@@ -152,6 +152,26 @@ class PanelClient:
                 raise PanelError('Panel session expired')
         return response
 
+    def credit_balance(self):
+        """The credit balance the panel shows in its header ("Credits: 8155"), as a plain number string.
+
+        Read-only. The dashboard header is tried first; the creation form's own running balance is
+        the fallback. Anything ambiguous is an error rather than a guess.
+        """
+        for path in ('/dashboard', '/lines/create/0/line'):
+            soup = self._soup(self._read(path))
+            scripts = '\n'.join(s.get_text() for s in soup.find_all('script'))
+            for tag in soup.find_all(['script', 'style']): tag.decompose()
+            shown = {value.replace(',', '') for value in
+                     re.findall(r'\bCredits\s*:\s*([0-9][0-9,]*(?:\.[0-9]+)?)(?![0-9])', soup.get_text(' ', strip=True))}
+            if len(shown) == 1: return shown.pop()
+            field = soup.select_one('input[name="credits_left"]')
+            if not shown and field is not None and re.fullmatch(r'[0-9]+(?:\.[0-9]+)?', str(field.get('value') or '')):
+                return field['value']
+            running = set(re.findall(r'\b(?:var|let|const)\s+currentCredits\s*=\s*(\d+(?:\.\d+)?)\s*-\s*credits\b', scripts))
+            if not shown and len(running) == 1: return running.pop()
+        raise PanelError('Panel credit balance was not found on the page')
+
     def _create_form(self):
         response = self._read('/lines/create/0/line')
         soup = self._soup(response)
@@ -254,15 +274,24 @@ class PanelClient:
             raise PanelError('Multiple panel accounts have the same username')
         return matches[0] if matches else None
 
-    def _account_rows(self, username=''):
+    def _account_rows(self, username='', raw=False):
         try:
-            return self._list_accounts(username)
+            return self._list_accounts(username, raw)
         except PanelSessionExpired:
             # The DataTable POST found the session signed out; sign in again and list once more.
             self._login()
-            return self._list_accounts(username)
+            return self._list_accounts(username, raw)
 
-    def _list_accounts(self, username=''):
+    def line_rows(self):
+        """Every line with the panel's own record beside it, for the owner's read-only list.
+
+        Each account carries ``_row`` (the record exactly as the panel sent it) and ``_headings``
+        (the table's column titles mapped to the record's field names, when the page declares them
+        one-to-one). Nothing else in the bot asks for these, so delivery code never sees them.
+        """
+        return self._account_rows(raw=True)
+
+    def _list_accounts(self, username='', raw=False):
         response = self._read('/lines')
         soup = self._soup(response)
         endpoint, method, script = self._ajax(soup)
@@ -280,6 +309,13 @@ class PanelClient:
             column_specs.append((field.group(1), name.group(1) if name else '',
                                  not bool(re.search(r'[\"\']?searchable[\"\']?\s*:\s*false', block))))
         columns = [spec[0] for spec in column_specs]
+        headings = {}
+        if raw and columns:
+            for table in soup.find_all('table'):
+                titles = [th.get_text(' ', strip=True).lower() for th in table.select('thead th')]
+                if len(titles) == len(columns):
+                    headings = {title: field for title, field in zip(titles, columns) if title}
+                    break
         params = {'draw': 1, 'start': 0, 'length': 100,
                   'search[value]': username, 'search[regex]': 'false'}
         for index, (column, name, searchable) in enumerate(column_specs):
@@ -327,6 +363,7 @@ class PanelClient:
                 if fingerprint in fingerprints:
                     raise PanelError('Panel listing repeated a record')
                 fingerprints.add(fingerprint)
+                if raw: account = dict(account, _row=row, _headings=headings)
                 accounts.append(account)
             seen += len(rows)
             if seen == total:

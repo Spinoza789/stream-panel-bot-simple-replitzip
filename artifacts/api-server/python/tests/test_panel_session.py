@@ -120,5 +120,86 @@ class PanelSessionTests(unittest.TestCase):
         self.assertEqual(len(posts), 1)
 
 
+class PanelBalanceTests(unittest.TestCase):
+    """The owner's credit balance is read from the panel header, never guessed."""
+    def client(self, dashboard, form='<html><body>nothing</body></html>'):
+        session = Mock()
+        def request(method, url, **kwargs):
+            path = url.replace(BASE, '') or '/'
+            if path == '/' and method == 'GET': return page('/', LOGIN_PAGE)
+            if path == '/': return page('/', status=302, headers={'Location': '/dashboard'})
+            return page(path, dashboard if path == '/dashboard' else form)
+        session.request.side_effect = request
+        return PanelClient(BASE, 'owner', 'secret', session=session)
+
+    def test_header_balance_is_read(self):
+        html = '<nav><span class="badge">Credits: 8155</span><a>owner@example.invalid</a></nav><script>var x = "Credits: 1";</script>'
+        self.assertEqual(self.client(html).credit_balance(), '8155')
+        self.assertEqual(self.client('<b>Credits : 1,204.5</b>').credit_balance(), '1204.5')
+
+    def test_creation_form_is_the_fallback(self):
+        form = '<form><input name="credits_left" value="77"></form>'
+        self.assertEqual(self.client('<p>Welcome</p>', form).credit_balance(), '77')
+        script = '<script>var currentCredits = 912 - credits;</script>'
+        self.assertEqual(self.client('<p>Welcome</p>', script).credit_balance(), '912')
+
+    def test_unclear_page_is_an_error_not_a_guess(self):
+        with self.assertRaises(PanelError): self.client('<p>Welcome</p>').credit_balance()
+        with self.assertRaises(PanelError): self.client('<b>Credits: 5</b><b>Credits: 9</b>').credit_balance()
+
+    def test_service_keeps_the_last_figure_when_a_read_fails(self):
+        import tempfile
+        from pathlib import Path
+        from cryptography.fernet import Fernet
+        from streambot.config import load_config
+        from streambot.service import CheckoutService
+        from streambot.store import Store
+        temp = tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)
+        config = load_config(env={'APP_MODE': 'demo'})
+        config.update(mode='live', panel_username='owner@example.invalid', panel_base_url=BASE)
+        panel = Mock(); panel.credit_balance.return_value = '8155'
+        service = CheckoutService(config, Store(Path(temp.name) / 'db.sqlite3', Fernet.generate_key()), Mock(), panel)
+        self.assertEqual(service.panel_account(), dict(username='owner@example.invalid', url=BASE, credits='', checkedAt=0))
+        self.assertEqual(service.refresh_panel_balance(), '8155')
+        self.assertIsNone(service.refresh_panel_balance())  # not asked again for a few minutes
+        self.assertEqual(panel.credit_balance.call_count, 1)
+        panel.credit_balance.side_effect = PanelError('down')
+        self.assertIsNone(service.refresh_panel_balance(force=True))
+        shown = service.panel_account()
+        self.assertEqual((shown['credits'], shown['checkedAt'] > 0), ('8155', True))
+        config['mode'] = 'demo'
+        self.assertIsNone(service.refresh_panel_balance(force=True))
+        self.assertEqual(panel.credit_balance.call_count, 2)  # never read outside live mode
+
+
+class PanelLineRowsTests(unittest.TestCase):
+    """The owner's list keeps the panel's own record and column titles beside each line."""
+    LINES = ('<table><thead><tr><th>ID</th><th>Username</th><th>Password</th><th>Expire date</th><th>Notes</th><th>Ip</th></tr></thead></table>'
+             '<script>$("#t").DataTable({ajax: {url: "/lines/data", type: "POST"}, columns: ['
+             '{data: "id"}, {data: "username"}, {data: "password"}, {data: "exp_date"}, {data: "reseller_notes"}, {data: "user_ip"}]});</script>'
+             '<meta name="csrf-token" content="csrf">')
+
+    def client(self):
+        session = Mock()
+        rows = [dict(id=7, username='abc', password='pw', exp_date='21-12-2027 17:46', reseller_notes='hello', user_ip='203.0.113.9')]
+        def request(method, url, **kwargs):
+            path = url.replace(BASE, '') or '/'
+            if path == '/' and method == 'GET': return page('/', LOGIN_PAGE)
+            if path == '/': return page('/', status=302, headers={'Location': '/dashboard'})
+            if path == '/lines/data':
+                response = page(path, '{}'); response.json = lambda: dict(data=rows, recordsFiltered=1); return response
+            return page(path, self.LINES if path == '/lines' else '<p>ok</p>')
+        session.request.side_effect = request
+        return PanelClient(BASE, 'owner', 'secret', session=session)
+
+    def test_record_and_column_titles_are_attached_only_when_asked(self):
+        panel = self.client()
+        line = panel.line_rows()[0]
+        self.assertEqual((line['username'], line['panel_id'], line['_row']['reseller_notes']), ('abc', '7', 'hello'))
+        self.assertEqual((line['_headings']['notes'], line['_headings']['ip']), ('reseller_notes', 'user_ip'))
+        plain = panel.find_account('abc')  # delivery code sees exactly what it always did
+        self.assertNotIn('_row', plain); self.assertNotIn('_headings', plain)
+
+
 if __name__ == '__main__':
     unittest.main()

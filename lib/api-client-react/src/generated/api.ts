@@ -48,6 +48,7 @@ import type {
   ListAdminSubscriptionGroupsParams,
   ListAdminSubscriptionsParams,
   ListAdminTicketsParams,
+  ListPanelLinesParams,
   NotificationActionInput,
   NotificationCampaignList,
   NotificationConfirmation,
@@ -62,6 +63,9 @@ import type {
   OrderPlanResult,
   OrderResolveInput,
   OrderResolveResult,
+  PanelAccount,
+  PanelLinePage,
+  PanelLinesRefresh,
   PasswordAccount,
   PasswordAccountInput,
   PasswordAuthStatus,
@@ -3369,6 +3373,413 @@ export const useAllowAnotherTrial = <
 > => {
   return useMutation(getAllowAnotherTrialMutationOptions(options), queryClient);
 };
+
+export const getListPanelLinesUrl = (params?: ListPanelLinesParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : String(value));
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/admin/panel-lines?${stringifiedParams}`
+    : `/api/admin/panel-lines`;
+};
+
+export const listPanelLines = async (
+  params?: ListPanelLinesParams,
+  options?: Parameters<typeof customFetch>[1],
+): Promise<PanelLinePage> => {
+  return customFetch<PanelLinePage>(getListPanelLinesUrl(params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getListPanelLinesQueryKey = (params?: ListPanelLinesParams) => {
+  return [`/api/admin/panel-lines`, ...(params ? [params] : [])] as const;
+};
+
+export const getListPanelLinesQueryOptions = <
+  TData = Awaited<ReturnType<typeof listPanelLines>>,
+  TError = ErrorType<unknown>,
+>(
+  params?: ListPanelLinesParams,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof listPanelLines>>, TError, TData>
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getListPanelLinesQueryKey(params);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof listPanelLines>>> = ({
+    signal,
+  }) => listPanelLines(params, { signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof listPanelLines>>,
+    TError,
+    TData
+  > & { queryKey: DataTag<QueryKey, TData, TError> };
+};
+
+export type ListPanelLinesQueryResult = NonNullable<
+  Awaited<ReturnType<typeof listPanelLines>>
+>;
+export type ListPanelLinesQueryError = ErrorType<unknown>;
+
+export function useListPanelLines<
+  TData = Awaited<ReturnType<typeof listPanelLines>>,
+  TError = ErrorType<unknown>,
+>(
+  params: undefined | ListPanelLinesParams,
+  options: {
+    query: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof listPanelLines>>, TError, TData>
+    > &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listPanelLines>>,
+          TError,
+          Awaited<ReturnType<typeof listPanelLines>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & {
+  queryKey: DataTag<QueryKey, TData, TError>;
+};
+export function useListPanelLines<
+  TData = Awaited<ReturnType<typeof listPanelLines>>,
+  TError = ErrorType<unknown>,
+>(
+  params?: ListPanelLinesParams,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof listPanelLines>>, TError, TData>
+    > &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listPanelLines>>,
+          TError,
+          Awaited<ReturnType<typeof listPanelLines>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & {
+  queryKey: DataTag<QueryKey, TData, TError>;
+};
+export function useListPanelLines<
+  TData = Awaited<ReturnType<typeof listPanelLines>>,
+  TError = ErrorType<unknown>,
+>(
+  params?: ListPanelLinesParams,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof listPanelLines>>, TError, TData>
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & {
+  queryKey: DataTag<QueryKey, TData, TError>;
+};
+
+export function useListPanelLines<
+  TData = Awaited<ReturnType<typeof listPanelLines>>,
+  TError = ErrorType<unknown>,
+>(
+  params?: ListPanelLinesParams,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof listPanelLines>>, TError, TData>
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & {
+  queryKey: DataTag<QueryKey, TData, TError>;
+} {
+  const queryOptions = getListPanelLinesQueryOptions(params, options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<
+    TData,
+    TError
+  > & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export const getRefreshPanelLinesUrl = () => {
+  return `/api/admin/panel-lines/refresh`;
+};
+
+export const refreshPanelLines = async (
+  recoveryPreviewInput: RecoveryPreviewInput,
+  options?: Parameters<typeof customFetch>[1],
+): Promise<PanelLinesRefresh> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<
+      string | readonly string[] | undefined
+    >(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return customFetch<PanelLinesRefresh>(getRefreshPanelLinesUrl(), {
+    ...options,
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...getHeaders(options?.headers),
+    },
+    body: JSON.stringify(recoveryPreviewInput),
+  });
+};
+
+export const getRefreshPanelLinesMutationKey = () =>
+  ["refreshPanelLines"] as const;
+
+export const getRefreshPanelLinesMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof refreshPanelLines>>,
+    TError,
+    RefreshPanelLinesMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof refreshPanelLines>>,
+  TError,
+  RefreshPanelLinesMutationVariables,
+  TContext
+> => {
+  const mutationKey = getRefreshPanelLinesMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof refreshPanelLines>>,
+    RefreshPanelLinesMutationVariables
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return refreshPanelLines(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type RefreshPanelLinesMutationResult = NonNullable<
+  Awaited<ReturnType<typeof refreshPanelLines>>
+>;
+export type RefreshPanelLinesMutationBody = BodyType<RecoveryPreviewInput>;
+export type RefreshPanelLinesMutationError = ErrorType<unknown>;
+export type RefreshPanelLinesMutationVariables = {
+  data: BodyType<RecoveryPreviewInput>;
+};
+
+export const useRefreshPanelLines = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof refreshPanelLines>>,
+      TError,
+      RefreshPanelLinesMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof refreshPanelLines>>,
+  TError,
+  RefreshPanelLinesMutationVariables,
+  TContext
+> => {
+  return useMutation(getRefreshPanelLinesMutationOptions(options), queryClient);
+};
+
+export const getGetPanelAccountUrl = () => {
+  return `/api/admin/panel-account`;
+};
+
+export const getPanelAccount = async (
+  options?: Parameters<typeof customFetch>[1],
+): Promise<PanelAccount> => {
+  return customFetch<PanelAccount>(getGetPanelAccountUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetPanelAccountQueryKey = () => {
+  return [`/api/admin/panel-account`] as const;
+};
+
+export const getGetPanelAccountQueryOptions = <
+  TData = Awaited<ReturnType<typeof getPanelAccount>>,
+  TError = ErrorType<unknown>,
+>(options?: {
+  query?: Partial<
+    UseQueryOptions<Awaited<ReturnType<typeof getPanelAccount>>, TError, TData>
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getGetPanelAccountQueryKey();
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof getPanelAccount>>> = ({
+    signal,
+  }) => getPanelAccount({ signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof getPanelAccount>>,
+    TError,
+    TData
+  > & { queryKey: DataTag<QueryKey, TData, TError> };
+};
+
+export type GetPanelAccountQueryResult = NonNullable<
+  Awaited<ReturnType<typeof getPanelAccount>>
+>;
+export type GetPanelAccountQueryError = ErrorType<unknown>;
+
+export function useGetPanelAccount<
+  TData = Awaited<ReturnType<typeof getPanelAccount>>,
+  TError = ErrorType<unknown>,
+>(
+  options: {
+    query: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof getPanelAccount>>,
+        TError,
+        TData
+      >
+    > &
+      Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getPanelAccount>>,
+          TError,
+          Awaited<ReturnType<typeof getPanelAccount>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+  queryClient?: QueryClient,
+): DefinedUseQueryResult<TData, TError> & {
+  queryKey: DataTag<QueryKey, TData, TError>;
+};
+export function useGetPanelAccount<
+  TData = Awaited<ReturnType<typeof getPanelAccount>>,
+  TError = ErrorType<unknown>,
+>(
+  options?: {
+    query?: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof getPanelAccount>>,
+        TError,
+        TData
+      >
+    > &
+      Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getPanelAccount>>,
+          TError,
+          Awaited<ReturnType<typeof getPanelAccount>>
+        >,
+        "initialData"
+      >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & {
+  queryKey: DataTag<QueryKey, TData, TError>;
+};
+export function useGetPanelAccount<
+  TData = Awaited<ReturnType<typeof getPanelAccount>>,
+  TError = ErrorType<unknown>,
+>(
+  options?: {
+    query?: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof getPanelAccount>>,
+        TError,
+        TData
+      >
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & {
+  queryKey: DataTag<QueryKey, TData, TError>;
+};
+
+export function useGetPanelAccount<
+  TData = Awaited<ReturnType<typeof getPanelAccount>>,
+  TError = ErrorType<unknown>,
+>(
+  options?: {
+    query?: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof getPanelAccount>>,
+        TError,
+        TData
+      >
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+  queryClient?: QueryClient,
+): UseQueryResult<TData, TError> & {
+  queryKey: DataTag<QueryKey, TData, TError>;
+} {
+  const queryOptions = getGetPanelAccountQueryOptions(options);
+
+  const query = useQuery(queryOptions, queryClient) as UseQueryResult<
+    TData,
+    TError
+  > & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
 
 export const getGetTelegramAdminUrl = () => {
   return `/api/admin/telegram-admin`;

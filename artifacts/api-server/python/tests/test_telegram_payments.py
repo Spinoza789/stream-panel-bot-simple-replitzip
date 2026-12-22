@@ -575,7 +575,7 @@ class TelegramPaymentTests(unittest.TestCase):
         # A quote nobody paid: say so plainly.
         idle = self.create(uid=77)
         with self.store.connection() as db:
-            db.execute('UPDATE orders SET created_at=created_at-7200,expires_at=expires_at-7200 WHERE id=?', (idle['id'],))
+            db.execute('UPDATE orders SET created_at=created_at-?,expires_at=expires_at-? WHERE id=?', (self.config['quote_minutes'] * 60 + 600,) * 2 + (idle['id'],))
         states, steps, kinds = self.flow(idle['id'])
         self.assertEqual((states[1], steps[1]['label'], kinds[-1]), (('txid', 'problem'), 'No TXID provided', 'expired'))
         trial = self.service.create_trial(55)

@@ -1013,6 +1013,84 @@ export interface PaymentConfirmResult {
   receivedUnits: string;
 }
 
+export type PanelLineState =
+  (typeof PanelLineState)[keyof typeof PanelLineState];
+
+export const PanelLineState = {
+  active: "active",
+  expiring: "expiring",
+  expired: "expired",
+  disabled: "disabled",
+} as const;
+
+/**
+ * Where the platform delivered this line; empty when it was made on the panel by hand
+ */
+export type PanelLineSource =
+  (typeof PanelLineSource)[keyof typeof PanelLineSource];
+
+export const PanelLineSource = {
+  order: "order",
+  trial: "trial",
+  reseller: "reseller",
+  "": "",
+} as const;
+
+export interface PanelLine {
+  notes: string;
+  speed: string;
+  /** What the line is watching now */
+  stream: string;
+  ip: string;
+  isp: string;
+  id: string;
+  username: string;
+  password: string;
+  /** Unix time */
+  expiresAt: number;
+  connections: number;
+  watching: number;
+  enabled: boolean;
+  state: PanelLineState;
+  /** Where the platform delivered this line; empty when it was made on the panel by hand */
+  source: PanelLineSource;
+  orderId: string;
+}
+
+export interface PanelLineCounts {
+  all: number;
+  active: number;
+  expiring: number;
+  expired: number;
+  disabled: number;
+  unlinked: number;
+}
+
+export interface PanelLinePage {
+  lines: PanelLine[];
+  total: number;
+  page: number;
+  pages: number;
+  counts: PanelLineCounts;
+  checkedAt: number;
+  refreshing: boolean;
+  panelUrl: string;
+  live: boolean;
+}
+
+export interface PanelLinesRefresh {
+  requested: boolean;
+}
+
+export interface PanelAccount {
+  username: string;
+  url: string;
+  /** Empty until the balance has been read once */
+  credits: string;
+  /** Unix time the balance was last read */
+  checkedAt: number;
+}
+
 export interface OrderPlanInput {
   /**
    * @minLength 1
@@ -1148,6 +1226,29 @@ export type ListAdminOrdersParams = {
    */
   page?: number;
 };
+
+export type ListPanelLinesParams = {
+  /**
+   * @maxLength 80
+   */
+  q?: string;
+  filter?: ListPanelLinesFilter;
+  /**
+   * @minimum 1
+   */
+  page?: number;
+};
+
+export type ListPanelLinesFilter =
+  (typeof ListPanelLinesFilter)[keyof typeof ListPanelLinesFilter];
+
+export const ListPanelLinesFilter = {
+  active: "active",
+  expiring: "expiring",
+  expired: "expired",
+  disabled: "disabled",
+  unlinked: "unlinked",
+} as const;
 
 export type ListAdminResellersParams = {
   /**

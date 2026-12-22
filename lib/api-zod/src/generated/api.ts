@@ -730,6 +730,76 @@ export const AllowAnotherTrialResponse = zod.object({
   message: zod.string(),
 });
 
+export const listPanelLinesQueryQMax = 80;
+
+export const listPanelLinesQueryPageDefault = 1;
+
+export const ListPanelLinesQueryParams = zod.object({
+  q: zod.coerce.string().max(listPanelLinesQueryQMax).optional(),
+  filter: zod
+    .enum(["active", "expiring", "expired", "disabled", "unlinked"])
+    .optional(),
+  page: zod.coerce
+    .number()
+    .int()
+    .min(1)
+    .default(listPanelLinesQueryPageDefault),
+});
+
+export const ListPanelLinesResponse = zod.object({
+  lines: zod.array(
+    zod.object({
+      notes: zod.string(),
+      speed: zod.string(),
+      stream: zod.string().describe("What the line is watching now"),
+      ip: zod.string(),
+      isp: zod.string(),
+      id: zod.string(),
+      username: zod.string(),
+      password: zod.string(),
+      expiresAt: zod.number().int().describe("Unix time"),
+      connections: zod.number().int(),
+      watching: zod.number().int(),
+      enabled: zod.boolean(),
+      state: zod.enum(["active", "expiring", "expired", "disabled"]),
+      source: zod
+        .enum(["order", "trial", "reseller", ""])
+        .describe(
+          "Where the platform delivered this line; empty when it was made on the panel by hand",
+        ),
+      orderId: zod.string(),
+    }),
+  ),
+  total: zod.number().int(),
+  page: zod.number().int(),
+  pages: zod.number().int(),
+  counts: zod.object({
+    all: zod.number().int(),
+    active: zod.number().int(),
+    expiring: zod.number().int(),
+    expired: zod.number().int(),
+    disabled: zod.number().int(),
+    unlinked: zod.number().int(),
+  }),
+  checkedAt: zod.number().int(),
+  refreshing: zod.boolean(),
+  panelUrl: zod.string(),
+  live: zod.boolean(),
+});
+
+export const RefreshPanelLinesBody = zod.object({});
+
+export const RefreshPanelLinesResponse = zod.object({
+  requested: zod.boolean(),
+});
+
+export const GetPanelAccountResponse = zod.object({
+  username: zod.string(),
+  url: zod.string(),
+  credits: zod.string().describe("Empty until the balance has been read once"),
+  checkedAt: zod.number().int().describe("Unix time the balance was last read"),
+});
+
 export const GetTelegramAdminResponse = zod.object({
   telegramId: zod.string().describe("Empty when no admin is set"),
   username: zod.string(),

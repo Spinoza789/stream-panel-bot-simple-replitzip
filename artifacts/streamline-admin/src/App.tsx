@@ -12,6 +12,7 @@ import OrderDetailPage from '@/pages/order-detail';
 import SettingsPage from '@/pages/settings';
 import ResellersPage from '@/pages/resellers';
 import SubscriptionsPage, { TrialsPage } from '@/pages/subscriptions';
+import PanelLinesPage from '@/pages/panel-lines';
 import ResellerDetailPage from '@/pages/reseller-detail';
 import LogsPage from '@/pages/logs';
 import Customers from '@/pages/customers';
@@ -74,6 +75,7 @@ function Routes() {
         <Route path="/orders/:id"><Protected><OrderDetailPage /></Protected></Route>
         <Route path="/trials"><Protected><TrialsPage /></Protected></Route>
         <Route path="/subscriptions"><Protected><SubscriptionsPage /></Protected></Route>
+        <Route path="/panel-lines"><Protected><PanelLinesPage /></Protected></Route>
         <Route path="/resellers"><Protected><ResellersPage /></Protected></Route>
         <Route path="/resellers/:id"><Protected><ResellerDetailPage /></Protected></Route>
         <Route path="/customers"><Protected><Customers /></Protected></Route>

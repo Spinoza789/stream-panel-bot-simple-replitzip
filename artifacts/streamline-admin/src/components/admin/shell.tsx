@@ -1,8 +1,8 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import { useAuth, displayName } from "@/lib/auth";
-import { useGetAdminOverview, getGetAdminOverviewQueryKey } from "@workspace/api-client-react";
-import { Activity, Contact, BarChart3, Home, Hourglass, LifeBuoy, LogOut, Megaphone, Menu, Moon, Package, ScrollText, Search, Settings2, Sun, Tv, Users, X } from "lucide-react";
+import { useGetAdminOverview, getGetAdminOverviewQueryKey, useGetPanelAccount, getGetPanelAccountQueryKey } from "@workspace/api-client-react";
+import { Activity, Contact, BarChart3, Home, Hourglass, LifeBuoy, LogOut, Megaphone, Menu, Moon, Package, ScrollText, Search, Server, Settings2, Sun, Tv, Users, X } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "@/lib/utils";
 import { prefetchLikelyScreens, prefetchScreen } from "@/lib/prefetch";
@@ -59,6 +59,7 @@ function Frame({ children }: { children: ReactNode }) {
           />
         </form>
         <div className="ml-auto flex shrink-0 items-center gap-2">
+          <PanelCredits />
           <button onClick={() => setDark(!dark)} className="rounded-md p-1.5 text-[#b5b5b5] transition-colors hover:bg-white/10 hover:text-white" title={dark ? "Switch to light" : "Switch to dark"} aria-label="Toggle dark mode" data-testid="button-theme">
             {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
           </button>
@@ -122,6 +123,7 @@ function Nav({ onNavigate }: { onNavigate: () => void }) {
     { href: "/orders", label: "Orders", icon: Package, count: ov.data?.review, hot: true },
     { href: "/trials", label: "Trials", icon: Hourglass, count: undefined, hot: false },
     { href: "/subscriptions", label: "Subscriptions", icon: Tv, count: undefined, hot: false },
+    { href: "/panel-lines", label: "Panel lines", icon: Server, count: undefined, hot: false },
     { href: "/resellers", label: "Resellers", icon: Users, count: ov.data?.activeResellers, hot: false },
     { href: "/tickets", label: "Tickets", icon: LifeBuoy, count: ov.data?.openTickets, hot: true },
     { href: "/notifications", label: "Notifications", icon: Megaphone, count: undefined, hot: false },
@@ -160,5 +162,24 @@ function Nav({ onNavigate }: { onNavigate: () => void }) {
       })}
       <p className="mt-6 px-2.5 pb-1 text-[11px] lg:mt-auto leading-snug text-muted-foreground">Live from the checkout database. Refreshes every 30 seconds and when you return to this tab.</p>
     </nav>
+  );
+}
+
+/** The owner's own balance on the upstream panel. Only this owner dashboard shows it; resellers and customers never do. */
+function PanelCredits() {
+  const ready = useAdminReady();
+  const q = useGetPanelAccount({ query: { enabled: ready, queryKey: getGetPanelAccountQueryKey(), refetchInterval: 60_000, staleTime: 30_000 } });
+  const p = q.data;
+  if (!p || !p.url) return null;
+  const stale = p.checkedAt > 0 && Date.now() / 1000 - p.checkedAt > 1800;
+  const when = p.checkedAt ? "Balance read " + new Date(p.checkedAt * 1000).toLocaleString() : "Balance not read yet";
+  return (
+    <a href={p.url} target="_blank" rel="noopener noreferrer" title={when + ". Opens the panel."} data-testid="link-panel-credits"
+      className="flex min-w-0 items-center gap-2 rounded-md px-1.5 py-1 transition-colors hover:bg-white/10">
+      <span className={cn("shrink-0 rounded px-2 py-0.5 text-xs font-semibold", stale ? "bg-[#4a4a4a] text-[#e3e3e3]" : "bg-[#f0a03c] text-[#1a1a1a]")}>
+        Credits: {p.credits || "—"}
+      </span>
+      {p.username && <span className="hidden max-w-[14rem] truncate text-xs text-[#b5b5b5] xl:inline">{p.username}</span>}
+    </a>
   );
 }

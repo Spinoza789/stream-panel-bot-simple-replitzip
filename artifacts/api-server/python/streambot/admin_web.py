@@ -579,6 +579,26 @@ def register_admin(app, service):
                     source='dashboard' if saved else 'environment' if uid else 'none',
                     botRunning=getattr(service.tickets.telegram, 'bot', None) is not None)
 
+    from .panel_lines import PanelLines
+    panel_lines = PanelLines(service)
+
+    @routes.get('/panel-lines')
+    def list_panel_lines():
+        try: page = int(request.args.get('page', '1'))
+        except ValueError: raise CheckoutError('Invalid filter.') from None
+        return jsonify(panel_lines.view(request.admin_actor, request.args.get('q', ''), request.args.get('filter', ''), page))
+
+    @routes.post('/panel-lines/refresh')
+    def refresh_panel_lines():
+        if request.get_json(silent=True) != {}: raise CheckoutError('Invalid request.')
+        panel_lines.ask(request.admin_actor)
+        return jsonify(requested=True)
+
+    @routes.get('/panel-account')
+    def panel_account():
+        # Owner's dashboard only: this router is reachable solely through the owner-authenticated gateway.
+        return jsonify(service.panel_account())
+
     @routes.get('/telegram-admin')
     def get_telegram_admin():
         return jsonify(telegram_admin())

@@ -4,7 +4,7 @@
   "support": "Message @InterRamit for account help and support.",
   "trial_package_id": "275",
   "trial_daily_limit": 20,
-  "quote_minutes": 60,
+  "quote_minutes": 1440,
   "payment_tolerance_usd": {"under": "1", "over": "5"},
   "panel_base_url": "https://pppnc-xi7y162dn7.mobazzz.com",
   "assets": {

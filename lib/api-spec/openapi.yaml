@@ -341,6 +341,42 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/TrialGrantResult" }
+  /admin/panel-lines:
+    get:
+      operationId: listPanelLines
+      parameters:
+        - { name: q, in: query, schema: { type: string, maxLength: 80 } }
+        - { name: filter, in: query, schema: { type: string, enum: [active, expiring, expired, disabled, unlinked] } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+      responses:
+        "200":
+          description: Every line on the owner's upstream panel, from the copy the worker last read
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PanelLinePage" }
+  /admin/panel-lines/refresh:
+    post:
+      operationId: refreshPanelLines
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RecoveryPreviewInput" }
+      responses:
+        "200":
+          description: The worker was asked to read the list from the panel again
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PanelLinesRefresh" }
+  /admin/panel-account:
+    get:
+      operationId: getPanelAccount
+      responses:
+        "200":
+          description: The owner's own login on the upstream panel and its last known credit balance
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PanelAccount" }
   /admin/telegram-admin:
     get:
       operationId: getTelegramAdmin
@@ -1423,6 +1459,61 @@ components:
         received: { type: string, description: Amount received with its coin symbol }
         message: { type: string }
         receivedUnits: { type: string }
+    PanelLine:
+      type: object
+      required: [id, username, password, expiresAt, connections, watching, enabled, state, source, orderId, notes, speed, stream, ip, isp]
+      properties:
+        notes: { type: string }
+        speed: { type: string }
+        stream: { type: string, description: What the line is watching now, as the panel reports it }
+        ip: { type: string }
+        isp: { type: string }
+        id: { type: string }
+        username: { type: string }
+        password: { type: string }
+        expiresAt: { type: integer, description: Unix time, 0 when the panel gave no readable date }
+        connections: { type: integer }
+        watching: { type: integer }
+        enabled: { type: boolean }
+        state: { type: string, enum: [active, expiring, expired, disabled] }
+        source: { type: string, enum: [order, trial, reseller, ""], description: Where the platform delivered this line; empty when it was made on the panel by hand }
+        orderId: { type: string }
+    PanelLineCounts:
+      type: object
+      required: [all, active, expiring, expired, disabled, unlinked]
+      properties:
+        all: { type: integer }
+        active: { type: integer }
+        expiring: { type: integer }
+        expired: { type: integer }
+        disabled: { type: integer }
+        unlinked: { type: integer }
+    PanelLinePage:
+      type: object
+      required: [lines, total, page, pages, counts, checkedAt, refreshing, panelUrl, live]
+      properties:
+        lines: { type: array, items: { $ref: "#/components/schemas/PanelLine" } }
+        total: { type: integer }
+        page: { type: integer }
+        pages: { type: integer }
+        counts: { $ref: "#/components/schemas/PanelLineCounts" }
+        checkedAt: { type: integer }
+        refreshing: { type: boolean }
+        panelUrl: { type: string }
+        live: { type: boolean }
+    PanelLinesRefresh:
+      type: object
+      required: [requested]
+      properties:
+        requested: { type: boolean }
+    PanelAccount:
+      type: object
+      required: [username, url, credits, checkedAt]
+      properties:
+        username: { type: string }
+        url: { type: string }
+        credits: { type: string, description: Empty until the balance has been read once }
+        checkedAt: { type: integer, description: Unix time the balance was last read, 0 if never }
     OrderPlanOption:
       type: object
       required: [planId, label, months, connections, amount, current]

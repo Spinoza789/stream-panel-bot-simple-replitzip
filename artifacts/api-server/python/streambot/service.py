@@ -308,6 +308,37 @@ class CheckoutService:
             self.store.update_pending_verification(order['id'],order['txid'],message='The blockchain provider is temporarily unavailable. We will retry automatically.')
         finally: self.store.update_pending_verification(order['id'],order['txid'],last_check=int(time.time()))
 
+    PANEL_BALANCE='panel_balance'
+    PANEL_BALANCE_EVERY=300
+
+    def refresh_panel_balance(self,force=False):
+        """Read the owner's credit balance from the panel now and then, for the dashboard header.
+
+        Runs in the account worker so the dashboard itself never waits on the panel. A failed read
+        keeps the last known figure; it never stops order processing.
+        """
+        import json
+        read=getattr(self.panel,'credit_balance',None)
+        if self.config.get('mode')!='live' or not callable(read):return None
+        if not force and time.time()-getattr(self,'_panel_balance_tried',0)<self.PANEL_BALANCE_EVERY:return None
+        self._panel_balance_tried=time.time()
+        try:
+            with panel_lock(self.panel):credits=read()
+            if not isinstance(credits,str) or not credits.replace('.','',1).isdigit():raise PanelError('Unusable balance')
+            self.store.metadata(self.PANEL_BALANCE,json.dumps(dict(credits=credits,at=int(time.time()))))
+            return credits
+        except Exception as exc:
+            log.warning('Panel credit balance could not be read (%s).',type(exc).__name__)
+            return None
+
+    def panel_account(self):
+        """What the owner sees in the dashboard header: panel login name, link and last known credits."""
+        import json
+        try:saved=json.loads(self.store.metadata(self.PANEL_BALANCE) or '{}')
+        except ValueError:saved={}
+        return dict(username=str(self.config.get('panel_username') or ''),url=str(self.config.get('panel_base_url') or ''),
+                    credits=str(saved.get('credits') or ''),checkedAt=int(saved.get('at') or 0))
+
     ADMIN_KEY='support_admin_override'
 
     def load_admin(self):
