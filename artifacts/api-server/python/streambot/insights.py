@@ -349,7 +349,7 @@ def statement(store, uid, month):
             (rid, int(start.timestamp()), int(end.timestamp())),
         ).fetchone()
         packs = db.execute(
-            """SELECT COALESCE(SUM(amount_pence),0),COALESCE(SUM(credits),0) FROM rs_purchases
+            """SELECT COALESCE(SUM(amount_pence),0) AS spend,COALESCE(SUM(credits),0) AS bought FROM rs_purchases
             WHERE reseller_id=? AND status='granted' AND updated_at>=? AND updated_at<?""",
             (rid, int(start.timestamp()), int(end.timestamp())),
         ).fetchone()

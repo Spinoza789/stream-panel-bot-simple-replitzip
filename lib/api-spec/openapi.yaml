@@ -351,7 +351,7 @@ paths:
         - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
       responses:
         "200":
-          description: The platform's own lines on the owner's upstream panel, from the copy the worker last read
+          description: The site's own subscriptions and trials with what the panel last reported for each
           content:
             application/json:
               schema: { $ref: "#/components/schemas/PanelLinePage" }
@@ -1463,8 +1463,12 @@ components:
         receivedUnits: { type: string }
     PanelLine:
       type: object
-      required: [id, username, password, expiresAt, connections, watching, enabled, state, source, orderId, notes, speed, stream, ip, isp, kind]
+      required: [id, username, password, expiresAt, connections, watching, enabled, state, source, orderId, notes, speed, stream, ip, isp, kind, ref, customer, onPanel, createdAt]
       properties:
+        ref: { type: string, description: Stable key for the row }
+        customer: { type: string }
+        onPanel: { type: boolean, description: Whether the last panel read contained this login }
+        createdAt: { type: integer }
         kind: { type: string, enum: [trial, paid] }
         notes: { type: string }
         speed: { type: string }

@@ -587,6 +587,14 @@ class SQLiteTests(Scenarios,unittest.TestCase):
         self.assertEqual(len(self.o.records(42,'trials')),1)
         self.assertEqual(len(self.o.records(42,'all')),4)
 
+    def test_monthly_statement_adds_up_the_months_credits(self):
+        import time
+        from streambot.insights import statement
+        self.fund(40);self.f.adjust(9001,42,-15,'Correction','fix-42')
+        result=statement(self.store,42,time.strftime('%Y-%m',time.gmtime()))
+        self.assertEqual((result['opening'],result['closing'],len(result['items'])),(0,25,2))
+        self.assertEqual((result['sales'],result['used'],result['spend'],result['bought']),(0,0,0,0))
+
 
 @unittest.skipUnless(os.getenv('STREAMBOT_TEST_POSTGRES')=='true' and not os.getenv('REPLIT_DEPLOYMENT'),'Development PostgreSQL opt-in only')
 class PostgreSQLTests(Scenarios,unittest.TestCase):

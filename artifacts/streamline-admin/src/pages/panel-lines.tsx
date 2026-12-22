@@ -55,7 +55,7 @@ function CopyLine({ line }: { line: PanelLine }) {
     }
   };
   return (
-    <button onClick={copy} title="Copy username, password, connections and expiry date" aria-label="Copy account details" data-testid={`button-copy-line-${line.id}`}
+    <button onClick={copy} title="Copy username, password, connections and expiry date" aria-label="Copy account details" data-testid={`button-copy-line-${line.ref}`}
       className="grid h-8 w-8 place-items-center rounded-md bg-primary text-primary-foreground transition-opacity hover:opacity-90">
       {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
     </button>
@@ -88,7 +88,7 @@ export default function PanelLinesPage() {
     <AdminShell>
       <PageHeader
         title="Panel lines"
-        description={d ? (d.checkedAt ? <>Subscriptions and trials sold through this site, as they stand on the panel. Read {relativeTime(d.checkedAt)}.{d.counts.unlinked > 0 && <> {d.counts.unlinked} other {d.counts.unlinked === 1 ? "line" : "lines"} on the same panel login {d.counts.unlinked === 1 ? "is" : "are"} not shown.</>}</> : d.live ? "Waiting for the first read from the panel. This takes up to a minute after the site starts." : "The panel is only read when the site is running live.") : "Subscriptions and trials sold through this site, as they stand on the panel."}
+        description={d ? (d.checkedAt ? <>Every subscription and trial sold through this site, from this site's own records. Watching, speed, notes and IP were read from the panel {relativeTime(d.checkedAt)}.</> : "Every subscription and trial sold through this site, from this site's own records.") : "Subscriptions and trials sold through this site, from this site's own records."}
         actions={
           <div className="flex gap-2">
             {d?.panelUrl && <Button variant="outline" asChild><a href={d.panelUrl + "/lines"} target="_blank" rel="noopener noreferrer" data-testid="link-open-panel"><ExternalLink className="mr-1.5 h-4 w-4" /> Open panel</a></Button>}
@@ -103,7 +103,7 @@ export default function PanelLinesPage() {
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           <div>
             <p className="font-semibold">The panel could not be read {d.problemAt ? relativeTime(d.problemAt) : "last time"}</p>
-            <p>{d.problem}. {d.checkedAt ? "The list below is the last one that was read." : "Nothing has been read yet."} It is tried again every 10 minutes, or press Refresh.</p>
+            <p>{d.problem}. {d.checkedAt ? "Live details below are from the last successful read." : "Your subscriptions are still listed below, without live details."} It is tried again every 10 minutes, or press Refresh.</p>
           </div>
         </div>
       )}
@@ -133,7 +133,7 @@ export default function PanelLinesPage() {
         {list.isError ? (
           <div className="p-4"><ErrorState message={errorMessage(list.error)} onRetry={() => list.refetch()} /></div>
         ) : d && d.lines.length === 0 ? (
-          <div className="p-6"><EmptyState icon={<Server className="h-5 w-5" />} title={d.checkedAt ? (d.counts.all ? "No lines match" : "No lines from this site on the panel") : "Nothing read from the panel yet"}>{d.checkedAt ? (d.counts.all ? "Try a different search or filter." : "Lines appear here once an order or trial has been delivered.") : d.live ? "The list appears here after the first read. Press Refresh to ask for it now." : "Publish the site in live mode to read the panel."}</EmptyState></div>
+          <div className="p-6"><EmptyState icon={<Server className="h-5 w-5" />} title={d.counts.all ? "No lines match" : "No subscriptions or trials yet"}>{d.counts.all ? "Try a different search or filter." : "They appear here as soon as an order or trial has been delivered."}</EmptyState></div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[1180px] text-sm">
@@ -148,7 +148,7 @@ export default function PanelLinesPage() {
                   <th className="px-3 py-2.5 font-medium">Con</th>
                   <th className="px-3 py-2.5 font-medium">Watching</th>
                   <th className="px-3 py-2.5 font-medium">Ip</th>
-                  <th className="px-3 py-2.5 font-medium">From</th>
+                  <th className="px-3 py-2.5 font-medium">Customer</th>
                   <th className="px-3 py-2.5 font-medium">Actions</th>
                 </tr>
               </thead>
@@ -160,8 +160,8 @@ export default function PanelLinesPage() {
                   const exp = line.expiresAt ? expiryText(line.expiresAt) : null;
                   const left = line.expiresAt ? daysLeft(line.expiresAt) : 0;
                   return (
-                    <tr key={line.id} data-testid={`row-line-${line.id}`} className="border-b border-border align-top last:border-0">
-                      <td className="px-4 py-3 font-mono text-xs text-muted-foreground">{line.id}</td>
+                    <tr key={line.ref} data-testid={`row-line-${line.ref}`} className="border-b border-border align-top last:border-0">
+                      <td className="px-4 py-3 font-mono text-xs text-muted-foreground">{line.id || "—"}</td>
                       <td className="px-3 py-3">
                         <div className="flex items-center gap-2">
                           <span className={cn("h-2.5 w-2.5 shrink-0 rounded-full", line.watching > 0 ? "bg-[#2fa66a]" : "bg-[#e5484d]")} title={line.watching > 0 ? "Watching now" : "Not watching"} />
@@ -171,6 +171,7 @@ export default function PanelLinesPage() {
                           {line.isp && <span className="rounded-full bg-[#2f9e9e] px-2 py-0.5 text-[11px] font-semibold text-white">ISP: {line.isp}</span>}
                           {line.kind === "trial" && <span className="rounded-full border border-border px-2 py-0.5 text-[11px] font-semibold text-muted-foreground">TRIAL</span>}
                           <StateBadge line={line} />
+                          {!line.onPanel && d.checkedAt > 0 && <span className="rounded-full border border-[#e8b86b] bg-[#fff5e4] px-2 py-0.5 text-[11px] font-semibold text-[#5e4200]" title="The last panel read did not contain this login">NOT ON PANEL</span>}
                         </div>
                       </td>
                       <td className="px-3 py-3">{line.password ? <CopyId value={line.password} label="Password" /> : "—"}</td>
@@ -188,7 +189,7 @@ export default function PanelLinesPage() {
                       <td className="px-3 py-3 num">{line.watching}/{line.connections || "—"}</td>
                       <td className="max-w-[180px] px-3 py-3 text-xs"><span className="line-clamp-2 break-words" title={line.stream}>{line.stream || "—"}</span></td>
                       <td className="px-3 py-3 font-mono text-xs">{line.ip || "—"}</td>
-                      <td className="px-3 py-3"><Source line={line} /></td>
+                      <td className="max-w-[200px] px-3 py-3"><div className="truncate text-xs font-medium" title={line.customer}>{line.customer || "—"}</div><Source line={line} /></td>
                       <td className="px-3 py-3">
                         <div className="flex gap-1.5">
                           <CopyLine line={line} />

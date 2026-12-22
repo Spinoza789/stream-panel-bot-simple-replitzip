@@ -325,7 +325,7 @@ class TelegramBot:
                                             'text':'Please wait a minute before trying again.'})
             return
         action=query.get('data','')
-        allowed={'menu','menu:plans','menu:trial','menu:retrytrial','menu:status','menu:account','menu:link','menu:more',
+        allowed={'menu','menu:plans','menu:trial','menu:retrytrial','menu:newtrial','menu:status','menu:account','menu:link','menu:more',
                  'menu:contact','menu:about','menu:privacy','menu:login','menu:watch','menu:faq'}
         if not isinstance(action,str) or (action not in allowed and not action.startswith(('plan:','pay:','rs:','nt:','tr:','pa:','tk:','menu:watch:','menu:faq:'))):
             self.answer_callback({'callback_query_id':callback_id,
@@ -352,7 +352,7 @@ class TelegramBot:
             if action=='menu:contact':
                 self.tickets.menu(uid);return
             member=self.service.resellers.member(uid)
-            if member and member['status']=='suspended' and action.startswith(('pay:','plan:','menu:trial','menu:retrytrial')):
+            if member and member['status']=='suspended' and action.startswith(('pay:','plan:','menu:trial','menu:retrytrial','menu:newtrial')):
                 raise CheckoutError('Your reseller account is suspended. Contact support for help.')
             if action.startswith('pay:'):
                 self.checkout.handle_callback(uid,action,callback_id)

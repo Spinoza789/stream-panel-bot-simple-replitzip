@@ -752,6 +752,12 @@ export const ListPanelLinesResponse = zod.object({
   problemAt: zod.number().int(),
   lines: zod.array(
     zod.object({
+      ref: zod.string().describe("Stable key for the row"),
+      customer: zod.string(),
+      onPanel: zod
+        .boolean()
+        .describe("Whether the last panel read contained this login"),
+      createdAt: zod.number().int(),
       kind: zod.enum(["trial", "paid"]),
       notes: zod.string(),
       speed: zod.string(),

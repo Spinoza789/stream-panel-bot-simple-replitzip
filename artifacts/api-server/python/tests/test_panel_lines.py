@@ -39,54 +39,62 @@ class PanelLinesTests(unittest.TestCase):
         self.service = CheckoutService(config, self.store, Mock(), self.panel)
         self.lines = PanelLines(self.service)
         self.orders = {}
-        for uid, panel_id in enumerate(('101', '102', '103', '104', '105'), start=40):  # all five were delivered here
-            self.orders[panel_id] = self.deliver(uid, panel_id=panel_id)
+        for uid, name in enumerate(('aaa', 'bbb', 'ccc', 'ddd', 'eee'), start=40):  # all five were sold here
+            self.orders[name] = self.deliver(uid, username=name, password='site-' + name)
 
     def deliver(self, uid, **credentials):
         trial = self.service.create_trial(uid)
         self.store.update(trial['id'], status='fulfilled', credentials=dict(dict(username='u', password='p'), **credentials))
         return trial['id']
 
-    def test_nothing_is_shown_until_the_worker_has_read_the_panel(self):
+    def test_the_sites_own_lines_are_listed_even_before_the_panel_is_read(self):
         view = self.lines.view(ACTOR)
-        self.assertEqual((view['lines'], view['checkedAt'], view['counts']['all'], view['live']), ([], 0, 0, True))
+        self.assertEqual((sorted(l['username'] for l in view['lines']), view['checkedAt'], view['counts']['all']), (['aaa', 'bbb', 'ccc', 'ddd', 'eee'], 0, 5))
+        line = next(l for l in view['lines'] if l['username'] == 'aaa')
+        self.assertEqual((line['id'], line['password'], line['onPanel'], line['source'], line['orderId'], line['kind']),
+                         ('', 'site-aaa', False, 'trial', self.orders['aaa'], 'trial'))
+        self.assertGreater(line['expiresAt'], 0)  # the site's own record of the expiry
+        self.assertEqual(view['panelUrl'], 'https://panel.example.invalid')
+        # The panel ID is the site's own record too, so the row links to the panel without a panel read.
+        self.store.update(self.orders['bbb'], credentials=dict(username='bbb', password='site-bbb', panel_id='102'))
+        self.assertEqual(next(l for l in self.lines.view(ACTOR)['lines'] if l['username'] == 'bbb')['id'], '102')
 
-    def test_lines_are_listed_newest_first_with_their_state(self):
+    def test_panel_details_are_added_to_the_sites_lines(self):
         self.assertTrue(self.lines.refresh())
         view = self.lines.view(ACTOR)
-        self.assertEqual([(l['id'], l['state'], l['watching'], l['connections']) for l in view['lines']],
-                         [('105', 'active', 0, 0), ('104', 'disabled', 0, 3), ('103', 'expired', 0, 1), ('102', 'expiring', 0, 1), ('101', 'active', 1, 2)])
-        self.assertEqual(view['counts'], dict(all=5, active=2, expiring=1, expired=1, disabled=1, unlinked=0, trials=5, subscriptions=0))
-        self.assertEqual(view['lines'][0]['expiresAt'], 0)  # an unreadable date is shown as unknown, not guessed
-        self.assertEqual(view['panelUrl'], 'https://panel.example.invalid')
+        by = {l['username']: l for l in view['lines']}
+        self.assertEqual({n: (l['id'], l['watching'], l['onPanel']) for n, l in by.items()},
+                         dict(aaa=('101', 1, True), bbb=('102', 0, True), ccc=('103', 0, True), ddd=('104', 0, True), eee=('105', 0, True)))
+        # Password, expiry and connections stay the site's own record; the panel does not overwrite them.
+        self.assertEqual((by['aaa']['password'], by['aaa']['connections'], by['ccc']['state']), ('site-aaa', 1, 'expiring'))
+        self.assertEqual(by['ddd']['state'], 'disabled')  # switched off on the panel
+        self.assertEqual((view['counts']['all'], view['counts']['disabled'], view['counts']['unlinked'], view['counts']['trials']), (5, 1, 0, 5))
         self.assertGreater(view['checkedAt'], 0)
-        self.assertEqual([l['id'] for l in self.lines.view(ACTOR, only='expired')['lines']], ['103'])
-        self.assertEqual([l['id'] for l in self.lines.view(ACTOR, search='BBB')['lines']], ['102'])
-        self.assertEqual([l['id'] for l in self.lines.view(ACTOR, search='104')['lines']], ['104'])
+        self.assertEqual([l['username'] for l in self.lines.view(ACTOR, only='disabled')['lines']], ['ddd'])
+        self.assertEqual([l['username'] for l in self.lines.view(ACTOR, search='BBB')['lines']], ['bbb'])
+        self.assertEqual([l['username'] for l in self.lines.view(ACTOR, search='104')['lines']], ['ddd'])
         with self.assertRaises(CheckoutError): self.lines.view(ACTOR, only='everything')
         with self.assertRaises(CheckoutError): self.lines.view('nobody')
         self.assertNotIn('"password"', self.store.metadata(PanelLines.KEY))  # the list, passwords included, is sealed at rest
 
-    def test_only_lines_sold_here_are_listed(self):
-        # The same panel login also holds lines from elsewhere: they are counted and never shown.
+    def test_lines_from_elsewhere_on_the_same_panel_login_are_never_listed(self):
         self.panel.line_rows.return_value += [
-            dict(panel_id='900', username='other-site', password='x', expires_at=stamp(86400 * 30), connections='0/1', enabled='1'),
-            dict(panel_id='901', username='old-order', password='y', expires_at=stamp(86400 * 30), connections='0/1', enabled='1')]
-        old = self.deliver(60, username='old-order')  # delivered before panel IDs were recorded: matched by username
+            dict(panel_id='900', username='other-site', password='x', expires_at=stamp(86400 * 30), connections='0/1', enabled='1')]
+        self.panel.line_rows.return_value = [r for r in self.panel.line_rows.return_value if r['username'] != 'ccc']  # deleted on the panel
         self.lines.refresh()
         view = self.lines.view(ACTOR)
-        self.assertEqual([l['id'] for l in view['lines']], ['901', '105', '104', '103', '102', '101'])
-        self.assertEqual((view['counts']['all'], view['counts']['unlinked']), (6, 1))
-        linked = {l['id']: (l['source'], l['orderId']) for l in view['lines']}
-        self.assertEqual((linked['101'], linked['901']), (('trial', self.orders['101']), ('trial', old)))
+        self.assertEqual(sorted(l['username'] for l in view['lines']), ['aaa', 'bbb', 'ccc', 'ddd', 'eee'])
+        self.assertEqual((view['counts']['all'], view['counts']['unlinked']), (5, 1))
+        self.assertFalse(next(l for l in view['lines'] if l['username'] == 'ccc')['onPanel'])
         self.assertEqual(self.lines.view(ACTOR, search='other-site')['lines'], [])
         with self.assertRaises(CheckoutError): self.lines.view(ACTOR, only='unlinked')
         # Trials and paid subscriptions can be looked at separately.
         with self.store.connection() as db:
-            db.execute("UPDATE orders SET kind='paid',telegram_id=NULL WHERE id=?", (self.orders['101'],))
+            db.execute("UPDATE orders SET kind='paid',telegram_id=NULL WHERE id=?", (self.orders['aaa'],))
         view = self.lines.view(ACTOR, kind='paid')
-        self.assertEqual(([l['id'] for l in view['lines']], view['counts']['subscriptions'], view['counts']['trials'], view['counts']['all']), (['101'], 1, 5, 1))
-        self.assertEqual(len(self.lines.view(ACTOR, kind='trial')['lines']), 5)
+        self.assertEqual(([l['username'] for l in view['lines']], view['counts']['subscriptions'], view['counts']['trials'], view['counts']['all']), (['aaa'], 1, 4, 1))
+        self.assertEqual((view['lines'][0]['source'], view['lines'][0]['orderId']), ('order', self.orders['aaa']))
+        self.assertEqual(len(self.lines.view(ACTOR, kind='trial')['lines']), 4)
         with self.assertRaises(CheckoutError): self.lines.view(ACTOR, kind='other')
 
     def test_notes_speed_watching_ip_and_isp_come_from_the_panels_own_record(self):
@@ -98,11 +106,13 @@ class PanelLinesTests(unittest.TestCase):
         rows[1].update(_row=dict(reseller_notes='VIP', user_ip='198.51.100.7', stream_display_name='-', isp='Example ISP'))
         self.lines.refresh()
         view = {l['id']: l for l in self.lines.view(ACTOR)['lines']}
+        self.assertEqual(sorted(view), ['101', '102', '103', '104', '105'])
         self.assertEqual([view['101'][k] for k in ('notes', 'speed', 'stream', 'ip', 'isp')],
                          ['Paid cash', '4.1 Mbps', 'Sky Sports 1', '203.0.113.9', 'Example Telecom'])
         self.assertEqual([view['102'][k] for k in ('notes', 'speed', 'stream', 'ip', 'isp')], ['VIP', '', '', '198.51.100.7', 'Example ISP'])
         self.assertEqual([view['103'][k] for k in ('notes', 'speed', 'stream', 'ip', 'isp')], [''] * 5)  # not reported: left blank
         self.assertEqual([l['id'] for l in self.lines.view(ACTOR, search='telecom')['lines']], ['101'])
+        self.assertTrue(all(l['customer'] for l in view.values()))
 
     def test_refresh_is_paced_and_the_owner_can_ask_for_one(self):
         self.assertTrue(self.lines.refresh())
@@ -119,7 +129,7 @@ class PanelLinesTests(unittest.TestCase):
         self.panel.line_rows.side_effect = PanelError('down')
         self.assertFalse(self.lines.refresh(force=True))
         view = self.lines.view(ACTOR)
-        self.assertEqual((view['counts']['all'], view['problem'], view['problemAt'] > 0), (5, 'down', True))  # the owner is told why
+        self.assertEqual((view['counts']['all'], view['problem'], view['problemAt'] > 0, view['lines'][0]['onPanel']), (5, 'down', True, True))  # the owner is told why
         self.panel.line_rows.side_effect = KeyError('secret detail')
         self.lines.refresh(force=True)
         self.assertEqual(self.lines.view(ACTOR)['problem'], 'Unexpected error (KeyError)')  # never raw internals

@@ -553,6 +553,33 @@ class TelegramPaymentTests(unittest.TestCase):
         steps, events = describe(self.service, row)
         return [(s['key'], s['state']) for s in steps], steps, [e['kind'] for e in events]
 
+    def test_start_another_free_trial_button_makes_the_trial(self):
+        # Pressed through the bot exactly as Telegram delivers it, not by calling the service.
+        first = self.service.create_trial(42)
+        self.store.update(first['id'], status='fulfilled', credentials=dict(username='old', password='p', panel_id='7'))
+        self.service.trial_grants.allow('replit:test_owner:' + '1' * 64, 42)
+        self.bot.announce_trial_grant(42)
+        button = self.calls[-1][1]['reply_markup']['inline_keyboard'][0][0]
+        sent = self.click(button['callback_data'])
+        self.assertNotIn('unavailable', str(self.calls))
+        self.assertIn('being prepared', sent['text'])
+        new = self.store.trial(42)
+        self.assertNotEqual(new['id'], first['id'])
+        self.service.provision_pending()
+        self.assertEqual(self.store.trial(42)['status'], 'fulfilled')
+        # Every button the menus can show is one the bot accepts.
+        self.paid_menu_buttons_are_accepted()
+
+    def paid_menu_buttons_are_accepted(self):
+        for uid in (42, 4242):
+            for row in self.bot.menu(uid)[1]['inline_keyboard']:
+                for b in row:
+                    if 'callback_data' not in b: continue
+                    self.calls.clear()
+                    self.bot.handle({'callback_query': {'id': 'c', 'from': {'id': uid}, 'message': {'chat': {'type': 'private', 'id': uid}}, 'data': b['callback_data']}})
+                    answers = [p.get('text', '') for m, p in self.calls if m == 'answerCallbackQuery']
+                    self.assertNotIn('This menu option is unavailable.', answers, b['callback_data'])
+
     def test_order_flow_follows_the_order_from_request_to_delivery(self):
         order = self.create()
         states, steps, kinds = self.flow(order['id'])

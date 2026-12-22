@@ -1046,6 +1046,12 @@ export const PanelLineSource = {
 } as const;
 
 export interface PanelLine {
+  /** Stable key for the row */
+  ref: string;
+  customer: string;
+  /** Whether the last panel read contained this login */
+  onPanel: boolean;
+  createdAt: number;
   kind: PanelLineKind;
   notes: string;
   speed: string;
