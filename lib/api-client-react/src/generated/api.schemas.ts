@@ -1016,92 +1016,57 @@ export interface PaymentConfirmResult {
   receivedUnits: string;
 }
 
-export type PanelLineKind = (typeof PanelLineKind)[keyof typeof PanelLineKind];
+export type SiteLineKind = (typeof SiteLineKind)[keyof typeof SiteLineKind];
 
-export const PanelLineKind = {
+export const SiteLineKind = {
+  subscription: "subscription",
   trial: "trial",
-  paid: "paid",
 } as const;
 
-export type PanelLineState =
-  (typeof PanelLineState)[keyof typeof PanelLineState];
+export type SiteLineState = (typeof SiteLineState)[keyof typeof SiteLineState];
 
-export const PanelLineState = {
+export const SiteLineState = {
   active: "active",
   expiring: "expiring",
   expired: "expired",
-  disabled: "disabled",
 } as const;
 
-/**
- * Where the platform delivered this line
- */
-export type PanelLineSource =
-  (typeof PanelLineSource)[keyof typeof PanelLineSource];
-
-export const PanelLineSource = {
-  order: "order",
-  trial: "trial",
-  reseller: "reseller",
-} as const;
-
-export interface PanelLine {
+export interface SiteLine {
   /** Stable key for the row */
-  ref: string;
-  customer: string;
-  /** Whether the last panel read contained this login */
-  onPanel: boolean;
-  createdAt: number;
-  kind: PanelLineKind;
-  notes: string;
-  speed: string;
-  /** What the line is watching now */
-  stream: string;
-  ip: string;
-  isp: string;
-  id: string;
+  key: string;
+  /** The line's number on the panel as recorded at delivery; empty when it was not recorded */
+  panelId: string;
   username: string;
   password: string;
-  /** Unix time */
-  expiresAt: number;
   connections: number;
-  watching: number;
-  enabled: boolean;
-  state: PanelLineState;
-  /** Where the platform delivered this line */
-  source: PanelLineSource;
+  expiresAt: number;
+  startedAt: number;
+  kind: SiteLineKind;
+  state: SiteLineState;
+  /** Empty for lines sold directly; otherwise the reseller who made it */
+  seller: string;
+  customer: string;
+  plan: string;
+  /** The newest order behind a directly sold line; empty for reseller lines */
   orderId: string;
 }
 
-export interface PanelLineCounts {
-  trials: number;
+export interface SiteLineTotals {
+  everything: number;
   subscriptions: number;
-  all: number;
+  trials: number;
   active: number;
   expiring: number;
   expired: number;
-  disabled: number;
-  /** Other lines on the same panel login that this platform did not deliver; counted */
-  unlinked: number;
 }
 
-export interface PanelLinePage {
-  /** Why the last read from the panel failed; empty when it worked */
-  problem: string;
-  problemAt: number;
-  lines: PanelLine[];
-  total: number;
+export interface SiteLinePage {
+  lines: SiteLine[];
+  matched: number;
   page: number;
   pages: number;
-  counts: PanelLineCounts;
-  checkedAt: number;
-  refreshing: boolean;
+  totals: SiteLineTotals;
   panelUrl: string;
-  live: boolean;
-}
-
-export interface PanelLinesRefresh {
-  requested: boolean;
 }
 
 export interface PanelAccount {
@@ -1249,35 +1214,34 @@ export type ListAdminOrdersParams = {
   page?: number;
 };
 
-export type ListPanelLinesParams = {
+export type ListSiteLinesParams = {
   /**
    * @maxLength 80
    */
   q?: string;
-  filter?: ListPanelLinesFilter;
-  kind?: ListPanelLinesKind;
+  kind?: ListSiteLinesKind;
+  state?: ListSiteLinesState;
   /**
    * @minimum 1
    */
   page?: number;
 };
 
-export type ListPanelLinesFilter =
-  (typeof ListPanelLinesFilter)[keyof typeof ListPanelLinesFilter];
+export type ListSiteLinesKind =
+  (typeof ListSiteLinesKind)[keyof typeof ListSiteLinesKind];
 
-export const ListPanelLinesFilter = {
+export const ListSiteLinesKind = {
+  subscription: "subscription",
+  trial: "trial",
+} as const;
+
+export type ListSiteLinesState =
+  (typeof ListSiteLinesState)[keyof typeof ListSiteLinesState];
+
+export const ListSiteLinesState = {
   active: "active",
   expiring: "expiring",
   expired: "expired",
-  disabled: "disabled",
-} as const;
-
-export type ListPanelLinesKind =
-  (typeof ListPanelLinesKind)[keyof typeof ListPanelLinesKind];
-
-export const ListPanelLinesKind = {
-  trial: "trial",
-  paid: "paid",
 } as const;
 
 export type ListAdminResellersParams = {

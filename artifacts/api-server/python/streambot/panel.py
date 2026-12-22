@@ -274,24 +274,15 @@ class PanelClient:
             raise PanelError('Multiple panel accounts have the same username')
         return matches[0] if matches else None
 
-    def _account_rows(self, username='', raw=False):
+    def _account_rows(self, username=''):
         try:
-            return self._list_accounts(username, raw)
+            return self._list_accounts(username)
         except PanelSessionExpired:
             # The DataTable POST found the session signed out; sign in again and list once more.
             self._login()
-            return self._list_accounts(username, raw)
+            return self._list_accounts(username)
 
-    def line_rows(self):
-        """Every line with the panel's own record beside it, for the owner's read-only list.
-
-        Each account carries ``_row`` (the record exactly as the panel sent it) and ``_headings``
-        (the table's column titles mapped to the record's field names, when the page declares them
-        one-to-one). Nothing else in the bot asks for these, so delivery code never sees them.
-        """
-        return self._account_rows(raw=True)
-
-    def _list_accounts(self, username='', raw=False):
+    def _list_accounts(self, username=''):
         response = self._read('/lines')
         soup = self._soup(response)
         endpoint, method, script = self._ajax(soup)
@@ -309,13 +300,6 @@ class PanelClient:
             column_specs.append((field.group(1), name.group(1) if name else '',
                                  not bool(re.search(r'[\"\']?searchable[\"\']?\s*:\s*false', block))))
         columns = [spec[0] for spec in column_specs]
-        headings = {}
-        if raw and columns:
-            for table in soup.find_all('table'):
-                titles = [th.get_text(' ', strip=True).lower() for th in table.select('thead th')]
-                if len(titles) == len(columns):
-                    headings = {title: field for title, field in zip(titles, columns) if title}
-                    break
         params = {'draw': 1, 'start': 0, 'length': 100,
                   'search[value]': username, 'search[regex]': 'false'}
         for index, (column, name, searchable) in enumerate(column_specs):
@@ -363,7 +347,6 @@ class PanelClient:
                 if fingerprint in fingerprints:
                     raise PanelError('Panel listing repeated a record')
                 fingerprints.add(fingerprint)
-                if raw: account = dict(account, _row=row, _headings=headings)
                 accounts.append(account)
             seen += len(rows)
             if seen == total:

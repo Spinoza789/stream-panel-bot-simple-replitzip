@@ -6,12 +6,11 @@
  * OpenAPI spec version: 0.1.0
  */
 
-export type ListPanelLinesFilter =
-  (typeof ListPanelLinesFilter)[keyof typeof ListPanelLinesFilter];
+export type ListSiteLinesState =
+  (typeof ListSiteLinesState)[keyof typeof ListSiteLinesState];
 
-export const ListPanelLinesFilter = {
+export const ListSiteLinesState = {
   active: "active",
   expiring: "expiring",
   expired: "expired",
-  disabled: "disabled",
 } as const;

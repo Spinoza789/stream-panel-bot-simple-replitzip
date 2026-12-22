@@ -457,6 +457,76 @@ class Scenarios:
         self.assertEqual(self.call('/logs/credits?q=goodwill').json['total'], 1)
         self.assertEqual(self.call('/logs/credits?reseller=abc').status_code, 400)
 
+    # ---- Our lines: the site's own subscriptions and trials ----
+    def test_our_lines_lists_trials_subscriptions_and_reseller_lines_without_the_panel(self):
+        trial = self.trial(700)
+        self.message(700, 'alice_tv')
+        paid = self.call('/subscriptions', {'telegramId': 800, 'planId': 'month-1', 'reason': 'Existing customer'}).json['orderId']
+        named = self.call('/subscriptions', {'customer': 'Dave from the shop', 'planId': 'month-1'}).json['orderId']
+        self.service.provision_pending()
+        self.reseller_trial(42, 'r1')
+        calls = len(self.panel.mock_calls)
+        view = self.call('/lines').json
+        self.assertEqual(len(self.panel.mock_calls), calls)  # the page never contacts the panel
+        by = {line['username']: line for line in view['lines']}
+        first = by['line1']
+        self.assertEqual((first['kind'], first['password'], first['panelId'], first['customer'], first['orderId'], first['seller']),
+                         ('trial', 'pass1', '501', '@alice_tv', trial['id'], ''))
+        self.assertEqual((by['line2']['kind'], by['line2']['customer'], by['line2']['orderId']), ('subscription', '800', paid))
+        self.assertEqual((by['line3']['customer'], by['line3']['orderId'], by['line3']['state']), ('Dave from the shop', named, 'active'))
+        resold = next(line for line in view['lines'] if line['seller'])
+        self.assertEqual((resold['seller'], resold['kind'], resold['customer'], resold['orderId']), ('@reseller_one', 'trial', 'Customer r1', ''))
+        self.assertTrue(resold['username'] and resold['panelId'])
+        self.assertEqual(view['totals'], dict(everything=4, subscriptions=2, trials=2, active=4, expiring=0, expired=0))
+        self.assertEqual((view['matched'], view['page'], view['pages'], view['panelUrl']),
+                         (4, 1, 1, str(self.service.config['panel_base_url']).rstrip('/')))
+        # Filters and search.
+        self.assertEqual({l['username'] for l in self.call('/lines?kind=subscription').json['lines']}, {'line2', 'line3'})
+        self.assertEqual(len(self.call('/lines?kind=trial').json['lines']), 2)
+        self.assertEqual([l['username'] for l in self.call('/lines?q=%40ALICE_tv').json['lines']], ['line1'])
+        self.assertEqual([l['username'] for l in self.call('/lines?q=dave').json['lines']], ['line3'])
+        self.assertEqual([l['username'] for l in self.call('/lines?q=' + paid[:8]).json['lines']], ['line2'])
+        self.assertEqual(self.call('/lines?q=reseller_one').json['matched'], 1)
+        self.assertEqual(self.call('/lines?state=expired').json['matched'], 0)
+        for bad in ('/lines?kind=other', '/lines?state=disabled', '/lines?page=0', '/lines?page=x', '/lines?q=' + 'a' * 81):
+            self.assertEqual(self.call(bad).status_code, 400, bad)
+
+    def test_our_lines_follow_expiry_renewals_and_deletions(self):
+        from streambot.site_lines import SiteLines
+        lines = SiteLines(self.service)
+        trial = self.trial(700)
+        paid = self.call('/subscriptions', {'telegramId': 800, 'planId': 'month-1', 'reason': 'Existing customer'}).json['orderId']
+        self.service.provision_pending()
+        now = int(time.time())
+        def expire(order_id, at):
+            login = self.store.get(order_id)['credentials']
+            self.store.update(order_id, credentials=dict(login, expires_at=time.strftime('%Y-%m-%d %H:%M', time.gmtime(at))))
+        expire(trial['id'], now - 3 * 86400); expire(paid, now + 3 * 86400)
+        by = {line['username']: line for line in lines.page(ADMIN)['lines']}
+        self.assertEqual((by['line1']['state'], by['line2']['state']), ('expired', 'expiring'))
+        self.assertEqual(lines.page(ADMIN)['totals'], dict(everything=2, subscriptions=1, trials=1, active=0, expiring=1, expired=1))
+        self.assertEqual([l['username'] for l in lines.page(ADMIN, state='expiring')['lines']], ['line2'])
+        # A second delivered order for the same login (a renewal) is the same line with the later expiry.
+        renewal = self.store.create(dict(id='month-1', name='1 month', months=1, connections=2), {'id': 'coin'}, 1)[1]['id']
+        self.store.update(renewal, status='fulfilled', credentials=dict(username='line2', password='newpass', panel_id='502',
+                          expires_at=time.strftime('%Y-%m-%d %H:%M', time.gmtime(now + 40 * 86400))))
+        with self.store.connection() as db:  # placed later than the first order, as a real renewal is
+            db.execute('UPDATE orders SET created_at=created_at+60 WHERE id=?', (renewal,))
+        view = lines.page(ADMIN)
+        line = next(l for l in view['lines'] if l['username'] == 'line2')
+        self.assertEqual(view['totals']['everything'], 2)
+        self.assertEqual((line['state'], line['password'], line['connections'], line['orderId'], line['customer']),
+                         ('active', 'newpass', 2, renewal, '800'))
+        # A credit pack order is not a line, and an order the owner deleted disappears.
+        pack = self.store.create(dict(id='pack'), {'id': 'coin'}, 1)[1]['id']
+        with self.store.connection() as db:
+            db.execute('UPDATE orders SET plan_json=? WHERE id=?', (json.dumps(dict(id='pack', reseller_purchase=True)), pack))
+        self.store.update(pack, status='fulfilled', credentials=dict(username='ghost', password='x'))
+        self.assertNotIn('ghost', [l['username'] for l in lines.page(ADMIN)['lines']])
+        self.assertTrue(self.call('/subscriptions/retail/' + trial['id'] + '/delete', {'confirm': True, 'reason': 'Tidy up'}).json['deleted'])
+        self.assertEqual([l['username'] for l in lines.page(ADMIN)['lines']], ['line2'])
+        with self.assertRaises(CheckoutError): lines.page('nobody')
+
 
 class AdminSubscriptionTests(Scenarios, unittest.TestCase):
     def setUp(self):

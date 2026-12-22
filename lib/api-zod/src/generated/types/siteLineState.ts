@@ -6,12 +6,10 @@
  * OpenAPI spec version: 0.1.0
  */
 
-export type PanelLineState =
-  (typeof PanelLineState)[keyof typeof PanelLineState];
+export type SiteLineState = (typeof SiteLineState)[keyof typeof SiteLineState];
 
-export const PanelLineState = {
+export const SiteLineState = {
   active: "active",
   expiring: "expiring",
   expired: "expired",
-  disabled: "disabled",
 } as const;

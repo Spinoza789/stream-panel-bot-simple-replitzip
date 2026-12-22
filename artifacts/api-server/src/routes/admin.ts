@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import {
-  ConfirmTrialRecoveryBody, ResolveAdminOrderBody, ResolveAdminOrderResponse, AllowAnotherTrialResponse, CloseOrderOffPlatformResponse, ChangeOrderPlanBody, ChangeOrderPlanResponse, ConfirmOrderPaymentBody, ConfirmOrderPaymentResponse, GetTelegramAdminResponse, GetPanelAccountResponse, ListPanelLinesQueryParams, ListPanelLinesResponse, RefreshPanelLinesResponse, SetTelegramAdminBody, SetTelegramAdminResponse, GetAdminAccessResponse, GetAdminOverviewResponse,
+  ConfirmTrialRecoveryBody, ResolveAdminOrderBody, ResolveAdminOrderResponse, AllowAnotherTrialResponse, CloseOrderOffPlatformResponse, ChangeOrderPlanBody, ChangeOrderPlanResponse, ConfirmOrderPaymentBody, ConfirmOrderPaymentResponse, GetTelegramAdminResponse, GetPanelAccountResponse, ListSiteLinesQueryParams, ListSiteLinesResponse, SetTelegramAdminBody, SetTelegramAdminResponse, GetAdminAccessResponse, GetAdminOverviewResponse,
   ListAdminOrdersQueryParams, ListAdminOrdersResponse, GetAdminOrderResponse,
   GetAdminStatusResponse, PreviewTrialRecoveryResponse, ConfirmTrialRecoveryResponse,
   ListAdminResellersQueryParams, ListAdminResellersResponse, GetAdminResellerResponse,
@@ -111,15 +111,12 @@ router.use(async (req, res) => {
     } else if (req.method === "POST" && /^\/customers\/[1-9][0-9]{0,18}\/trial-grant$/.test(req.path)) {
       if (!req.body || Object.keys(req.body).length) { res.status(400).json({ error: "Invalid request." }); return; }
       target = req.path; schema = AllowAnotherTrialResponse; body = {};
-    } else if (req.method === "GET" && req.path === "/panel-lines") {
-      const parsed = ListPanelLinesQueryParams.safeParse(req.query);
+    } else if (req.method === "GET" && req.path === "/lines") {
+      const parsed = ListSiteLinesQueryParams.safeParse(req.query);
       if (!parsed.success) { res.status(400).json({ error: "Invalid filter." }); return; }
       const params = new URLSearchParams();
       for (const [key, value] of Object.entries(parsed.data)) if (value !== undefined) params.set(key, String(value));
-      target = "/panel-lines?" + params.toString(); schema = ListPanelLinesResponse;
-    } else if (req.method === "POST" && req.path === "/panel-lines/refresh") {
-      if (!req.body || Object.keys(req.body).length) { res.status(400).json({ error: "Invalid request." }); return; }
-      target = req.path; schema = RefreshPanelLinesResponse; body = {};
+      target = "/lines?" + params.toString(); schema = ListSiteLinesResponse;
     } else if (req.method === "GET" && req.path === "/panel-account") {
       target = req.path; schema = GetPanelAccountResponse;
     } else if (req.method === "GET" && req.path === "/telegram-admin") {

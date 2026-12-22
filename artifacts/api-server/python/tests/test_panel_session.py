@@ -172,34 +172,5 @@ class PanelBalanceTests(unittest.TestCase):
         self.assertEqual(panel.credit_balance.call_count, 2)  # never read outside live mode
 
 
-class PanelLineRowsTests(unittest.TestCase):
-    """The owner's list keeps the panel's own record and column titles beside each line."""
-    LINES = ('<table><thead><tr><th>ID</th><th>Username</th><th>Password</th><th>Expire date</th><th>Notes</th><th>Ip</th></tr></thead></table>'
-             '<script>$("#t").DataTable({ajax: {url: "/lines/data", type: "POST"}, columns: ['
-             '{data: "id"}, {data: "username"}, {data: "password"}, {data: "exp_date"}, {data: "reseller_notes"}, {data: "user_ip"}]});</script>'
-             '<meta name="csrf-token" content="csrf">')
-
-    def client(self):
-        session = Mock()
-        rows = [dict(id=7, username='abc', password='pw', exp_date='21-12-2027 17:46', reseller_notes='hello', user_ip='203.0.113.9')]
-        def request(method, url, **kwargs):
-            path = url.replace(BASE, '') or '/'
-            if path == '/' and method == 'GET': return page('/', LOGIN_PAGE)
-            if path == '/': return page('/', status=302, headers={'Location': '/dashboard'})
-            if path == '/lines/data':
-                response = page(path, '{}'); response.json = lambda: dict(data=rows, recordsFiltered=1); return response
-            return page(path, self.LINES if path == '/lines' else '<p>ok</p>')
-        session.request.side_effect = request
-        return PanelClient(BASE, 'owner', 'secret', session=session)
-
-    def test_record_and_column_titles_are_attached_only_when_asked(self):
-        panel = self.client()
-        line = panel.line_rows()[0]
-        self.assertEqual((line['username'], line['panel_id'], line['_row']['reseller_notes']), ('abc', '7', 'hello'))
-        self.assertEqual((line['_headings']['notes'], line['_headings']['ip']), ('reseller_notes', 'user_ip'))
-        plain = panel.find_account('abc')  # delivery code sees exactly what it always did
-        self.assertNotIn('_row', plain); self.assertNotIn('_headings', plain)
-
-
 if __name__ == '__main__':
     unittest.main()

@@ -6,14 +6,11 @@
  * OpenAPI spec version: 0.1.0
  */
 
-export interface PanelLineCounts {
-  trials: number;
+export interface SiteLineTotals {
+  everything: number;
   subscriptions: number;
-  all: number;
+  trials: number;
   active: number;
   expiring: number;
   expired: number;
-  disabled: number;
-  /** Other lines on the same panel login that this platform did not deliver; counted */
-  unlinked: number;
 }

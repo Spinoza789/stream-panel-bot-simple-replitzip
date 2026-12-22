@@ -341,34 +341,20 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/TrialGrantResult" }
-  /admin/panel-lines:
+  /admin/lines:
     get:
-      operationId: listPanelLines
+      operationId: listSiteLines
       parameters:
         - { name: q, in: query, schema: { type: string, maxLength: 80 } }
-        - { name: filter, in: query, schema: { type: string, enum: [active, expiring, expired, disabled] } }
-        - { name: kind, in: query, schema: { type: string, enum: [trial, paid] } }
+        - { name: kind, in: query, schema: { type: string, enum: [subscription, trial] } }
+        - { name: state, in: query, schema: { type: string, enum: [active, expiring, expired] } }
         - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
       responses:
         "200":
-          description: The site's own subscriptions and trials with what the panel last reported for each
+          description: Every subscription and trial this site has delivered, read only from this site's own records
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/PanelLinePage" }
-  /admin/panel-lines/refresh:
-    post:
-      operationId: refreshPanelLines
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/RecoveryPreviewInput" }
-      responses:
-        "200":
-          description: The worker was asked to read the list from the panel again
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/PanelLinesRefresh" }
+              schema: { $ref: "#/components/schemas/SiteLinePage" }
   /admin/panel-account:
     get:
       operationId: getPanelAccount
@@ -1461,62 +1447,43 @@ components:
         received: { type: string, description: Amount received with its coin symbol }
         message: { type: string }
         receivedUnits: { type: string }
-    PanelLine:
+    SiteLine:
       type: object
-      required: [id, username, password, expiresAt, connections, watching, enabled, state, source, orderId, notes, speed, stream, ip, isp, kind, ref, customer, onPanel, createdAt]
+      required: [key, panelId, username, password, connections, expiresAt, startedAt, kind, state, seller, customer, plan, orderId]
       properties:
-        ref: { type: string, description: Stable key for the row }
-        customer: { type: string }
-        onPanel: { type: boolean, description: Whether the last panel read contained this login }
-        createdAt: { type: integer }
-        kind: { type: string, enum: [trial, paid] }
-        notes: { type: string }
-        speed: { type: string }
-        stream: { type: string, description: What the line is watching now, as the panel reports it }
-        ip: { type: string }
-        isp: { type: string }
-        id: { type: string }
+        key: { type: string, description: Stable key for the row }
+        panelId: { type: string, description: The line's number on the panel as recorded at delivery; empty when it was not recorded }
         username: { type: string }
         password: { type: string }
-        expiresAt: { type: integer, description: Unix time, 0 when the panel gave no readable date }
         connections: { type: integer }
-        watching: { type: integer }
-        enabled: { type: boolean }
-        state: { type: string, enum: [active, expiring, expired, disabled] }
-        source: { type: string, enum: [order, trial, reseller], description: Where the platform delivered this line }
-        orderId: { type: string }
-    PanelLineCounts:
+        expiresAt: { type: integer }
+        startedAt: { type: integer }
+        kind: { type: string, enum: [subscription, trial] }
+        state: { type: string, enum: [active, expiring, expired] }
+        seller: { type: string, description: Empty for lines sold directly; otherwise the reseller who made it }
+        customer: { type: string }
+        plan: { type: string }
+        orderId: { type: string, description: The newest order behind a directly sold line; empty for reseller lines }
+    SiteLineTotals:
       type: object
-      required: [all, active, expiring, expired, disabled, unlinked, trials, subscriptions]
+      required: [everything, subscriptions, trials, active, expiring, expired]
       properties:
-        trials: { type: integer }
+        everything: { type: integer }
         subscriptions: { type: integer }
-        all: { type: integer }
+        trials: { type: integer }
         active: { type: integer }
         expiring: { type: integer }
         expired: { type: integer }
-        disabled: { type: integer }
-        unlinked: { type: integer, description: Other lines on the same panel login that this platform did not deliver; counted, never listed }
-    PanelLinePage:
+    SiteLinePage:
       type: object
-      required: [lines, total, page, pages, counts, checkedAt, refreshing, panelUrl, live, problem, problemAt]
+      required: [lines, matched, page, pages, totals, panelUrl]
       properties:
-        problem: { type: string, description: Why the last read from the panel failed; empty when it worked }
-        problemAt: { type: integer }
-        lines: { type: array, items: { $ref: "#/components/schemas/PanelLine" } }
-        total: { type: integer }
+        lines: { type: array, items: { $ref: "#/components/schemas/SiteLine" } }
+        matched: { type: integer }
         page: { type: integer }
         pages: { type: integer }
-        counts: { $ref: "#/components/schemas/PanelLineCounts" }
-        checkedAt: { type: integer }
-        refreshing: { type: boolean }
+        totals: { $ref: "#/components/schemas/SiteLineTotals" }
         panelUrl: { type: string }
-        live: { type: boolean }
-    PanelLinesRefresh:
-      type: object
-      required: [requested]
-      properties:
-        requested: { type: boolean }
     PanelAccount:
       type: object
       required: [username, url, credits, checkedAt]

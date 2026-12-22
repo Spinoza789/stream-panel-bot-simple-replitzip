@@ -148,8 +148,10 @@ def run_server(service,config,resources):
             if not required<=available:raise RuntimeError('Configured panel packages are unavailable. Run inspect-panel and update config.json.')
         except Exception as exc:raise SystemExit('Panel startup inspection failed ('+type(exc).__name__+'). No checkout started.') from None
         service.health={'Panel':('Connected',int(time.time()))}
-    from .panel_lines import PanelLines
-    panel_lines=PanelLines(service)
+    try:  # the retired Panel lines page kept a copy of the panel's list here; nothing reads it now
+        with store.connection() as db:
+            db.execute("DELETE FROM metadata WHERE key IN ('panel_lines','panel_lines_refresh','panel_lines_problem')")
+    except Exception: pass
     def worker(operation):
         name='Payment worker' if operation==service.check_payments else 'Account worker'
         while not stop.is_set():
@@ -159,7 +161,6 @@ def run_server(service,config,resources):
                 service.health[name]=('Running',int(time.time()))
                 if operation!=service.check_payments:
                     service.refresh_panel_balance()  # for the owner's dashboard header
-                    panel_lines.refresh()            # and the owner's Panel lines page
             except Exception as exc:
                 service.health[name]=('Unavailable',int(time.time()))
                 log.error('Order worker paused (%s); retrying.',type(exc).__name__)

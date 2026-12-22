@@ -730,82 +730,59 @@ export const AllowAnotherTrialResponse = zod.object({
   message: zod.string(),
 });
 
-export const listPanelLinesQueryQMax = 80;
+export const listSiteLinesQueryQMax = 80;
 
-export const listPanelLinesQueryPageDefault = 1;
+export const listSiteLinesQueryPageDefault = 1;
 
-export const ListPanelLinesQueryParams = zod.object({
-  q: zod.coerce.string().max(listPanelLinesQueryQMax).optional(),
-  filter: zod.enum(["active", "expiring", "expired", "disabled"]).optional(),
-  kind: zod.enum(["trial", "paid"]).optional(),
-  page: zod.coerce
-    .number()
-    .int()
-    .min(1)
-    .default(listPanelLinesQueryPageDefault),
+export const ListSiteLinesQueryParams = zod.object({
+  q: zod.coerce.string().max(listSiteLinesQueryQMax).optional(),
+  kind: zod.enum(["subscription", "trial"]).optional(),
+  state: zod.enum(["active", "expiring", "expired"]).optional(),
+  page: zod.coerce.number().int().min(1).default(listSiteLinesQueryPageDefault),
 });
 
-export const ListPanelLinesResponse = zod.object({
-  problem: zod
-    .string()
-    .describe("Why the last read from the panel failed; empty when it worked"),
-  problemAt: zod.number().int(),
+export const ListSiteLinesResponse = zod.object({
   lines: zod.array(
     zod.object({
-      ref: zod.string().describe("Stable key for the row"),
-      customer: zod.string(),
-      onPanel: zod
-        .boolean()
-        .describe("Whether the last panel read contained this login"),
-      createdAt: zod.number().int(),
-      kind: zod.enum(["trial", "paid"]),
-      notes: zod.string(),
-      speed: zod.string(),
-      stream: zod.string().describe("What the line is watching now"),
-      ip: zod.string(),
-      isp: zod.string(),
-      id: zod.string(),
+      key: zod.string().describe("Stable key for the row"),
+      panelId: zod
+        .string()
+        .describe(
+          "The line's number on the panel as recorded at delivery; empty when it was not recorded",
+        ),
       username: zod.string(),
       password: zod.string(),
-      expiresAt: zod.number().int().describe("Unix time"),
       connections: zod.number().int(),
-      watching: zod.number().int(),
-      enabled: zod.boolean(),
-      state: zod.enum(["active", "expiring", "expired", "disabled"]),
-      source: zod
-        .enum(["order", "trial", "reseller"])
-        .describe("Where the platform delivered this line"),
-      orderId: zod.string(),
+      expiresAt: zod.number().int(),
+      startedAt: zod.number().int(),
+      kind: zod.enum(["subscription", "trial"]),
+      state: zod.enum(["active", "expiring", "expired"]),
+      seller: zod
+        .string()
+        .describe(
+          "Empty for lines sold directly; otherwise the reseller who made it",
+        ),
+      customer: zod.string(),
+      plan: zod.string(),
+      orderId: zod
+        .string()
+        .describe(
+          "The newest order behind a directly sold line; empty for reseller lines",
+        ),
     }),
   ),
-  total: zod.number().int(),
+  matched: zod.number().int(),
   page: zod.number().int(),
   pages: zod.number().int(),
-  counts: zod.object({
-    trials: zod.number().int(),
+  totals: zod.object({
+    everything: zod.number().int(),
     subscriptions: zod.number().int(),
-    all: zod.number().int(),
+    trials: zod.number().int(),
     active: zod.number().int(),
     expiring: zod.number().int(),
     expired: zod.number().int(),
-    disabled: zod.number().int(),
-    unlinked: zod
-      .number()
-      .int()
-      .describe(
-        "Other lines on the same panel login that this platform did not deliver; counted",
-      ),
   }),
-  checkedAt: zod.number().int(),
-  refreshing: zod.boolean(),
   panelUrl: zod.string(),
-  live: zod.boolean(),
-});
-
-export const RefreshPanelLinesBody = zod.object({});
-
-export const RefreshPanelLinesResponse = zod.object({
-  requested: zod.boolean(),
 });
 
 export const GetPanelAccountResponse = zod.object({

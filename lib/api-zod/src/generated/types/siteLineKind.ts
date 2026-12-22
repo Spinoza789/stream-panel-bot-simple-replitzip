@@ -6,9 +6,9 @@
  * OpenAPI spec version: 0.1.0
  */
 
-export type PanelLineKind = (typeof PanelLineKind)[keyof typeof PanelLineKind];
+export type SiteLineKind = (typeof SiteLineKind)[keyof typeof SiteLineKind];
 
-export const PanelLineKind = {
+export const SiteLineKind = {
+  subscription: "subscription",
   trial: "trial",
-  paid: "paid",
 } as const;
