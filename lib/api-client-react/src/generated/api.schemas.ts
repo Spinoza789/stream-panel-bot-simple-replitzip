@@ -1069,6 +1069,177 @@ export interface SiteLinePage {
   panelUrl: string;
 }
 
+export interface StreamTestSource {
+  /**
+   * An M3U link or a single stream link
+   * @maxLength 2000
+   */
+  link?: string;
+  /** @maxLength 300 */
+  server?: string;
+  /** @maxLength 200 */
+  username?: string;
+  /** @maxLength 200 */
+  password?: string;
+}
+
+export type StreamTestListInputKind =
+  (typeof StreamTestListInputKind)[keyof typeof StreamTestListInputKind];
+
+export const StreamTestListInputKind = {
+  live: "live",
+  movie: "movie",
+  series: "series",
+} as const;
+
+export interface StreamTestListInput {
+  /**
+   * An M3U link or a single stream link
+   * @maxLength 2000
+   */
+  link?: string;
+  /** @maxLength 300 */
+  server?: string;
+  /** @maxLength 200 */
+  username?: string;
+  /** @maxLength 200 */
+  password?: string;
+  kind: StreamTestListInputKind;
+  /** @maxLength 80 */
+  q?: string;
+  /**
+   * Only entries in this category
+   * @maxLength 200
+   */
+  category?: string;
+  /** Pick at random instead of the first in order */
+  shuffle?: boolean;
+  /**
+   * @minimum 1
+   * @maximum 25
+   */
+  limit?: number;
+}
+
+export type StreamTestProbeInputKind =
+  (typeof StreamTestProbeInputKind)[keyof typeof StreamTestProbeInputKind];
+
+export const StreamTestProbeInputKind = {
+  live: "live",
+  movie: "movie",
+  series: "series",
+  direct: "direct",
+} as const;
+
+export interface StreamTestProbeInput {
+  /**
+   * An M3U link or a single stream link
+   * @maxLength 2000
+   */
+  link?: string;
+  /** @maxLength 300 */
+  server?: string;
+  /** @maxLength 200 */
+  username?: string;
+  /** @maxLength 200 */
+  password?: string;
+  kind: StreamTestProbeInputKind;
+  /** @maxLength 40 */
+  id?: string;
+}
+
+export interface StreamTestAccount {
+  /** False when the server does not report the state of the line */
+  known: boolean;
+  status: string;
+  /** Unix time */
+  expiresAt: number;
+  trial: boolean;
+  activeConnections: number;
+  maxConnections: number;
+}
+
+export interface StreamTestCounts {
+  /** -1 until the list has been read */
+  live: number;
+  movies: number;
+  series: number;
+}
+
+export type StreamTestOpenedMode =
+  (typeof StreamTestOpenedMode)[keyof typeof StreamTestOpenedMode];
+
+export const StreamTestOpenedMode = {
+  xtream: "xtream",
+  playlist: "playlist",
+  stream: "stream",
+} as const;
+
+export interface StreamTestOpened {
+  mode: StreamTestOpenedMode;
+  host: string;
+  account: StreamTestAccount;
+  counts: StreamTestCounts;
+}
+
+export interface StreamTestItem {
+  id: string;
+  name: string;
+  category: string;
+}
+
+export interface StreamTestCategory {
+  name: string;
+  count: number;
+}
+
+export interface StreamTestList {
+  total: number;
+  matched: number;
+  categories: StreamTestCategory[];
+  items: StreamTestItem[];
+}
+
+export interface StreamTestResult {
+  ok: boolean;
+  name: string;
+  verdict: string;
+  /** HTTP status */
+  status: number;
+  format: string;
+  /** What the stream's own headers say it carries; empty when they were not in the part read */
+  tracks: string;
+  bytes: number;
+  seconds: number;
+  firstByteMs: number;
+  kbps: number;
+  /** The host that served the stream */
+  host: string;
+  hls: boolean;
+}
+
+export interface StreamTestPlay {
+  ok: boolean;
+  name: string;
+  verdict: string;
+  /** HTTP status */
+  status: number;
+  format: string;
+  /** What the stream's own headers say it carries; empty when they were not in the part read */
+  tracks: string;
+  bytes: number;
+  seconds: number;
+  firstByteMs: number;
+  kbps: number;
+  /** The host that served the stream */
+  host: string;
+  hls: boolean;
+  /** Names the stream for the player; empty when the stream did not play */
+  ticket: string;
+  /** The stream's own address */
+  link: string;
+}
+
 export interface PanelAccount {
   username: string;
   url: string;

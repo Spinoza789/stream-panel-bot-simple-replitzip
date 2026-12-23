@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import {
-  ConfirmTrialRecoveryBody, ResolveAdminOrderBody, ResolveAdminOrderResponse, AllowAnotherTrialResponse, CloseOrderOffPlatformResponse, ChangeOrderPlanBody, ChangeOrderPlanResponse, ConfirmOrderPaymentBody, ConfirmOrderPaymentResponse, GetTelegramAdminResponse, GetPanelAccountResponse, ListSiteLinesQueryParams, ListSiteLinesResponse, SetTelegramAdminBody, SetTelegramAdminResponse, GetAdminAccessResponse, GetAdminOverviewResponse,
+  ConfirmTrialRecoveryBody, ResolveAdminOrderBody, ResolveAdminOrderResponse, AllowAnotherTrialResponse, CloseOrderOffPlatformResponse, ChangeOrderPlanBody, ChangeOrderPlanResponse, ConfirmOrderPaymentBody, ConfirmOrderPaymentResponse, GetTelegramAdminResponse, GetPanelAccountResponse, ListSiteLinesQueryParams, ListSiteLinesResponse, OpenStreamTestBody, OpenStreamTestResponse, ListStreamTestBody, ListStreamTestResponse, ProbeStreamTestBody, ProbeStreamTestResponse, PlayStreamTestBody, PlayStreamTestResponse, SetTelegramAdminBody, SetTelegramAdminResponse, GetAdminAccessResponse, GetAdminOverviewResponse,
   ListAdminOrdersQueryParams, ListAdminOrdersResponse, GetAdminOrderResponse,
   GetAdminStatusResponse, PreviewTrialRecoveryResponse, ConfirmTrialRecoveryResponse,
   ListAdminResellersQueryParams, ListAdminResellersResponse, GetAdminResellerResponse,
@@ -14,6 +14,7 @@ import {
 } from "@workspace/api-zod";
 import { authConfigured, sessionActor, ownerState, requireOwner } from "../lib/admin-auth";
 import { adminRequest } from "../lib/python-bridge";
+import { relayStream } from "../lib/stream-relay";
 import {
   GetAdminNotificationsResponse, PreviewAdminNotificationBody, PreviewAdminNotificationResponse,
   SendAdminNotificationBody, SendAdminNotificationResponse, CancelAdminNotificationResponse,
@@ -63,6 +64,22 @@ router.post("/desk/:action", async (req, res) => {
   if (!deskActions.has(action)) { res.sendStatus(404); return; }
   const upstream = await adminRequest(res.locals.adminActor, "POST", "/api/_admin/desk/" + action, req.body);
   res.status(upstream.status).json(await upstream.json());
+});
+// The stream tester's player: relays one stream the tester has just opened. The address comes from the
+// ticket, which only the tester can issue; the browser never names a target.
+router.get("/stream-test/watch/:ticket", async (req, res) => {
+  const ticket = req.params.ticket;
+  if (!/^[0-9a-f]{32}$/.test(ticket)) { res.sendStatus(404); return; }
+  try {
+    const found = await adminRequest(res.locals.adminActor, "GET", "/api/_admin/stream-test/ticket/" + ticket);
+    const data = await found.json() as { url?: unknown; error?: unknown };
+    if (!found.ok || typeof data.url !== "string") {
+      res.status(404).json({ error: typeof data.error === "string" ? data.error : "This player link has expired. Press Play again." }); return;
+    }
+    await relayStream(data.url, req, res);
+  } catch {
+    if (res.headersSent) res.destroy(); else res.status(502).json({ error: "The stream could not be relayed." });
+  }
 });
 router.post("/notifications/test", async (req, res) => {
   const parsed = SendAdminNotificationBody.safeParse(req.body);
@@ -117,6 +134,22 @@ router.use(async (req, res) => {
       const params = new URLSearchParams();
       for (const [key, value] of Object.entries(parsed.data)) if (value !== undefined) params.set(key, String(value));
       target = "/lines?" + params.toString(); schema = ListSiteLinesResponse;
+    } else if (req.method === "POST" && req.path === "/stream-test/open") {
+      const parsed = OpenStreamTestBody.safeParse(req.body);
+      if (!parsed.success) { res.status(400).json({ error: "Paste an M3U or stream link, or enter the server, username and password." }); return; }
+      target = req.path; schema = OpenStreamTestResponse; body = parsed.data; slow = true;
+    } else if (req.method === "POST" && req.path === "/stream-test/list") {
+      const parsed = ListStreamTestBody.safeParse(req.body);
+      if (!parsed.success) { res.status(400).json({ error: "Invalid search." }); return; }
+      target = req.path; schema = ListStreamTestResponse; body = parsed.data; slow = true;
+    } else if (req.method === "POST" && req.path === "/stream-test/probe") {
+      const parsed = ProbeStreamTestBody.safeParse(req.body);
+      if (!parsed.success) { res.status(400).json({ error: "Invalid test request." }); return; }
+      target = req.path; schema = ProbeStreamTestResponse; body = parsed.data; slow = true;
+    } else if (req.method === "POST" && req.path === "/stream-test/play") {
+      const parsed = PlayStreamTestBody.safeParse(req.body);
+      if (!parsed.success) { res.status(400).json({ error: "Invalid play request." }); return; }
+      target = req.path; schema = PlayStreamTestResponse; body = parsed.data; slow = true;
     } else if (req.method === "GET" && req.path === "/panel-account") {
       target = req.path; schema = GetPanelAccountResponse;
     } else if (req.method === "GET" && req.path === "/telegram-admin") {

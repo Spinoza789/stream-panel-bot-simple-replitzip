@@ -192,8 +192,14 @@ class TelegramBot:
     def login_screen(self,uid):
         """The customer's current login again: their membership if they have one, otherwise their trial."""
         state=self.menus.state(uid)
-        if state.get('sub'):
-            order=state['sub']['order']
+        subs=state.get('subs') or []
+        if len(subs)>1:
+            # Every login, each in its own box; the setup guide is the same for all, so it is shown once.
+            texts=[membership_ready_text(sub['order']['plan'],sub['order']['credentials']) for sub in subs]
+            boxes=[text.split('</blockquote>')[0]+'</blockquote>' for text in texts]
+            return '\n'.join(boxes)+texts[0].split('</blockquote>',1)[1]
+        if subs:
+            order=subs[0]['order']
             return membership_ready_text(order['plan'],order['credentials'])
         trial=state.get('trial')
         if trial and trial['status']=='fulfilled' and trial.get('credentials'):
@@ -326,7 +332,7 @@ class TelegramBot:
             return
         action=query.get('data','')
         allowed={'menu','menu:plans','menu:trial','menu:retrytrial','menu:newtrial','menu:status','menu:account','menu:link','menu:more',
-                 'menu:contact','menu:about','menu:privacy','menu:login','menu:watch','menu:faq'}
+                 'menu:contact','menu:about','menu:privacy','menu:login','menu:watch','menu:faq','menu:another'}
         if not isinstance(action,str) or (action not in allowed and not action.startswith(('plan:','pay:','rs:','nt:','tr:','pa:','tk:','menu:watch:','menu:faq:'))):
             self.answer_callback({'callback_query_id':callback_id,
                                             'text':'This menu option is unavailable.'})
@@ -366,8 +372,8 @@ class TelegramBot:
                 text,markup=step
             elif action in ('menu','menu:more'):  # "More" sat on menus sent before this layout
                 text,markup=self.menu(uid)
-            elif action=='menu:plans':
-                text,markup=self.menus.plans();mode='HTML'
+            elif action in ('menu:plans','menu:another'):
+                text,markup=self.menus.plans(another=action=='menu:another' and bool(self.menus.subscription(uid)));mode='HTML'
             elif action=='menu:login':
                 text=self.login_screen(uid);mode='HTML';keep=True  # login details must stay in the chat
             elif action=='menu:watch' or action.startswith('menu:watch:'):

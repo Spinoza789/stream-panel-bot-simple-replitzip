@@ -1,0 +1,608 @@
+"""The owner's stream tester: check a line's playlist and whether its channels and VOD actually play.
+
+The owner gives an M3U link, a single stream link, or a server with a username and password. Nothing
+is stored: the login is used for the requests it takes to answer and is never logged or written to
+the database. A test opens the stream the way a player would, reads a few seconds of it and reports
+what came back.
+
+The lists of channels, movies and shows can be large, so each is fetched once and kept in memory
+for a few minutes (names and stream numbers only) while the owner searches and tests.
+"""
+import array
+import hashlib
+import ipaddress
+import json
+import random
+import re
+import secrets
+import socket
+import threading
+import time
+from urllib.parse import parse_qs, quote, urljoin, urlsplit
+
+import requests
+
+from .service import CheckoutError
+
+AGENT = 'VLC/3.0.20 LibVLC/3.0.20'   # streaming servers commonly refuse anything that is not a player
+KINDS = ('live', 'movie', 'series')
+LIST_BYTES = 96 * 1024 * 1024         # largest channel/VOD list read from the server's own lists
+FILE_BYTES = 300 * 1024 * 1024        # largest M3U file read (only titles, categories and addresses are kept)
+LIST_SECONDS = 50
+KEEP_SECONDS = 900                    # how long a fetched list is kept in memory
+KEEP_LISTS = 6
+PROBE_BYTES = 768 * 1024              # a test stops after this much video...
+PROBE_SECONDS = 8                     # ...or this long
+REDIRECTS = 5
+TICKET_SECONDS = 4 * 3600             # how long a Play link works: long enough for a film
+TICKETS = 40
+VIDEO_FILES = ('.mp4', '.mkv', '.avi', '.mov', '.m4v', '.wmv', '.flv', '.mpg', '.mpeg')
+STATUS_REASONS = {
+    401: 'The server refused the username and password',
+    403: 'The server refused the request (line blocked, expired, or too many connections)',
+    404: 'The server has no such stream',
+    406: 'The server refused the request',
+    429: 'The server says too many requests',
+    456: 'The server refused the request (line blocked or too many connections)',
+    458: 'The server refused the request (line blocked or too many connections)',
+    502: 'The streaming server is not reachable behind its front end',
+    503: 'The server says the stream is unavailable',
+    509: 'The server says the bandwidth limit is exceeded',
+}
+
+
+def _public(host):
+    """Only real internet hosts may be tested, never this machine or its private network."""
+    try:
+        found = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    except OSError:
+        raise CheckoutError('That server name could not be found.') from None
+    for entry in found:
+        address = ipaddress.ip_address(entry[4][0].split('%')[0])
+        if not address.is_global:
+            raise CheckoutError('That address is not a public streaming server.')
+
+
+def _text(value, size):
+    if value is None: return ''
+    if not isinstance(value, str) or len(value) > size: raise CheckoutError('Invalid request.')
+    return value.strip()
+
+
+def _number(value):
+    try: return int(str(value).strip())
+    except (TypeError, ValueError): return 0
+
+
+class _Listed:
+    """Channels, movies or shows as the server's own list gave them: number -> (name, where to find it, category)."""
+    def __init__(self, items, order=()):
+        self.items = items
+        counts = {}
+        for _, _, category in items.values(): counts[category] = counts.get(category, 0) + 1
+        names = [name for name in order if name in counts] + sorted(name for name in counts if name not in order)
+        self.categories = [(name, counts[name]) for name in names if name]
+
+    def __len__(self): return len(self.items)
+
+    def get(self, number):
+        item = self.items.get(number)
+        return item[:2] if item else None
+
+    def pick(self, find, category, limit, shuffle):
+        hits = [(number, name, group) for number, (name, _, group) in self.items.items()
+                if (category is None or group == category) and (not find or find in name.casefold())]
+        return len(hits), random.sample(hits, min(limit, len(hits))) if shuffle else hits[:limit]
+
+
+class _File:
+    """One kind of entry (live, movie or series) read from an M3U file.
+
+    A full playlist runs to hundreds of thousands of entries and over a hundred megabytes, most of
+    it artwork links. Only each entry's title and address are kept, packed into one block, with a
+    small number per entry saying which category it belongs to.
+    """
+    EPISODE = re.compile(r'\bS\d{1,4}\s?E\d{1,4}\b', re.I)
+    YEAR = re.compile(r'(\(\d{4}\)|\s-\s\d{4})\s*$')
+    GROUP = re.compile(rb'group-title="([^"]*)"')
+    ENDINGS = tuple(ending.encode() for ending in VIDEO_FILES)
+
+    def __init__(self):
+        self.data = bytearray(); self.starts = array.array('I'); self.groups = array.array('H')
+        self.names = []; self.counts = []; self.index = {}
+
+    def __len__(self): return len(self.starts)
+
+    @property
+    def categories(self):
+        return [(name, count) for name, count in zip(self.names, self.counts) if name]
+
+    def add(self, name, group, address):
+        if len(self.data) >= 2 ** 32 - 4096: raise CheckoutError('That list is too large to read here.')
+        number = self.index.get(group)
+        if number is None:
+            if len(self.names) >= 65535: group = b''; number = self.index.get(group)
+            if number is None:
+                number = self.index[group] = len(self.names)
+                self.names.append(group.decode('utf-8', 'replace').strip()[:200]); self.counts.append(0)
+        self.counts[number] += 1
+        self.starts.append(len(self.data)); self.groups.append(number)
+        self.data += name.replace(b'\x00', b'') + b'\x00' + address + b'\n'
+
+    def _entry(self, at):
+        end = (self.starts[at + 1] if at + 1 < len(self.starts) else len(self.data)) - 1
+        name, _, address = bytes(self.data[self.starts[at]:end]).partition(b'\x00')
+        address = address.decode('utf-8', 'replace')
+        return (name.decode('utf-8', 'replace').strip() or address.rsplit('/', 1)[-1])[:200], address
+
+    def get(self, number):
+        if not re.fullmatch('[1-9][0-9]{0,8}', number) or int(number) > len(self): return None
+        name, address = self._entry(int(number) - 1)
+        return name, ('url', address)
+
+    def pick(self, find, category, limit, shuffle):
+        wanted = None
+        if category is not None:
+            wanted = next((number for number, name in enumerate(self.names) if name == category), -1)
+        if not find:
+            where = range(len(self)) if wanted is None else [at for at, group in enumerate(self.groups) if group == wanted]
+            chosen = random.sample(where, min(limit, len(where))) if shuffle else where[:limit]
+            return len(where), [(str(at + 1), self._entry(at)[0], self.names[self.groups[at]]) for at in chosen]
+        hits = []
+        for at in range(len(self)):
+            if wanted is not None and self.groups[at] != wanted: continue
+            name = self._entry(at)[0]
+            if find in name.casefold(): hits.append((str(at + 1), name, self.names[self.groups[at]]))
+        return len(hits), random.sample(hits, min(limit, len(hits))) if shuffle else hits[:limit]
+
+    @classmethod
+    def kind(cls, name, address):
+        """Live, movie or series: from the address when it says, otherwise from how the title is written."""
+        path = address.split(b'?', 1)[0].lower()
+        if b'/series/' in path: return 'series'
+        if b'/movie/' in path: return 'movie'
+        if b'/live/' in path: return 'live'
+        title = name.decode('utf-8', 'replace')
+        if cls.EPISODE.search(title): return 'series'
+        if path.endswith(cls.ENDINGS) or cls.YEAR.search(title): return 'movie'
+        return 'live'
+
+
+class _FileReader:
+    """Reads an M3U file as it arrives, so the whole download never has to sit in memory."""
+    def __init__(self):
+        self.lists = {kind: _File() for kind in KINDS}
+        self.rest = b''; self.name = b''; self.group = b''
+
+    def feed(self, chunk):
+        lines = (self.rest + chunk).split(b'\n')
+        self.rest = lines.pop()
+        for line in lines: self.line(line)
+
+    def line(self, line):
+        line = line.strip()
+        if not line: return
+        if line[:1] == b'#':
+            if line.startswith(b'#EXTINF'):
+                # The title follows the last quoted attribute when there are any, otherwise the first comma,
+                # so titles that themselves contain commas come through whole.
+                cut = line.rfind(b'",')
+                self.name = line[cut + 2:].strip() if cut >= 0 else line.partition(b',')[2].strip()
+                found = _File.GROUP.search(line)
+                self.group = found.group(1) if found else b''
+            return
+        self.lists[_File.kind(self.name, line)].add(self.name, self.group, line)
+        self.name = b''; self.group = b''
+
+    def finish(self):
+        if self.rest: self.line(self.rest)
+        self.rest = b''
+        return self.lists
+
+
+class StreamTester:
+    def __init__(self, service, session=None, public=_public):
+        self.service = service
+        self.session = session or requests.Session()
+        self.public = public
+        self._kept = {}
+        self._tickets = {}
+        self._lock = threading.Lock()
+
+    # ---- what the owner gave -----------------------------------------------------------
+
+    def source(self, data):
+        """Work out what is being tested from a pasted link, or from server + username + password."""
+        if not isinstance(data, dict): raise CheckoutError('Invalid request.')
+        link = _text(data.get('link'), 2000)
+        server, username, password = _text(data.get('server'), 300), _text(data.get('username'), 200), _text(data.get('password'), 200)
+        if link:
+            parts = self._parts(link)
+            base = parts.scheme + '://' + parts.netloc
+            query = parse_qs(parts.query)
+            if query.get('username') and query.get('password'):
+                return dict(mode='xtream', base=base, username=query['username'][0], password=query['password'][0], link=link)
+            return dict(mode='link', base=base, link=link)
+        if server and username and password:
+            parts = self._parts(server if '://' in server else 'http://' + server)
+            return dict(mode='xtream', base=parts.scheme + '://' + parts.netloc, username=username, password=password, link='')
+        raise CheckoutError('Paste an M3U or stream link, or enter the server, username and password.')
+
+    @staticmethod
+    def _parts(link):
+        try: parts = urlsplit(link)
+        except ValueError: raise CheckoutError('That link is not a valid web address.') from None
+        if parts.scheme not in ('http', 'https') or not parts.hostname:
+            raise CheckoutError('The link must start with http:// or https://.')
+        return parts
+
+    # ---- talking to the server ---------------------------------------------------------
+
+    def _get(self, url):
+        """Open a URL the way a player would, following redirects only to public hosts."""
+        for _ in range(REDIRECTS + 1):
+            parts = self._parts(url)
+            self.public(parts.hostname)
+            try:
+                response = self.session.get(url, stream=True, allow_redirects=False, timeout=(8, 10),
+                                            headers={'User-Agent': AGENT, 'Accept': '*/*'})
+            except requests.exceptions.Timeout:
+                raise CheckoutError('The server did not answer in time.') from None
+            except requests.exceptions.SSLError:
+                raise CheckoutError('The server\'s secure connection failed. Try the http:// address.') from None
+            except requests.exceptions.RequestException:
+                raise CheckoutError('Could not connect to the server.') from None
+            target = response.headers.get('Location')
+            if response.status_code in (301, 302, 303, 307, 308) and target:
+                response.close(); url = urljoin(url, target); continue
+            return response, url
+        raise CheckoutError('The server kept redirecting.')
+
+    def _read(self, url, take, limit):
+        """Read a list from the server piece by piece, within a size and a time limit."""
+        response, _ = self._get(url)
+        try:
+            if response.status_code != 200:
+                raise CheckoutError(STATUS_REASONS.get(response.status_code, 'The server answered with error %d' % response.status_code) + '.')
+            size, deadline = 0, time.monotonic() + LIST_SECONDS
+            try:
+                for chunk in response.iter_content(262144):
+                    size += len(chunk)
+                    if size > limit: raise CheckoutError('That list is too large to read here (over %d MB).' % (limit // 1048576))
+                    if time.monotonic() > deadline: raise CheckoutError('The server took too long to send the list.')
+                    take(chunk)
+            except requests.exceptions.RequestException:
+                raise CheckoutError('The connection dropped while reading from the server.') from None
+        finally:
+            response.close()
+
+    def _download(self, url, limit=None):
+        parts = []
+        self._read(url, parts.append, LIST_BYTES if limit is None else limit)
+        return b''.join(parts)
+
+    def _api(self, src, action='', **extra):
+        url = src['base'] + '/player_api.php?username=' + quote(src['username'], safe='') + '&password=' + quote(src['password'], safe='')
+        if action: url += '&action=' + action
+        for key, value in extra.items(): url += '&' + key + '=' + quote(str(value), safe='')
+        try: return json.loads(self._download(url))
+        except ValueError: raise CheckoutError('The server did not answer in the usual playlist format.') from None
+
+    # ---- opening a source --------------------------------------------------------------
+
+    def open(self, actor, data):
+        self.service.accounts.admin(actor)
+        src = self.source(data)
+        host = urlsplit(src['base']).hostname
+        unknown = dict(known=False, status='', expiresAt=0, trial=False, activeConnections=0, maxConnections=0)
+        if src['mode'] == 'xtream':
+            try:
+                info = self._api(src)
+            except CheckoutError:
+                if not src['link']: raise
+                info = None  # not that kind of server: read the M3U file itself below
+            user = info.get('user_info') if isinstance(info, dict) else None
+            if isinstance(user, dict):
+                if str(user.get('auth', 1)) == '0': raise CheckoutError('The server refused this username and password.')
+                account = dict(known=True, status=str(user.get('status') or ''), expiresAt=_number(user.get('exp_date')),
+                               trial=str(user.get('is_trial') or '0') == '1', activeConnections=_number(user.get('active_cons')),
+                               maxConnections=_number(user.get('max_connections')))
+                return dict(mode='xtream', host=host, account=account, counts=dict(live=-1, movies=-1, series=-1))
+        if not src['link']: raise CheckoutError('The server did not answer in the usual playlist format.')
+        if self._is_playlist(src):
+            lists = self._playlist(src)
+            return dict(mode='playlist', host=host, account=unknown,
+                        counts=dict(live=len(lists['live']), movies=len(lists['movie']), series=len(lists['series'])))
+        return dict(mode='stream', host=host, account=unknown, counts=dict(live=0, movies=0, series=0))
+
+    def _is_playlist(self, src):
+        """A channel list, as opposed to a single stream (whose own playlist carries #EXT-X tags)."""
+        response, _ = self._get(src['link'])
+        try:
+            if response.status_code != 200: return False
+            head = b''
+            try:
+                for chunk in response.iter_content(16384):
+                    head += chunk
+                    if len(head) >= 65536: break
+            except requests.exceptions.RequestException:
+                return False
+            return head.lstrip(b'\xef\xbb\xbf \r\n\t').startswith(b'#EXTM3U') and b'#EXT-X-' not in head and b'#EXTINF' in head
+        finally:
+            response.close()
+
+    # ---- lists of channels, movies and shows -------------------------------------------
+
+    def _key(self, src, kind):
+        return hashlib.sha256('\n'.join((src['base'], src.get('username', ''), src.get('password', ''), src['link'], kind)).encode()).hexdigest()
+
+    def _keep(self, key, items):
+        with self._lock:
+            now = time.time()
+            for old in [k for k, (at, _) in self._kept.items() if now - at > KEEP_SECONDS]: del self._kept[old]
+            while len(self._kept) >= KEEP_LISTS: del self._kept[min(self._kept, key=lambda k: self._kept[k][0])]
+            self._kept[key] = (now, items)
+        return items
+
+    def _recall(self, key):
+        with self._lock:
+            kept = self._kept.get(key)
+            return kept[1] if kept and time.time() - kept[0] <= KEEP_SECONDS else None
+
+    def _playlist(self, src):
+        """Read an M3U file into live / movie / series entries, each with its own stream address."""
+        key = self._key(src, 'file')
+        kept = self._recall(key)
+        if kept is not None: return kept
+        reader = _FileReader()
+        self._read(src['link'], reader.feed, FILE_BYTES)
+        lists = reader.finish()
+        with self._lock:  # one file is plenty to hold in memory at a time
+            for old in [k for k, (_, value) in self._kept.items() if isinstance(value, dict) and 'live' in value]: del self._kept[old]
+        return self._keep(key, lists)
+
+    def _catalog(self, src, kind):
+        if kind not in KINDS: raise CheckoutError('Invalid request.')
+        if src['mode'] != 'xtream' or self._recall(self._key(src, 'file-only')):
+            return self._playlist(src)[kind]
+        key = self._key(src, kind)
+        kept = self._recall(key)
+        if kept is not None: return kept
+        action = dict(live='get_live_streams', movie='get_vod_streams', series='get_series')[kind]
+        try:
+            rows = self._api(src, action)
+        except CheckoutError:
+            if not src['link']: raise
+            self._keep(self._key(src, 'file-only'), True)  # this server only offers the M3U file
+            return self._playlist(src)[kind]
+        if not isinstance(rows, list): raise CheckoutError('The server did not send a list.')
+        groups = {}
+        try:  # categories are a nicety: the list is still usable without them
+            for row in self._api(src, dict(live='get_live_categories', movie='get_vod_categories', series='get_series_categories')[kind]):
+                if isinstance(row, dict) and row.get('category_id') is not None:
+                    groups[str(row['category_id'])] = str(row.get('category_name') or '').strip()[:200]
+        except (CheckoutError, TypeError):
+            groups = {}
+        items = {}
+        for row in rows:
+            if not isinstance(row, dict): continue
+            number = str(row.get('series_id' if kind == 'series' else 'stream_id') or '')
+            if not re.fullmatch('[0-9]{1,12}', number): continue
+            extension = re.sub('[^a-z0-9]', '', str(row.get('container_extension') or '').lower())[:5]
+            ref = ('series', number) if kind == 'series' else ('movie', number, extension or 'mp4') if kind == 'movie' else ('live', number)
+            items[number] = (str(row.get('name') or number).strip()[:200], ref, groups.get(str(row.get('category_id') or ''), ''))
+        return self._keep(key, _Listed(items, list(groups.values())))
+
+    def list(self, actor, data):
+        self.service.accounts.admin(actor)
+        src = self.source(data)
+        kind = data.get('kind')
+        find = _text(data.get('q'), 80).casefold()
+        limit = data.get('limit', 25)
+        if type(limit) is not int or not 1 <= limit <= 25: raise CheckoutError('Invalid request.')
+        category = _text(data.get('category'), 200) or None
+        shuffle = data.get('shuffle', False)
+        if type(shuffle) is not bool: raise CheckoutError('Invalid request.')
+        entries = self._catalog(src, kind)
+        matched, shown = entries.pick(find, category, limit, shuffle)
+        return dict(total=len(entries), matched=matched,
+                    categories=[dict(name=name, count=count) for name, count in entries.categories],
+                    items=[dict(id=number, name=name, category=group) for number, name, group in shown])
+
+    # ---- testing one stream ------------------------------------------------------------
+
+    def _addresses(self, src, kind, data):
+        """The title and the address(es) a player would open for one entry, or a ready-made failure."""
+        if kind == 'direct':
+            return 'This link', [src['link'] or src['base']], None
+        number = _text(data.get('id'), 40)
+        item = self._catalog(src, kind).get(number)
+        if not item: raise CheckoutError('That entry is no longer in the list. Search again.')
+        name, ref = item
+        if ref[0] == 'url':
+            if not re.match('https?://', ref[1], re.I):
+                return name, [], self._result(name, False, 'This playlist has no stream address for this entry, only "%s"' % ref[1][:60])
+            return name, [ref[1]], None
+        who = '/' + quote(src['username'], safe='') + '/' + quote(src['password'], safe='') + '/'
+        if ref[0] == 'live':
+            return name, [src['base'] + '/live' + who + ref[1] + '.ts', src['base'] + who + ref[1]], None
+        if ref[0] == 'movie':
+            return name, [src['base'] + '/movie' + who + ref[1] + '.' + ref[2]], None
+        info = self._api(src, 'get_series_info', series_id=ref[1])
+        episodes = info.get('episodes') if isinstance(info, dict) else None
+        seasons = list(episodes.items()) if isinstance(episodes, dict) else list(enumerate(episodes, 1)) if isinstance(episodes, list) else []
+        for season_number, season in seasons:
+            for episode in season if isinstance(season, list) else []:
+                number = str(episode.get('id') or '') if isinstance(episode, dict) else ''
+                if not re.fullmatch('[0-9]{1,12}', number): continue
+                extension = re.sub('[^a-z0-9]', '', str(episode.get('container_extension') or '').lower())[:5] or 'mp4'
+                label = 'S%sE%s' % (episode.get('season') or season_number, episode.get('episode_num') or '?')
+                return name + ' · ' + label, [src['base'] + '/series' + who + number + '.' + extension], None
+        return name, [], self._result(name, False, 'The server lists no episodes for this show')
+
+    def _tested(self, actor, data):
+        """Test one entry; the result also carries the address that worked, for the player."""
+        self.service.accounts.admin(actor)
+        src = self.source(data)
+        if not self.service.store.limit('stream_test:' + str(actor), 240, 600):
+            raise CheckoutError('That is a lot of tests in a short time. Wait a few minutes and carry on.')
+        name, urls, failed = self._addresses(src, data.get('kind'), data)
+        return failed or self._first_working(name, urls)
+
+    def probe(self, actor, data):
+        result = self._tested(actor, data)
+        result.pop('address', None)
+        return result
+
+    # ---- playing one stream in the owner's browser -------------------------------------
+
+    def play(self, actor, data):
+        """Test an entry and, when it plays, hand out a short-lived ticket the gateway can relay it with.
+
+        The dashboard is served over https and most streams are plain http, which a browser refuses
+        to load from an https page, so the gateway fetches the stream and passes it on. The ticket
+        names one address this tester has just opened successfully; nothing else can be relayed.
+        """
+        result = self._tested(actor, data)
+        address = result.pop('address', '')
+        ticket = ''
+        if result['ok'] and address:
+            ticket = secrets.token_hex(16)
+            with self._lock:
+                now = time.time()
+                for old in [key for key, (at, _) in self._tickets.items() if now - at > TICKET_SECONDS]: del self._tickets[old]
+                while len(self._tickets) >= TICKETS: del self._tickets[min(self._tickets, key=lambda key: self._tickets[key][0])]
+                self._tickets[ticket] = (now, address)
+        return dict(result, ticket=ticket, link=address if result['ok'] else '')
+
+    def ticket(self, actor, ticket):
+        self.service.accounts.admin(actor)
+        with self._lock:
+            kept = self._tickets.get(ticket if isinstance(ticket, str) else '')
+        if not kept or time.time() - kept[0] > TICKET_SECONDS: raise CheckoutError('This player link has expired. Press Play again.')
+        return dict(url=kept[1])
+
+    def _first_working(self, name, urls):
+        first = None
+        for url in urls:
+            try:
+                result = self._watch(name, url)
+            except CheckoutError as problem:
+                result = self._result(name, False, str(problem).rstrip('.'), host=urlsplit(url).hostname or '')
+            if result['ok']: return dict(result, address=url)
+            first = first or result
+        return first
+
+    @staticmethod
+    def _result(name, ok, verdict, **more):
+        result = dict(ok=ok, name=name, verdict=verdict, status=0, format='', tracks='', bytes=0, seconds=0.0, firstByteMs=0, kbps=0, host='', hls=False)
+        result.update(more)
+        return result
+
+    @staticmethod
+    def _format(head, content_type):
+        for at in range(min(188, max(0, len(head) - 377))):  # a live stream may be joined mid-packet
+            if head[at] == 0x47 and head[at + 188] == 0x47 and head[at + 376] == 0x47: return 'MPEG-TS'
+        if head[4:8] == b'ftyp': return 'MP4'
+        if head[:4] == b'\x1a\x45\xdf\xa3': return 'MKV'
+        if head[:4] == b'RIFF' and head[8:12] == b'AVI ': return 'AVI'
+        if head[:3] == b'FLV': return 'FLV'
+        if head[:3] == b'ID3' or head[:2] in (b'\xff\xf1', b'\xff\xf9'): return 'Audio'
+        kind = content_type.split(';')[0].strip().lower()
+        return 'Video' if kind.startswith('video/') else ''
+
+    TS_STREAMS = {0x01: 'MPEG-2 video', 0x02: 'MPEG-2 video', 0x10: 'MPEG-4 video', 0x1b: 'H.264 video', 0x24: 'HEVC video',
+                  0x03: 'MP2 audio', 0x04: 'MP2 audio', 0x0f: 'AAC audio', 0x11: 'AAC audio', 0x81: 'AC-3 audio', 0x87: 'E-AC-3 audio'}
+    TS_PRIVATE = {0x6a: 'AC-3 audio', 0x7a: 'E-AC-3 audio', 0x7b: 'DTS audio', 0x59: 'subtitles', 0x56: 'teletext'}
+    FILE_MARKS = ((b'V_MPEGH/ISO/HEVC', 'HEVC video'), (b'hvc1', 'HEVC video'), (b'hev1', 'HEVC video'),
+                  (b'V_MPEG4/ISO/AVC', 'H.264 video'), (b'avc1', 'H.264 video'), (b'avc3', 'H.264 video'),
+                  (b'V_MPEG4/ISO/ASP', 'MPEG-4 video'), (b'XVID', 'MPEG-4 video'), (b'DX50', 'MPEG-4 video'), (b'V_AV1', 'AV1 video'), (b'av01', 'AV1 video'),
+                  (b'A_EAC3', 'E-AC-3 audio'), (b'ec-3', 'E-AC-3 audio'), (b'A_AC3', 'AC-3 audio'), (b'ac-3', 'AC-3 audio'),
+                  (b'A_AAC', 'AAC audio'), (b'mp4a', 'AAC audio'), (b'A_DTS', 'DTS audio'), (b'A_MPEG/L3', 'MP3 audio'), (b'A_OPUS', 'Opus audio'))
+
+    @classmethod
+    def _tracks(cls, head, kind):
+        """What the stream says it carries (for example "H.264 video, AAC audio"), read from its own headers."""
+        found = []
+        def add(label):
+            if label not in found: found.append(label)
+        if kind == 'MPEG-TS':
+            start = next((at for at in range(min(188, max(0, len(head) - 377)))
+                          if head[at] == 0x47 and head[at + 188] == 0x47 and head[at + 376] == 0x47), None)
+            program = None
+            for at in range(start or 0, len(head) - 187, 188) if start is not None else ():
+                packet = head[at:at + 188]
+                if packet[0] != 0x47 or not packet[1] & 0x40: continue  # only packets that begin a table
+                pid = (packet[1] & 0x1f) << 8 | packet[2]
+                if pid != 0 and pid != program: continue
+                body = 4 + (1 + packet[4] if packet[3] & 0x20 else 0)
+                if body >= 187: continue
+                table = packet[body + 1 + packet[body]:]
+                if len(table) < 12: continue
+                end = min(len(table), 3 + ((table[1] & 0x0f) << 8 | table[2]) - 4)
+                if pid == 0 and table[0] == 0x00 and program is None:
+                    for item in range(8, end - 3, 4):
+                        if table[item] << 8 | table[item + 1]:
+                            program = (table[item + 2] & 0x1f) << 8 | table[item + 3]; break
+                elif pid == program and table[0] == 0x02:
+                    item = 12 + ((table[10] & 0x0f) << 8 | table[11])
+                    while item + 5 <= end:
+                        kind_byte, extra = table[item], (table[item + 3] & 0x0f) << 8 | table[item + 4]
+                        if kind_byte in cls.TS_STREAMS: add(cls.TS_STREAMS[kind_byte])
+                        elif kind_byte == 0x06:
+                            tag = item + 5
+                            while tag + 2 <= min(end, item + 5 + extra):
+                                if table[tag] in cls.TS_PRIVATE: add(cls.TS_PRIVATE[table[tag]])
+                                tag += 2 + table[tag + 1]
+                        item += 5 + extra
+                    break
+        else:
+            for mark, label in cls.FILE_MARKS:
+                if mark in head: add(label)
+        found.sort(key=lambda label: (not label.endswith('video'), not label.endswith('audio')))
+        return ', '.join(found)
+
+    def _watch(self, name, url, depth=0):
+        """Open one stream and read a few seconds of it, the way a player starting playback does."""
+        started = time.monotonic()
+        response, final = self._get(url)
+        host = urlsplit(final).hostname or ''
+        try:
+            status = response.status_code
+            content_type = str(response.headers.get('Content-Type') or '')
+            if status not in (200, 206):
+                return self._result(name, False, STATUS_REASONS.get(status, 'The server answered with error %d' % status), status=status, host=host)
+            head, size, first, deadline = b'', 0, None, started + PROBE_SECONDS
+            try:
+                for chunk in response.iter_content(32768):
+                    if not chunk: continue
+                    if first is None: first = time.monotonic()
+                    size += len(chunk)
+                    if len(head) < 262144: head += chunk
+                    if size >= PROBE_BYTES or time.monotonic() > deadline: break
+            except requests.exceptions.RequestException:
+                if not size:
+                    return self._result(name, False, 'Connected, but the server sent no video', status=status, host=host)
+            ended = time.monotonic()
+        finally:
+            response.close()
+        if not size:
+            return self._result(name, False, 'Connected, but the server sent no video', status=status, host=host)
+        start = head.lstrip(b'\xef\xbb\xbf \r\n\t')
+        if start.startswith(b'#EXTM3U'):
+            inner = next((line.strip() for line in head.decode('utf-8', 'replace').splitlines() if line.strip() and not line.startswith('#')), '')
+            if not inner or depth >= 2:
+                return self._result(name, False, 'The stream\'s playlist has nothing in it', status=status, host=host, hls=True)
+            result = self._watch(name, urljoin(final, inner), depth + 1)
+            result['hls'] = True
+            return result
+        if start[:1] == b'<' or start[:1] == b'{':
+            return self._result(name, False, 'The server sent a web page or message instead of video', status=status, host=host, bytes=size)
+        kind = self._format(head, content_type)
+        took = max(ended - (first or started), 0.05)
+        kbps = int(size * 8 / took / 1000)
+        if not kind:
+            return self._result(name, False, 'The server sent data that is not recognisable video', status=status, host=host, bytes=size,
+                                seconds=round(ended - started, 2), firstByteMs=int(((first or started) - started) * 1000), kbps=kbps)
+        return self._result(name, True, 'Plays', status=status, format=kind, tracks=self._tracks(head, kind), bytes=size, seconds=round(ended - started, 2),
+                            firstByteMs=int(((first or started) - started) * 1000), kbps=kbps, host=host)

@@ -1,0 +1,272 @@
+"""Owner's stream tester: reading a line's lists and checking that streams really play."""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock
+
+import requests
+from cryptography.fernet import Fernet
+
+from streambot import stream_test
+from streambot.config import load_config
+from streambot.service import CheckoutError, CheckoutService
+from streambot.store import Store
+from streambot.stream_test import StreamTester
+
+ADMIN = 9001
+BASE = 'http://tv.example'
+LOGIN = 'username=alice&password=s3cret'
+TS = (b'\x47' + b'\x00' * 187) * 400
+MP4 = b'\x00\x00\x00\x20ftypisom' + b'\x00' * 5000
+
+
+class Answer:
+    def __init__(self, status=200, body=b'', headers=None):
+        self.status_code = status; self.body = body; self.headers = headers or {}; self.closed = False
+
+    def iter_content(self, size):
+        for at in range(0, len(self.body), size): yield self.body[at:at + size]
+
+    def close(self): self.closed = True
+
+
+class Server:
+    """A pretend streaming server: answers by URL and remembers what was asked."""
+    def __init__(self): self.pages = {}; self.asked = []
+
+    def get(self, url, **options):
+        self.asked.append(url)
+        self.options = options
+        answer = self.pages.get(url)
+        if isinstance(answer, Exception): raise answer
+        return answer or Answer(404)
+
+
+class StreamTesterTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
+        store = Store(Path(self.temp.name) / 'db.sqlite3', Fernet.generate_key())
+        self.service = CheckoutService(load_config(env={'APP_MODE': 'demo', 'SUPPORT_ADMIN_ID': str(ADMIN)}), store, Mock(), Mock())
+        self.server = Server()
+        self.hosts = []
+        self.tester = StreamTester(self.service, session=self.server, public=self.hosts.append)
+        api = BASE + '/player_api.php?' + LOGIN
+        self.put(api, dict(user_info=dict(auth=1, status='Active', exp_date='1900000000', is_trial='0', active_cons='1', max_connections='2')))
+        self.put(api + '&action=get_live_streams', [dict(stream_id=11, name='Sky Sports F1', category_id='2'),
+                                                    dict(stream_id=12, name='BBC One', category_id='1'), dict(name='broken')])
+        self.put(api + '&action=get_live_categories', [dict(category_id='1', category_name='UK | ENTERTAINMENT'), dict(category_id='2', category_name='UK | SPORTS'),
+                                                       dict(category_id='3', category_name='EMPTY ONE')])
+        self.put(api + '&action=get_vod_streams', [dict(stream_id=21, name='Dune', container_extension='mkv', category_id='7')])
+        self.put(api + '&action=get_vod_categories', [dict(category_id='7', category_name='SCI-FI')])
+        self.put(api + '&action=get_series', [dict(series_id=31, name='The Bear')])
+        self.put(api + '&action=get_series_info&series_id=31', dict(episodes={'2': [dict(id='314', season=2, episode_num=4, container_extension='mp4')]}))
+        self.link = dict(link=BASE + '/get.php?' + LOGIN + '&type=m3u_plus')
+
+    def put(self, url, value, **more):
+        self.server.pages[url] = Answer(body=json.dumps(value).encode() if not isinstance(value, bytes) else value, **more)
+
+    def test_line_details_lists_and_search(self):
+        opened = self.tester.open(ADMIN, self.link)
+        self.assertEqual((opened['mode'], opened['host'], opened['counts']), ('xtream', 'tv.example', dict(live=-1, movies=-1, series=-1)))
+        self.assertEqual(opened['account'], dict(known=True, status='Active', expiresAt=1900000000, trial=False, activeConnections=1, maxConnections=2))
+        self.assertEqual(self.server.options['headers']['User-Agent'], stream_test.AGENT)
+        self.assertFalse(self.server.options['allow_redirects'])
+        # Server + username + password is the same thing as the link.
+        typed = dict(server='tv.example', username='alice', password='s3cret')
+        self.assertEqual(self.tester.open(ADMIN, typed)['account']['status'], 'Active')
+        found = self.tester.list(ADMIN, dict(typed, kind='live', q='sky'))
+        cats = [dict(name='UK | ENTERTAINMENT', count=1), dict(name='UK | SPORTS', count=1)]  # the server's order; empty ones left out
+        self.assertEqual(found, dict(total=2, matched=1, categories=cats, items=[dict(id='11', name='Sky Sports F1', category='UK | SPORTS')]))
+        asked = len(self.server.asked)
+        some = self.tester.list(ADMIN, dict(self.link, kind='live', limit=1, shuffle=True))
+        self.assertEqual((some['total'], len(some['items'])), (2, 1))
+        self.assertEqual(self.tester.list(ADMIN, dict(typed, kind='live', q='bbc'))['items'][0]['id'], '12')
+        self.assertEqual(len(self.server.asked), asked + 2)  # the link fetched its list and categories once; the typed login reused its own
+        # Browsing one category, in the server's order or at random.
+        only = self.tester.list(ADMIN, dict(self.link, kind='live', category='UK | SPORTS'))
+        self.assertEqual((only['matched'], [i['name'] for i in only['items']]), (1, ['Sky Sports F1']))
+        self.assertEqual(self.tester.list(ADMIN, dict(self.link, kind='live', category='UK | SPORTS', q='bbc'))['matched'], 0)
+        self.assertEqual([i['id'] for i in self.tester.list(ADMIN, dict(self.link, kind='live'))['items']], ['11', '12'])
+        self.assertEqual(self.tester.list(ADMIN, dict(self.link, kind='movie'))['items'], [dict(id='21', name='Dune', category='SCI-FI')])
+        # A server that offers no categories still lists its shows.
+        shows = self.tester.list(ADMIN, dict(self.link, kind='series'))
+        self.assertEqual((shows['items'], shows['categories']), ([dict(id='31', name='The Bear', category='')], []))
+        for bad in (dict(self.link, kind='radio'), dict(self.link, kind='live', limit=26), dict(self.link, kind='live', q='x' * 81), dict(self.link, kind='live', shuffle='yes'),
+                    dict(kind='live'), dict(link='ftp://tv.example/a', kind='live'), dict(link='not a link', kind='live')):
+            with self.assertRaises(CheckoutError): self.tester.list(ADMIN, bad)
+        with self.assertRaises(CheckoutError): self.tester.open(4242, self.link)  # owner only
+
+    def test_wrong_login_and_unreachable_server(self):
+        self.put(BASE + '/player_api.php?username=alice&password=wrong', dict(user_info=dict(auth=0)))
+        with self.assertRaisesRegex(CheckoutError, 'refused this username'): self.tester.open(ADMIN, dict(server=BASE, username='alice', password='wrong'))
+        self.server.pages[BASE + '/player_api.php?username=bob&password=x'] = requests.exceptions.ConnectTimeout()
+        with self.assertRaisesRegex(CheckoutError, 'did not answer in time'): self.tester.open(ADMIN, dict(server=BASE, username='bob', password='x'))
+        self.tester.public = Mock(side_effect=CheckoutError('That address is not a public streaming server.'))
+        with self.assertRaisesRegex(CheckoutError, 'not a public'): self.tester.open(ADMIN, self.link)
+
+    def test_only_public_hosts_are_contacted(self):
+        for host in ('127.0.0.1', '10.0.0.5', '192.168.1.1', '169.254.169.254', 'localhost'):
+            with self.assertRaises(CheckoutError, msg=host): stream_test._public(host)
+        stream_test._public('93.184.216.34')
+
+    def test_live_movie_and_show_are_played_and_measured(self):
+        self.server.pages[BASE + '/live/alice/s3cret/11.ts'] = Answer(body=TS, headers={'Content-Type': 'video/mp2t'})
+        live = self.tester.probe(ADMIN, dict(self.link, kind='live', id='11'))
+        self.assertEqual((live['ok'], live['name'], live['verdict'], live['format'], live['status'], live['host'], live['hls']),
+                         (True, 'Sky Sports F1', 'Plays', 'MPEG-TS', 200, 'tv.example', False))
+        self.assertEqual(live['bytes'], len(TS)); self.assertGreater(live['kbps'], 0)
+        self.assertNotIn('s3cret', json.dumps(live))
+        # A movie served from another host after a redirect.
+        self.server.pages[BASE + '/movie/alice/s3cret/21.mkv'] = Answer(302, headers={'Location': 'http://cdn.example/v/21.mkv?t=1'})
+        self.server.pages['http://cdn.example/v/21.mkv?t=1'] = Answer(206, b'\x1a\x45\xdf\xa3' + b'\x00' * 900)
+        movie = self.tester.probe(ADMIN, dict(self.link, kind='movie', id='21'))
+        self.assertEqual((movie['ok'], movie['format'], movie['status'], movie['host']), (True, 'MKV', 206, 'cdn.example'))
+        self.assertIn('cdn.example', self.hosts)  # the redirect target was checked too
+        # A show is tested on its first listed episode.
+        self.server.pages[BASE + '/series/alice/s3cret/314.mp4'] = Answer(body=MP4)
+        show = self.tester.probe(ADMIN, dict(self.link, kind='series', id='31'))
+        self.assertEqual((show['ok'], show['name'], show['format']), (True, 'The Bear · S2E4', 'MP4'))
+
+    def test_result_says_what_video_and_audio_the_stream_carries(self):
+        def packet(pid, table):
+            body = bytes([0x47, 0x40 | pid >> 8, pid & 0xff, 0x10, 0x00]) + table
+            return body + b'\xff' * (188 - len(body))
+        pat = bytes([0x00, 0xb0, 13, 0, 1, 0xc1, 0, 0, 0, 1, 0xe1, 0x00]) + b'\0' * 4                    # programme 1 is described on PID 0x100
+        streams = bytes([0x24, 0xe1, 0x01, 0xf0, 0, 0x0f, 0xe1, 0x02, 0xf0, 0, 0x06, 0xe1, 0x03, 0xf0, 2, 0x6a, 0])  # HEVC, AAC, private AC-3
+        pmt = bytes([0x02, 0xb0, 13 + len(streams), 0, 1, 0xc1, 0, 0, 0xe1, 0x01, 0xf0, 0]) + streams + b'\0' * 4
+        filler = bytes([0x47, 0x1f, 0xff, 0x10]) + b'\xff' * 184
+        live = b'\x00' * 37 + filler * 3 + packet(0, pat) + filler + packet(0x100, pmt) + filler * 400   # joined mid-packet, as live streams are
+        self.server.pages[BASE + '/live/alice/s3cret/11.ts'] = Answer(body=live)
+        result = self.tester.probe(ADMIN, dict(self.link, kind='live', id='11'))
+        self.assertEqual((result['ok'], result['format'], result['tracks']), (True, 'MPEG-TS', 'HEVC video, AAC audio, AC-3 audio'))
+        self.server.pages[BASE + '/movie/alice/s3cret/21.mkv'] = Answer(body=b'\x1a\x45\xdf\xa3' + b'\0' * 90 + b'V_MPEG4/ISO/AVC' + b'\0' * 40 + b'A_DTS' + b'\0' * 500)
+        self.assertEqual(self.tester.probe(ADMIN, dict(self.link, kind='movie', id='21'))['tracks'], 'H.264 video, DTS audio')
+        self.server.pages[BASE + '/live/alice/s3cret/12.ts'] = Answer(body=TS)  # plays, but says nothing about itself in the part read
+        self.assertEqual(self.tester.probe(ADMIN, dict(self.link, kind='live', id='12'))['tracks'], '')
+        # A show is tested on its first episode, labelled with its season even when the episode does not carry one.
+        self.put(BASE + '/player_api.php?' + LOGIN + '&action=get_series_info&series_id=31', dict(episodes={'3': [dict(id='900', episode_num=1)]}))
+        self.server.pages[BASE + '/series/alice/s3cret/900.mp4'] = Answer(body=MP4)
+        self.assertEqual(self.tester.probe(ADMIN, dict(self.link, kind='series', id='31'))['name'], 'The Bear · S3E1')
+
+    def test_play_hands_out_a_ticket_only_for_a_stream_that_works(self):
+        self.server.pages[BASE + '/alice/s3cret/11'] = Answer(body=TS)  # only the older address form works for this channel
+        played = self.tester.play(ADMIN, dict(self.link, kind='live', id='11'))
+        self.assertEqual((played['ok'], played['format'], played['link']), (True, 'MPEG-TS', BASE + '/alice/s3cret/11'))
+        self.assertRegex(played['ticket'], '^[0-9a-f]{32}$')
+        self.assertEqual(self.tester.ticket(ADMIN, played['ticket']), dict(url=BASE + '/alice/s3cret/11'))
+        self.assertNotIn('address', played)
+        self.assertNotIn('address', self.tester.probe(ADMIN, dict(self.link, kind='live', id='11')))
+        failed = self.tester.play(ADMIN, dict(self.link, kind='live', id='12'))
+        self.assertEqual((failed['ok'], failed['ticket'], failed['link']), (False, '', ''))
+        for bad in ('', 'nope', '0' * 32, None):
+            with self.assertRaises(CheckoutError): self.tester.ticket(ADMIN, bad)
+        with self.assertRaises(CheckoutError): self.tester.ticket(4242, played['ticket'])  # owner only
+        self.tester._tickets[played['ticket']] = (0, BASE + '/alice/s3cret/11')
+        with self.assertRaisesRegex(CheckoutError, 'expired'): self.tester.ticket(ADMIN, played['ticket'])
+        old, stream_test.TICKETS = stream_test.TICKETS, 2
+        self.addCleanup(setattr, stream_test, 'TICKETS', old)
+        for _ in range(5): self.tester.play(ADMIN, dict(self.link, kind='live', id='11'))
+        self.assertEqual(len(self.tester._tickets), 2)  # old tickets make way for new ones
+
+    def test_failures_say_what_went_wrong(self):
+        probe = lambda number='12': self.tester.probe(ADMIN, dict(self.link, kind='live', id=number))
+        self.assertEqual((probe()['ok'], probe()['verdict'], probe()['status']), (False, 'The server has no such stream', 404))
+        self.assertEqual(self.server.asked[-2:], [BASE + '/live/alice/s3cret/12.ts', BASE + '/alice/s3cret/12'])  # both usual addresses tried
+        self.server.pages[BASE + '/live/alice/s3cret/12.ts'] = Answer(403)
+        self.assertIn('too many connections', probe()['verdict'])
+        self.server.pages[BASE + '/live/alice/s3cret/12.ts'] = Answer(body=b'')
+        self.assertEqual(probe()['verdict'], 'Connected, but the server sent no video')
+        self.server.pages[BASE + '/live/alice/s3cret/12.ts'] = Answer(body=b'<html><body>Offline</body></html>')
+        self.assertIn('web page', probe()['verdict'])
+        self.server.pages[BASE + '/live/alice/s3cret/12.ts'] = requests.exceptions.ConnectionError()
+        self.assertEqual(probe()['verdict'], 'Could not connect to the server')
+        # The older address form works when the usual one does not.
+        self.server.pages[BASE + '/alice/s3cret/12'] = Answer(body=TS)
+        self.assertTrue(probe()['ok'])
+        with self.assertRaisesRegex(CheckoutError, 'no longer in the list'): probe('999')
+        self.put(BASE + '/player_api.php?' + LOGIN + '&action=get_series_info&series_id=31', dict(episodes=[]))
+        self.assertIn('no episodes', self.tester.probe(ADMIN, dict(self.link, kind='series', id='31'))['verdict'])
+
+    def test_plain_m3u_file_and_single_stream_link(self):
+        listing = ('#EXTM3U\n#EXTINF:-1 tvg-id="a" group-title="News",BBC News\nhttp://tv.example/play/1\n'
+                   '#EXTINF:-1,Dune\nhttp://tv.example/movie/u/p/5.mp4\n#EXTINF:-1,The Bear S01E01\nhttp://tv.example/series/u/p/9.mkv\n').encode()
+        self.put('http://tv.example/list.m3u', listing)
+        source = dict(link='http://tv.example/list.m3u')
+        opened = self.tester.open(ADMIN, source)
+        self.assertEqual((opened['mode'], opened['account']['known'], opened['counts']), ('playlist', False, dict(live=1, movies=1, series=1)))
+        news = self.tester.list(ADMIN, dict(source, kind='live'))
+        self.assertEqual((news['items'], news['categories']), ([dict(id='1', name='BBC News', category='News')], [dict(name='News', count=1)]))
+        self.server.pages['http://tv.example/play/1'] = Answer(body=TS)
+        self.assertTrue(self.tester.probe(ADMIN, dict(source, kind='live', id='1'))['ok'])
+        self.server.pages['http://tv.example/series/u/p/9.mkv'] = Answer(body=b'\x1a\x45\xdf\xa3' + b'\x00' * 500)
+        self.assertEqual(self.tester.probe(ADMIN, dict(source, kind='series', id='1'))['name'], 'The Bear S01E01')
+        # A single stream link, here one that plays through its own playlist of segments.
+        self.put('http://tv.example/hls/9.m3u8', b'#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\nseg1.ts\n')
+        self.server.pages['http://tv.example/hls/seg1.ts'] = Answer(body=TS)
+        single = dict(link='http://tv.example/hls/9.m3u8')
+        self.assertEqual(self.tester.open(ADMIN, single)['mode'], 'stream')
+        result = self.tester.probe(ADMIN, dict(single, kind='direct'))
+        self.assertEqual((result['ok'], result['format'], result['hls']), (True, 'MPEG-TS', True))
+
+    def test_a_full_size_playlist_with_awkward_titles_and_no_addresses(self):
+        # The shape of a real export: titles with commas, a stray attribute block, and a placeholder where each address should be.
+        listing = ('#EXTM3U\r\n#EXTINF:-1,Short Circuit 2 (1988)\r\n{URL_1}\r\n'
+                   '#EXTINF:-1,Sealed, Delivered for Christmas (2014)" tvg-logo="http://img/x.jpg" group-title="Movies - Christmas",Signed, Sealed, Delivered for Christmas (2014)\r\n{URL_1}\r\n'
+                   '#EXTINF:-1,Evelyn - 2002\r\n{URL_1}\r\n#EXTINF:-1,USA: CBS Kiro (Seattle,WA) VIP\r\n{URL_1}\r\n'
+                   '#EXTINF:-1,The Bear S02 E04\r\n{URL_1}\r\n#EXTINF:-1,Pawn Stars S2019 E13\r\n{URL_1}\r\n\r\n').encode()
+        self.put('http://tv.example/big.m3u', listing)
+        source = dict(link='http://tv.example/big.m3u')
+        self.assertEqual(self.tester.open(ADMIN, source)['counts'], dict(live=1, movies=3, series=2))
+        names = lambda kind, q: [i['name'] for i in self.tester.list(ADMIN, dict(source, kind=kind, q=q))['items']]
+        self.assertEqual(names('movie', 'signed'), ['Signed, Sealed, Delivered for Christmas (2014)'])
+        self.assertEqual(names('live', 'cbs'), ['USA: CBS Kiro (Seattle,WA) VIP'])
+        self.assertEqual(names('series', 's'), ['The Bear S02 E04', 'Pawn Stars S2019 E13'])
+        self.assertEqual(len(self.tester.list(ADMIN, dict(source, kind='movie', limit=2))['items']), 2)
+        movies = self.tester.list(ADMIN, dict(source, kind='movie', category='Movies - Christmas'))
+        self.assertEqual((movies['categories'], movies['matched'], movies['items'][0]['category']),
+                         ([dict(name='Movies - Christmas', count=1)], 1, 'Movies - Christmas'))
+        picked = self.tester.list(ADMIN, dict(source, kind='movie', shuffle=True, limit=3))
+        self.assertEqual(sorted(i['id'] for i in picked['items']), ['1', '2', '3'])
+        asked = len(self.server.asked)
+        result = self.tester.probe(ADMIN, dict(source, kind='series', id='1'))
+        self.assertEqual((result['ok'], result['name']), (False, 'The Bear S02 E04'))
+        self.assertIn('no stream address', result['verdict'])
+        self.assertEqual(len(self.server.asked), asked)  # nothing is contacted for a placeholder
+        for bad in ('0', '3', 'x', ''):
+            with self.assertRaises(CheckoutError): self.tester.probe(ADMIN, dict(source, kind='series', id=bad))
+
+    def test_an_m3u_link_still_works_when_the_server_has_no_line_details(self):
+        del self.server.pages[BASE + '/player_api.php?' + LOGIN]
+        del self.server.pages[BASE + '/player_api.php?' + LOGIN + '&action=get_live_streams']
+        self.put(self.link['link'], b'#EXTM3U\n#EXTINF:-1,BBC One\nhttp://tv.example/alice/s3cret/12\n')
+        opened = self.tester.open(ADMIN, self.link)
+        self.assertEqual((opened['mode'], opened['counts']['live']), ('playlist', 1))
+        self.assertEqual(self.tester.list(ADMIN, dict(self.link, kind='live', q='bbc'))['items'], [dict(id='1', name='BBC One', category='')])
+        self.server.pages['http://tv.example/alice/s3cret/12'] = Answer(body=TS)
+        self.assertTrue(self.tester.probe(ADMIN, dict(self.link, kind='live', id='1'))['ok'])
+
+    def test_lists_are_not_kept_forever_and_oversized_lists_are_refused(self):
+        self.tester.list(ADMIN, dict(self.link, kind='live'))
+        self.assertEqual(len(self.tester._kept), 1)
+        for key in list(self.tester._kept): self.tester._kept[key] = (0, self.tester._kept[key][1])
+        asked = len(self.server.asked)
+        self.tester.list(ADMIN, dict(self.link, kind='live'))
+        self.assertEqual(len(self.server.asked), asked + 2)  # list and categories read again once the kept copy is old
+        self.put(BASE + '/player_api.php?' + LOGIN + '&action=get_vod_streams', b'[' + b' ' * 4096 + b']')
+        old, stream_test.LIST_BYTES = stream_test.LIST_BYTES, 1024
+        self.addCleanup(setattr, stream_test, 'LIST_BYTES', old)
+        tester = StreamTester(self.service, session=self.server, public=lambda host: None)
+        with self.assertRaisesRegex(CheckoutError, 'too large'): tester._download(BASE + '/player_api.php?' + LOGIN + '&action=get_vod_streams', 1024)
+        # An M3U file arrives in pieces; an entry split across two pieces is still read whole.
+        reader = stream_test._FileReader()
+        whole = b'#EXTM3U\n#EXTINF:-1 group-title="UK | SPORTS",Sky Sports F1\nhttp://tv.example/live/u/p/1.ts\n#EXTINF:-1 group-title="SCI-FI",Dune\nhttp://tv.example/movie/u/p/2.mkv'
+        for at in range(0, len(whole), 7): reader.feed(whole[at:at + 7])
+        lists = reader.finish()
+        self.assertEqual((lists['live'].get('1'), lists['movie'].get('1')),
+                         (('Sky Sports F1', ('url', 'http://tv.example/live/u/p/1.ts')), ('Dune', ('url', 'http://tv.example/movie/u/p/2.mkv'))))
+        self.assertEqual((lists['live'].categories, lists['movie'].categories, len(lists['series'])), ([('UK | SPORTS', 1)], [('SCI-FI', 1)], 0))
+
+
+if __name__ == '__main__':
+    unittest.main()

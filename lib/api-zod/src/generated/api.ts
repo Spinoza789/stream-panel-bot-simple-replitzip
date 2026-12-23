@@ -785,6 +785,190 @@ export const ListSiteLinesResponse = zod.object({
   panelUrl: zod.string(),
 });
 
+export const openStreamTestBodyLinkMax = 2000;
+
+export const openStreamTestBodyServerMax = 300;
+
+export const openStreamTestBodyUsernameMax = 200;
+
+export const openStreamTestBodyPasswordMax = 200;
+
+export const OpenStreamTestBody = zod.object({
+  link: zod
+    .string()
+    .max(openStreamTestBodyLinkMax)
+    .optional()
+    .describe("An M3U link or a single stream link"),
+  server: zod.string().max(openStreamTestBodyServerMax).optional(),
+  username: zod.string().max(openStreamTestBodyUsernameMax).optional(),
+  password: zod.string().max(openStreamTestBodyPasswordMax).optional(),
+});
+
+export const OpenStreamTestResponse = zod.object({
+  mode: zod.enum(["xtream", "playlist", "stream"]),
+  host: zod.string(),
+  account: zod.object({
+    known: zod
+      .boolean()
+      .describe("False when the server does not report the state of the line"),
+    status: zod.string(),
+    expiresAt: zod.number().int().describe("Unix time"),
+    trial: zod.boolean(),
+    activeConnections: zod.number().int(),
+    maxConnections: zod.number().int(),
+  }),
+  counts: zod.object({
+    live: zod.number().int().describe("-1 until the list has been read"),
+    movies: zod.number().int(),
+    series: zod.number().int(),
+  }),
+});
+
+export const listStreamTestBodyLinkMax = 2000;
+
+export const listStreamTestBodyServerMax = 300;
+
+export const listStreamTestBodyUsernameMax = 200;
+
+export const listStreamTestBodyPasswordMax = 200;
+
+export const listStreamTestBodyQMax = 80;
+
+export const listStreamTestBodyCategoryMax = 200;
+
+export const listStreamTestBodyLimitMax = 25;
+
+export const ListStreamTestBody = zod.object({
+  link: zod
+    .string()
+    .max(listStreamTestBodyLinkMax)
+    .optional()
+    .describe("An M3U link or a single stream link"),
+  server: zod.string().max(listStreamTestBodyServerMax).optional(),
+  username: zod.string().max(listStreamTestBodyUsernameMax).optional(),
+  password: zod.string().max(listStreamTestBodyPasswordMax).optional(),
+  kind: zod.enum(["live", "movie", "series"]),
+  q: zod.string().max(listStreamTestBodyQMax).optional(),
+  category: zod
+    .string()
+    .max(listStreamTestBodyCategoryMax)
+    .optional()
+    .describe("Only entries in this category"),
+  shuffle: zod
+    .boolean()
+    .optional()
+    .describe("Pick at random instead of the first in order"),
+  limit: zod.number().int().min(1).max(listStreamTestBodyLimitMax).optional(),
+});
+
+export const ListStreamTestResponse = zod.object({
+  total: zod.number().int(),
+  matched: zod.number().int(),
+  categories: zod.array(
+    zod.object({
+      name: zod.string(),
+      count: zod.number().int(),
+    }),
+  ),
+  items: zod.array(
+    zod.object({
+      id: zod.string(),
+      name: zod.string(),
+      category: zod.string(),
+    }),
+  ),
+});
+
+export const probeStreamTestBodyLinkMax = 2000;
+
+export const probeStreamTestBodyServerMax = 300;
+
+export const probeStreamTestBodyUsernameMax = 200;
+
+export const probeStreamTestBodyPasswordMax = 200;
+
+export const probeStreamTestBodyIdMax = 40;
+
+export const ProbeStreamTestBody = zod.object({
+  link: zod
+    .string()
+    .max(probeStreamTestBodyLinkMax)
+    .optional()
+    .describe("An M3U link or a single stream link"),
+  server: zod.string().max(probeStreamTestBodyServerMax).optional(),
+  username: zod.string().max(probeStreamTestBodyUsernameMax).optional(),
+  password: zod.string().max(probeStreamTestBodyPasswordMax).optional(),
+  kind: zod.enum(["live", "movie", "series", "direct"]),
+  id: zod.string().max(probeStreamTestBodyIdMax).optional(),
+});
+
+export const ProbeStreamTestResponse = zod.object({
+  ok: zod.boolean(),
+  name: zod.string(),
+  verdict: zod.string(),
+  status: zod.number().int().describe("HTTP status"),
+  format: zod.string(),
+  tracks: zod
+    .string()
+    .describe(
+      "What the stream's own headers say it carries; empty when they were not in the part read",
+    ),
+  bytes: zod.number().int(),
+  seconds: zod.number(),
+  firstByteMs: zod.number().int(),
+  kbps: zod.number().int(),
+  host: zod.string().describe("The host that served the stream"),
+  hls: zod.boolean(),
+});
+
+export const playStreamTestBodyLinkMax = 2000;
+
+export const playStreamTestBodyServerMax = 300;
+
+export const playStreamTestBodyUsernameMax = 200;
+
+export const playStreamTestBodyPasswordMax = 200;
+
+export const playStreamTestBodyIdMax = 40;
+
+export const PlayStreamTestBody = zod.object({
+  link: zod
+    .string()
+    .max(playStreamTestBodyLinkMax)
+    .optional()
+    .describe("An M3U link or a single stream link"),
+  server: zod.string().max(playStreamTestBodyServerMax).optional(),
+  username: zod.string().max(playStreamTestBodyUsernameMax).optional(),
+  password: zod.string().max(playStreamTestBodyPasswordMax).optional(),
+  kind: zod.enum(["live", "movie", "series", "direct"]),
+  id: zod.string().max(playStreamTestBodyIdMax).optional(),
+});
+
+export const PlayStreamTestResponse = zod.object({
+  ok: zod.boolean(),
+  name: zod.string(),
+  verdict: zod.string(),
+  status: zod.number().int().describe("HTTP status"),
+  format: zod.string(),
+  tracks: zod
+    .string()
+    .describe(
+      "What the stream's own headers say it carries; empty when they were not in the part read",
+    ),
+  bytes: zod.number().int(),
+  seconds: zod.number(),
+  firstByteMs: zod.number().int(),
+  kbps: zod.number().int(),
+  host: zod.string().describe("The host that served the stream"),
+  hls: zod.boolean(),
+  ticket: zod
+    .string()
+    .describe(
+      "Names the stream for the player; empty when the stream did not play",
+    ),
+  link: zod.string().describe("The stream's own address"),
+});
+
 export const GetPanelAccountResponse = zod.object({
   username: zod.string(),
   url: zod.string(),

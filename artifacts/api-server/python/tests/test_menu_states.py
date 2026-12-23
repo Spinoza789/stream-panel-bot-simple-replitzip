@@ -28,10 +28,39 @@ class MenuStateTests(unittest.TestCase):
 
     def buttons(self, payload): return [b['callback_data'] for row in payload['reply_markup']['inline_keyboard'] for b in row]
 
-    def subscribe(self, expires):
-        order = self.service.create_order('month-1', 'usdc-ethereum', owner_telegram_id=42, request_key='k' + str(expires))['order']
-        self.store.update(order['id'], status='fulfilled', credentials={'username': 'sub-user', 'password': 'sub-pass', 'panel_id': '900', 'expires_at': expires})
+    def subscribe(self, expires, username='sub-user', panel_id='900'):
+        order = self.service.create_order('month-1', 'usdc-ethereum', owner_telegram_id=42, request_key='k' + username + str(expires))['order']
+        self.store.update(order['id'], status='fulfilled', credentials={'username': username, 'password': username + '-pass', 'panel_id': panel_id, 'expires_at': expires})
         return order
+
+    def test_subscriber_can_buy_another_subscription_and_sees_both(self):
+        first = self.subscribe(int(time.time()) + 31 * DAY)
+        menu = self.tap('menu')
+        self.assertIn('menu:another', self.buttons(menu)); self.assertIn('menu:another', self.buttons(self.tap('menu:account')))
+        offer = self.tap('menu:another')
+        self.assertIn('BUY ANOTHER SUBSCRIPTION', offer['text']); self.assertIn('stays exactly as it is', offer['text'])
+        self.assertIn('plan:pick:1:0:1', self.buttons(offer))
+        coins = self.tap('plan:pick:1:0:1')
+        quote = next(d for d in self.buttons(coins) if d.startswith('pay:quote:'))
+        self.tap(quote)
+        fresh = [o for o in self.store.telegram_orders(42) if o['id'] != first['id']]
+        self.assertEqual(len(fresh), 1); self.assertEqual(fresh[0]['status'], 'pending')
+        self.assertNotIn('renew_of', fresh[0]['plan'])  # a login of its own, not an extension of the first
+        self.store.update(fresh[0]['id'], status='fulfilled',
+                          credentials={'username': 'second', 'password': 'second-pass', 'panel_id': '901', 'expires_at': int(time.time()) + 3 * DAY})
+        menu = self.tap('menu')
+        self.assertIn('You have 2 subscriptions', menu['text']); self.assertIn('sub-user', menu['text']); self.assertIn('second', menu['text'])
+        self.assertIn('🟠 Ends', menu['text']); self.assertIn('🟢 Until', menu['text'])
+        self.assertEqual(self.buttons(menu)[:4], ['menu:login', 'pay:renew:' + first['id'], 'pay:renew:' + fresh[0]['id'], 'menu:another'])
+        login = self.tap('menu:login')
+        for word in ('Username: sub-user', 'Password: sub-user-pass', 'Username: second', 'Password: second-pass'): self.assertIn(word, login['text'])
+        self.assertEqual(login['text'].count('<blockquote>'), 2); self.assertEqual(login['text'].count('</blockquote>'), 2)
+        account = self.tap('menu:account')
+        self.assertIn('sub-user', account['text']); self.assertIn('second', account['text'])
+        self.assertIn('pay:renew:' + fresh[0]['id'], self.buttons(account))
+
+    def test_buy_another_without_a_subscription_is_the_ordinary_plans_screen(self):
+        self.assertIn('PLANS AND PRICES', self.tap('menu:another')['text'])
 
     def test_subscriber_sees_expiry_and_the_right_call_to_action(self):
         order = self.subscribe(int(time.time()) + 31 * DAY)

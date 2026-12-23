@@ -595,6 +595,35 @@ def register_admin(app, service):
         return jsonify(site_lines.page(request.admin_actor, find=request.args.get('q', ''), kind=request.args.get('kind', ''),
                                        state=request.args.get('state', ''), number=page))
 
+    from .stream_test import StreamTester
+    stream_tester = StreamTester(service)
+
+    def stream_body():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict): raise CheckoutError('Invalid request.')
+        return data
+
+    @routes.post('/stream-test/open')
+    def stream_test_open():
+        return jsonify(stream_tester.open(request.admin_actor, stream_body()))
+
+    @routes.post('/stream-test/list')
+    def stream_test_list():
+        return jsonify(stream_tester.list(request.admin_actor, stream_body()))
+
+    @routes.post('/stream-test/probe')
+    def stream_test_probe():
+        return jsonify(stream_tester.probe(request.admin_actor, stream_body()))
+
+    @routes.post('/stream-test/play')
+    def stream_test_play():
+        return jsonify(stream_tester.play(request.admin_actor, stream_body()))
+
+    @routes.get('/stream-test/ticket/<ticket>')
+    def stream_test_ticket(ticket):
+        # Asked only by the gateway while it relays a stream; it is not on the gateway's list of browser routes.
+        return jsonify(stream_tester.ticket(request.admin_actor, ticket))
+
     @routes.get('/panel-account')
     def panel_account():
         # Owner's dashboard only: this router is reachable solely through the owner-authenticated gateway.

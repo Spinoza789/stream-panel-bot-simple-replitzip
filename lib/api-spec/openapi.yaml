@@ -355,6 +355,62 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SiteLinePage" }
+  /admin/stream-test/open:
+    post:
+      operationId: openStreamTest
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/StreamTestSource" }
+      responses:
+        "200":
+          description: What the link or login is and, when the server reports it, the state of the line
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StreamTestOpened" }
+  /admin/stream-test/list:
+    post:
+      operationId: listStreamTest
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/StreamTestListInput" }
+      responses:
+        "200":
+          description: Channels, movies or shows matching a search, or a random handful
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StreamTestList" }
+  /admin/stream-test/probe:
+    post:
+      operationId: probeStreamTest
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/StreamTestProbeInput" }
+      responses:
+        "200":
+          description: The result of opening one stream for a few seconds
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StreamTestResult" }
+  /admin/stream-test/play:
+    post:
+      operationId: playStreamTest
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/StreamTestProbeInput" }
+      responses:
+        "200":
+          description: The test result and, when the stream plays, a short-lived ticket for the dashboard's player
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StreamTestPlay" }
   /admin/panel-account:
     get:
       operationId: getPanelAccount
@@ -1484,6 +1540,119 @@ components:
         pages: { type: integer }
         totals: { $ref: "#/components/schemas/SiteLineTotals" }
         panelUrl: { type: string }
+    StreamTestSource:
+      type: object
+      additionalProperties: false
+      properties:
+        link: { type: string, maxLength: 2000, description: An M3U link or a single stream link }
+        server: { type: string, maxLength: 300 }
+        username: { type: string, maxLength: 200 }
+        password: { type: string, maxLength: 200 }
+    StreamTestListInput:
+      type: object
+      additionalProperties: false
+      required: [kind]
+      properties:
+        link: { type: string, maxLength: 2000, description: An M3U link or a single stream link }
+        server: { type: string, maxLength: 300 }
+        username: { type: string, maxLength: 200 }
+        password: { type: string, maxLength: 200 }
+        kind: { type: string, enum: [live, movie, series] }
+        q: { type: string, maxLength: 80 }
+        category: { type: string, maxLength: 200, description: Only entries in this category }
+        shuffle: { type: boolean, description: Pick at random instead of the first in order }
+        limit: { type: integer, minimum: 1, maximum: 25 }
+    StreamTestProbeInput:
+      type: object
+      additionalProperties: false
+      required: [kind]
+      properties:
+        link: { type: string, maxLength: 2000, description: An M3U link or a single stream link }
+        server: { type: string, maxLength: 300 }
+        username: { type: string, maxLength: 200 }
+        password: { type: string, maxLength: 200 }
+        kind: { type: string, enum: [live, movie, series, direct] }
+        id: { type: string, maxLength: 40 }
+    StreamTestAccount:
+      type: object
+      required: [known, status, expiresAt, trial, activeConnections, maxConnections]
+      properties:
+        known: { type: boolean, description: False when the server does not report the state of the line }
+        status: { type: string }
+        expiresAt: { type: integer, description: Unix time, 0 when not reported }
+        trial: { type: boolean }
+        activeConnections: { type: integer }
+        maxConnections: { type: integer }
+    StreamTestCounts:
+      type: object
+      required: [live, movies, series]
+      properties:
+        live: { type: integer, description: -1 until the list has been read }
+        movies: { type: integer }
+        series: { type: integer }
+    StreamTestOpened:
+      type: object
+      required: [mode, host, account, counts]
+      properties:
+        mode: { type: string, enum: [xtream, playlist, stream] }
+        host: { type: string }
+        account: { $ref: "#/components/schemas/StreamTestAccount" }
+        counts: { $ref: "#/components/schemas/StreamTestCounts" }
+    StreamTestItem:
+      type: object
+      required: [id, name, category]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        category: { type: string }
+    StreamTestCategory:
+      type: object
+      required: [name, count]
+      properties:
+        name: { type: string }
+        count: { type: integer }
+    StreamTestList:
+      type: object
+      required: [total, matched, categories, items]
+      properties:
+        total: { type: integer }
+        matched: { type: integer }
+        categories: { type: array, items: { $ref: "#/components/schemas/StreamTestCategory" } }
+        items: { type: array, items: { $ref: "#/components/schemas/StreamTestItem" } }
+    StreamTestResult:
+      type: object
+      required: [ok, name, verdict, status, format, tracks, bytes, seconds, firstByteMs, kbps, host, hls]
+      properties:
+        ok: { type: boolean }
+        name: { type: string }
+        verdict: { type: string }
+        status: { type: integer, description: HTTP status, 0 when there was no answer }
+        format: { type: string }
+        tracks: { type: string, description: What the stream's own headers say it carries; empty when they were not in the part read }
+        bytes: { type: integer }
+        seconds: { type: number }
+        firstByteMs: { type: integer }
+        kbps: { type: integer }
+        host: { type: string, description: The host that served the stream, without the login }
+        hls: { type: boolean }
+    StreamTestPlay:
+      type: object
+      required: [ok, name, verdict, status, format, tracks, bytes, seconds, firstByteMs, kbps, host, hls, ticket, link]
+      properties:
+        ok: { type: boolean }
+        name: { type: string }
+        verdict: { type: string }
+        status: { type: integer, description: HTTP status, 0 when there was no answer }
+        format: { type: string }
+        tracks: { type: string, description: What the stream's own headers say it carries; empty when they were not in the part read }
+        bytes: { type: integer }
+        seconds: { type: number }
+        firstByteMs: { type: integer }
+        kbps: { type: integer }
+        host: { type: string, description: The host that served the stream, without the login }
+        hls: { type: boolean }
+        ticket: { type: string, description: Names the stream for the player; empty when the stream did not play }
+        link: { type: string, description: The stream's own address, for opening in a desktop player; empty when it did not play }
     PanelAccount:
       type: object
       required: [username, url, credits, checkedAt]

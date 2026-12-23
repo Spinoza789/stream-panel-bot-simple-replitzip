@@ -13,6 +13,7 @@ import SettingsPage from '@/pages/settings';
 import ResellersPage from '@/pages/resellers';
 import SubscriptionsPage, { TrialsPage } from '@/pages/subscriptions';
 import OurLinesPage from '@/pages/our-lines';
+import StreamTesterPage from '@/pages/stream-tester';
 import ResellerDetailPage from '@/pages/reseller-detail';
 import LogsPage from '@/pages/logs';
 import Customers from '@/pages/customers';
@@ -76,6 +77,7 @@ function Routes() {
         <Route path="/trials"><Protected><TrialsPage /></Protected></Route>
         <Route path="/subscriptions"><Protected><SubscriptionsPage /></Protected></Route>
         <Route path="/lines"><Protected><OurLinesPage /></Protected></Route>
+        <Route path="/stream-tester"><Protected><StreamTesterPage /></Protected></Route>
         <Route path="/resellers"><Protected><ResellersPage /></Protected></Route>
         <Route path="/resellers/:id"><Protected><ResellerDetailPage /></Protected></Route>
         <Route path="/customers"><Protected><Customers /></Protected></Route>

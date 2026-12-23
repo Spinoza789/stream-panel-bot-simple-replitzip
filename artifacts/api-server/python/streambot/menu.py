@@ -53,7 +53,13 @@ class Menus:
         return fallback
 
     def subscription(self, uid, orders=None):
-        """The customer's own membership with the latest expiry, or None. Renewals and upgrades share one login."""
+        """The customer's own membership with the latest expiry, or None."""
+        found = self.subscriptions(uid, orders)
+        return found[0] if found else None
+
+    def subscriptions(self, uid, orders=None):
+        """Every membership this customer has bought, latest expiry first. Renewals and upgrades share one login,
+        so orders are grouped by the login they belong to; a second purchase is a login of its own."""
         orders = self.store.telegram_orders(uid) if orders is None else orders
         groups = {}
         for order in orders:
@@ -62,15 +68,17 @@ class Menus:
             months = int(plan.get('months') or 1)
             expires = self.expiry(order, order['created_at'] + months * 30 * DAY)
             groups.setdefault(str(creds.get('panel_id') or order['id']), []).append((expires, order))
-        if not groups: return None
-        members = max(groups.values(), key=lambda g: max(e for e, _ in g))
-        expires = max(e for e, _ in members)
-        latest = max((o for _, o in members), key=lambda o: o['created_at'])
-        root = next((o for _, o in members if str((o.get('credentials') or {}).get('panel_id') or '').isdigit()
-                     and (not o['plan'].get('renew_of') or o['plan'].get('trial_upgrade'))), None)
-        return dict(expires_at=expires, order=latest, renew_id=root['id'] if root else None,
-                    months=int(latest['plan'].get('months') or 1), connections=int(latest['plan'].get('connections') or 1),
-                    price=latest['plan'].get('gbp_price'))
+        found = []
+        for members in groups.values():
+            expires = max(e for e, _ in members)
+            latest = max((o for _, o in members), key=lambda o: o['created_at'])
+            root = next((o for _, o in members if str((o.get('credentials') or {}).get('panel_id') or '').isdigit()
+                         and (not o['plan'].get('renew_of') or o['plan'].get('trial_upgrade'))), None)
+            found.append(dict(expires_at=expires, order=latest, renew_id=root['id'] if root else None,
+                              username=str(latest['credentials']['username']),
+                              months=int(latest['plan'].get('months') or 1), connections=int(latest['plan'].get('connections') or 1),
+                              price=latest['plan'].get('gbp_price')))
+        return sorted(found, key=lambda sub: -sub['expires_at'])
 
     def state(self, uid):
         now = int(time.time())
@@ -87,7 +95,8 @@ class Menus:
         result['trial'] = trial
         paying = [o for o in orders if o['status'] == 'pending' and o.get('txid')]
         queued = [o for o in orders if o['status'] in ('paid', 'provisioning') and not o['plan'].get('reseller_purchase')]
-        sub = self.subscription(uid, orders)
+        result['subs'] = self.subscriptions(uid, orders)
+        sub = result['subs'][0] if result['subs'] else None
         result['sub'] = sub
         if paying or queued:
             result.update(kind='paying', order=max(paying or queued, key=lambda o: o['created_at']))
@@ -160,6 +169,17 @@ class Menus:
             return b(label + price, 'pay:renew:' + sub['renew_id'])
         return b(label, 'menu:plans')
 
+    ANOTHER = ('➕ Buy another subscription', 'menu:another')
+
+    def sub_line(self, sub, now):
+        remaining = sub['expires_at'] - now
+        dot = '🔴 Expired ' if remaining <= 0 else '🟠 Ends ' if remaining <= self.EXPIRING else '🟢 Until '
+        return dot + day(sub['expires_at']) + ' · ' + sub['username'] + ' · ' + plural(sub['connections'], 'device')
+
+    def renew_rows(self, subs):
+        """One renew button per login, named so the customer can tell them apart."""
+        return [[self.renew_button(sub, '🔄 Renew ' + sub['username'][:20])] for sub in subs]
+
     # ---------- the menu ----------
     def build(self, uid):
         s = self.state(uid); kind = s['kind']; head = self.header(); price = self.from_price()
@@ -173,20 +193,24 @@ class Menus:
             rows = [[b('🔄 Check payment status', 'pay:status:' + order['id'])], [b('🧾 My orders', 'pay:orders'), b('🛟 Support', 'menu:contact')]]
             if s.get('sub'): rows.insert(1, [b('🔑 Show my login', 'menu:login')])
             return text + self.reseller_line(s), {'inline_keyboard': rows}
-        if kind == 'active':
+        if kind in ('active', 'expiring', 'expired') and len(s['subs']) > 1:
+            subs = s['subs']
+            text = head + '\n📺 You have ' + plural(len(subs), 'subscription') + '\n' + '\n'.join(self.sub_line(sub, s['now']) for sub in subs)
+            rows = [[b('🔑 Show my logins', 'menu:login')]] + self.renew_rows(subs) + [[b(*self.ANOTHER)]] + self.tail(s)
+        elif kind == 'active':
             sub = s['sub']
             text = (head + '\n🟢 Active until ' + day(sub['expires_at']) + '\n' + self.plan_line(sub) + ' · ' + left(s['remaining']) + ' left')
-            rows = [[b('🔑 Show my login', 'menu:login')], [self.renew_button(sub, '🔄 Renew early'), b('💎 Plans', 'menu:plans')]] + self.tail(s)
+            rows = [[b('🔑 Show my login', 'menu:login')], [self.renew_button(sub, '🔄 Renew early')], [b(*self.ANOTHER)]] + self.tail(s)
         elif kind == 'expiring':
             sub = s['sub']
             text = (head + '\n🟠 Your subscription ends in ' + left(s['remaining']) + '\nExpires ' + day(sub['expires_at']) +
                     ' · renew now and the time is added on top.')
-            rows = [[self.renew_button(sub)], [b('💎 Switch to a longer plan', 'menu:plans')], [b('🔑 Show my login', 'menu:login')]] + self.tail(s)
+            rows = [[self.renew_button(sub)], [b('💎 Switch to a longer plan', 'menu:plans')], [b('🔑 Show my login', 'menu:login')], [b(*self.ANOTHER)]] + self.tail(s)
         elif kind == 'expired':
             sub = s['sub']
             text = (head + '\n🔴 Your subscription expired on ' + day(sub['expires_at']) +
                     '\nRenew to switch it back on. Same login, no setup needed.')
-            rows = [[self.renew_button(sub)], [b('💎 See all plans', 'menu:plans')]] + self.tail(s)
+            rows = [[self.renew_button(sub)], [b('💎 See all plans', 'menu:plans')], [b(*self.ANOTHER)]] + self.tail(s)
         elif kind == 'trial_active':
             text = (head + '\n🟢 Free trial active · ' + left(s['remaining']) + ' left\nEnds ' + clock(s['trial_expires']) +
                     '\n\nEnjoying it? Keep the same login ' + from_price + ' a month.')
@@ -237,8 +261,9 @@ class Menus:
         return text + (self.reseller_line(s) if kind != 'reseller' else ''), {'inline_keyboard': rows}
 
     # ---------- plans ----------
-    def plans(self):
-        """One screen with every price: a grid, a button per length for one device, and a way to more devices."""
+    def plans(self, another=False):
+        """One screen with every price: a grid, a button per length for one device, and a way to more devices.
+        With another=True it is headed as a second purchase, for a customer who already has a login."""
         active = [p for p in self.service.config.get('plans', []) if p.get('active', True) and 'gbp_price' in p and not p.get('adult_content')]
         months = sorted({int(p['months']) for p in active}); devices = sorted({int(p['connections']) for p in active})
         price = {(int(p['months']), int(p['connections'])): p['gbp_price'] for p in active}
@@ -250,7 +275,9 @@ class Menus:
         single = [m for m in months if (m, 1) in price]
         best = min(single, key=lambda m: float(price[(m, 1)]) / m) if len(single) > 1 else None
         coins = self.coins()
-        text = ('<b>💎 PLANS AND PRICES</b>\nEvery plan includes all channels.' + (' Pay in ' + coins + '.' if coins else '') +
+        heading = ('<b>➕ BUY ANOTHER SUBSCRIPTION</b>\nThis is a new login with its own username and password. '
+                   'The subscription you already have stays exactly as it is.\n\n' if another else '<b>💎 PLANS AND PRICES</b>\n')
+        text = (heading + 'Every plan includes all channels.' + (' Pay in ' + coins + '.' if coins else '') +
                 '\n\n<pre>' + '\n'.join(lines) + '</pre>')
         if best and best != single[0]:
             text += '\n⭐ Best value: ' + plural(best, 'month') + ' works out at ' + gbp(round(float(price[(best, 1)]) / best, 2)) + ' a month'
@@ -265,7 +292,10 @@ class Menus:
     def account(self, uid):
         s = self.state(uid); sub, trial = s.get('sub'), s.get('trial')
         lines = ['👤 MY ACCOUNT', '']
-        if sub:
+        subs = s.get('subs') or []
+        if len(subs) > 1:
+            lines.extend(self.sub_line(each, s['now']) for each in subs)
+        elif sub:
             remaining = sub['expires_at'] - s['now']
             dot = '🔴 Expired on ' if remaining <= 0 else '🟠 Active until ' if remaining <= self.EXPIRING else '🟢 Active until '
             lines.append(dot + day(sub['expires_at']) + ' · ' + plural(sub['connections'], 'device'))
@@ -276,8 +306,12 @@ class Menus:
         lines.extend(['', 'Telegram ID ' + str(uid)])
         rows = []
         if trial and trial['status'] == 'review': rows.append([b('🔄 Check / retry trial', 'menu:retrytrial')])
-        first = ([b('🔑 My login', 'menu:login')] if sub or (trial and trial['status'] == 'fulfilled') else []) + [b('🧾 My orders', 'pay:orders')]
+        first = ([b('🔑 My logins' if len(subs) > 1 else '🔑 My login', 'menu:login')] if sub or (trial and trial['status'] == 'fulfilled') else []) + [b('🧾 My orders', 'pay:orders')]
         rows.append(first)
-        rows.append(([self.renew_button(sub, '🔄 Renew')] if sub else [b('💎 Plans', 'menu:plans')]) + [b('⚙️ Notifications', 'nt:settings')])
+        if len(subs) > 1:
+            rows.extend(self.renew_rows(subs)); rows.append([b(*self.ANOTHER)]); rows.append([b('⚙️ Notifications', 'nt:settings')])
+        else:
+            rows.append(([self.renew_button(sub, '🔄 Renew')] if sub else [b('💎 Plans', 'menu:plans')]) + [b('⚙️ Notifications', 'nt:settings')])
+            if sub: rows.append([b(*self.ANOTHER)])
         rows.append([b('🛟 Support', 'menu:contact'), b('⬅️ Back', 'menu')])
         return '\n'.join(lines), {'inline_keyboard': rows}
