@@ -69,7 +69,7 @@ STREAMBOT_TELEGRAM_ENABLED = "true"
 
 [nix]
 channel = "stable-25_05"
-packages = ["cargo", "libiconv", "libxcrypt", "openssl", "pkg-config", "postgresql", "rustc"]
+packages = ["cargo", "libiconv", "libxcrypt", "openssl", "pkg-config", "postgresql", "rustc", "ffmpeg"]
 
 [[ports]]
 localPort = 5000
