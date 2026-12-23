@@ -19,6 +19,8 @@ export interface StreamTestProbeInput {
   username?: string;
   /** @maxLength 200 */
   password?: string;
+  /** Use the owner's saved line instead of a link or login */
+  saved?: boolean;
   kind: StreamTestProbeInputKind;
   /** @maxLength 40 */
   id?: string;

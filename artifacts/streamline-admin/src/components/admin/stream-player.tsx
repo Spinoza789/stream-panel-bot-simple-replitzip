@@ -1,8 +1,6 @@
 import { useEffect, useState } from "react";
 import type { StreamTestPlay } from "@workspace/api-client-react";
-import { AlertTriangle, Check, Copy, Download, Loader2 } from "lucide-react";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Button } from "@/components/ui/button";
+import { AlertTriangle, Loader2, MonitorPlay } from "lucide-react";
 
 export type NowPlaying = StreamTestPlay & { live: boolean };
 
@@ -31,7 +29,7 @@ function loadTsLibrary(): Promise<TsLibrary> {
 }
 
 // Formats a desktop player handles but browsers usually do not.
-function browserTrouble(playing: StreamTestPlay) {
+export function browserTrouble(playing: StreamTestPlay) {
   const sound = ["E-AC-3", "AC-3", "DTS"].find((name) => playing.tracks.includes(`${name} audio`));
   const notes: string[] = [];
   if (playing.tracks.includes("HEVC video")) notes.push("The picture is HEVC, which only some browsers and devices can show.");
@@ -40,16 +38,27 @@ function browserTrouble(playing: StreamTestPlay) {
   return notes;
 }
 
-export function StreamPlayer({ playing, onClose }: { playing: NowPlaying | null; onClose: () => void }) {
-  // The window's contents appear a moment after it opens, so the player waits for the video element itself.
+
+// A one-entry playlist file: opening it starts the stream in VLC or whichever player handles .m3u files.
+export function saveForVlc(playing: StreamTestPlay) {
+  const file = new Blob([`#EXTM3U\n#EXTINF:-1,${playing.name.replace(/[\r\n]/g, " ")}\n${playing.link}\n`], { type: "audio/x-mpegurl" });
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(file);
+  link.download = `${playing.name.replace(/[^\w .()&-]+/g, "_").trim().slice(0, 60) || "stream"}.m3u`;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(link.href), 5000);
+}
+
+/** The screen of the stream tester: plays whatever it is handed, in place, and stops when handed nothing. */
+export function StreamScreen({ playing, waiting }: { playing: NowPlaying | null; waiting?: boolean }) {
+  // The effect waits for the video element itself, wherever the screen is mounted.
   const [el, setEl] = useState<HTMLVideoElement | null>(null);
   const [problem, setProblem] = useState("");
   const [started, setStarted] = useState(false);
-  const [copied, setCopied] = useState(false);
   const ticket = playing?.ticket ?? "";
 
   useEffect(() => {
-    setProblem(""); setStarted(false); setCopied(false);
+    setProblem(""); setStarted(false);
     if (!playing || !ticket || !el) return;
     const address = new URL(`/api/admin/stream-test/watch/${ticket}`, window.location.href).href;
     let closed = false;
@@ -94,50 +103,23 @@ export function StreamPlayer({ playing, onClose }: { playing: NowPlaying | null;
     };
   }, [ticket, el]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const copy = () => {
-    if (!playing) return;
-    void navigator.clipboard.writeText(playing.link).then(() => { setCopied(true); window.setTimeout(() => setCopied(false), 1800); }).catch(() => undefined);
-  };
-  // A one-entry playlist file: opening it starts the stream in VLC or whichever player handles .m3u files.
-  const saveForVlc = () => {
-    if (!playing) return;
-    const file = new Blob([`#EXTM3U\n#EXTINF:-1,${playing.name.replace(/[\r\n]/g, " ")}\n${playing.link}\n`], { type: "audio/x-mpegurl" });
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(file);
-    link.download = `${playing.name.replace(/[^\w .()&-]+/g, "_").trim().slice(0, 60) || "stream"}.m3u`;
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(link.href), 5000);
-  };
-  const notes = playing ? browserTrouble(playing) : [];
-
   return (
-    <Dialog open={Boolean(playing)} onOpenChange={(open) => { if (!open) onClose(); }}>
-      <DialogContent className="max-w-3xl">
-        <DialogHeader>
-          <DialogTitle className="truncate pr-6" data-testid="text-player-title">{playing?.name}</DialogTitle>
-          <DialogDescription>
-            {playing ? [playing.format, playing.tracks, playing.live ? "live" : ""].filter(Boolean).join(" · ") : ""}
-          </DialogDescription>
-        </DialogHeader>
-        <div className="relative overflow-hidden rounded-lg bg-black">
-          <video ref={setEl} controls playsInline className="aspect-video w-full bg-black" data-testid="video-stream" />
-          {!started && !problem && (
-            <div className="pointer-events-none absolute inset-0 grid place-items-center text-white/80"><Loader2 className="h-7 w-7 animate-spin" /></div>
-          )}
+    <div className="relative aspect-video w-full overflow-hidden rounded-lg bg-black">
+      <video ref={setEl} controls={Boolean(playing)} playsInline className={playing ? "h-full w-full bg-black" : "hidden"} data-testid="video-stream" />
+      {!playing && !waiting && (
+        <div className="absolute inset-0 grid place-items-center text-center text-sm text-white/45">
+          <div><MonitorPlay className="mx-auto mb-2 h-8 w-8" />Choose a channel or title to play it here</div>
         </div>
-        {problem && (
-          <p className="flex items-start gap-2 rounded-md bg-[#fff4f4] p-3 text-sm text-[#b42318]" role="alert" data-testid="text-player-problem">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>{problem} The stream itself passed its test, so open it in VLC to watch it.</span>
-          </p>
-        )}
-        {notes.length > 0 && <ul className="space-y-1 text-xs text-muted-foreground">{notes.map((note) => <li key={note}>{note}</li>)}</ul>}
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" size="sm" onClick={saveForVlc} data-testid="button-open-vlc"><Download className="mr-1.5 h-4 w-4" /> Open in VLC</Button>
-          <Button variant="outline" size="sm" onClick={copy} data-testid="button-copy-stream-link">{copied ? <Check className="mr-1.5 h-4 w-4" /> : <Copy className="mr-1.5 h-4 w-4" />} Copy stream link</Button>
-          <span className="text-xs text-muted-foreground">Playing here uses one connection on the line until you close this.</span>
-        </div>
-      </DialogContent>
-    </Dialog>
+      )}
+      {(waiting || (playing && !started && !problem)) && (
+        <div className="pointer-events-none absolute inset-0 grid place-items-center text-white/80"><Loader2 className="h-7 w-7 animate-spin" /></div>
+      )}
+      {problem && (
+        <p className="absolute inset-x-0 bottom-0 flex items-start gap-2 bg-black/85 p-3 text-sm text-[#ff8a80]" role="alert" data-testid="text-player-problem">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>{problem} The stream itself passed its test, so open it in VLC to watch it.</span>
+        </p>
+      )}
+    </div>
   );
 }

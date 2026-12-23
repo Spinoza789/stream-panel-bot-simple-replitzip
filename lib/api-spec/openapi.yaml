@@ -411,6 +411,37 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/StreamTestPlay" }
+  /admin/stream-test/saved:
+    get:
+      operationId: getSavedStreamLine
+      responses:
+        "200":
+          description: Whether the owner has a line saved for the stream tester, and its server
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StreamTestSaved" }
+    post:
+      operationId: saveStreamLine
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/StreamTestSource" }
+      responses:
+        "200":
+          description: The line is saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StreamTestSaved" }
+  /admin/stream-test/saved/forget:
+    post:
+      operationId: forgetSavedStreamLine
+      responses:
+        "200":
+          description: The saved line is removed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StreamTestSaved" }
   /admin/panel-account:
     get:
       operationId: getPanelAccount
@@ -1548,6 +1579,7 @@ components:
         server: { type: string, maxLength: 300 }
         username: { type: string, maxLength: 200 }
         password: { type: string, maxLength: 200 }
+        saved: { type: boolean, description: Use the owner's saved line instead of a link or login }
     StreamTestListInput:
       type: object
       additionalProperties: false
@@ -1557,11 +1589,13 @@ components:
         server: { type: string, maxLength: 300 }
         username: { type: string, maxLength: 200 }
         password: { type: string, maxLength: 200 }
+        saved: { type: boolean, description: Use the owner's saved line instead of a link or login }
         kind: { type: string, enum: [live, movie, series] }
         q: { type: string, maxLength: 80 }
         category: { type: string, maxLength: 200, description: Only entries in this category }
         shuffle: { type: boolean, description: Pick at random instead of the first in order }
-        limit: { type: integer, minimum: 1, maximum: 25 }
+        limit: { type: integer, minimum: 1, maximum: 100 }
+        offset: { type: integer, minimum: 0, maximum: 5000000, description: Skip this many matching entries }
     StreamTestProbeInput:
       type: object
       additionalProperties: false
@@ -1571,6 +1605,7 @@ components:
         server: { type: string, maxLength: 300 }
         username: { type: string, maxLength: 200 }
         password: { type: string, maxLength: 200 }
+        saved: { type: boolean, description: Use the owner's saved line instead of a link or login }
         kind: { type: string, enum: [live, movie, series, direct] }
         id: { type: string, maxLength: 40 }
     StreamTestAccount:
@@ -1590,6 +1625,12 @@ components:
         live: { type: integer, description: -1 until the list has been read }
         movies: { type: integer }
         series: { type: integer }
+    StreamTestSaved:
+      type: object
+      required: [saved, host]
+      properties:
+        saved: { type: boolean }
+        host: { type: string, description: The saved line's server, without its login }
     StreamTestOpened:
       type: object
       required: [mode, host, account, counts]

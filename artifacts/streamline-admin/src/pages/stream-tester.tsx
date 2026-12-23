@@ -1,162 +1,23 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
-  useOpenStreamTest, useListStreamTest, useProbeStreamTest, usePlayStreamTest,
-  type StreamTestSource, type StreamTestOpened, type StreamTestItem, type StreamTestResult, type StreamTestListInputKind, type StreamTestCategory,
+  useOpenStreamTest, useProbeStreamTest, usePlayStreamTest,
+  useGetSavedStreamLine, useSaveStreamLine, useForgetSavedStreamLine, getGetSavedStreamLineQueryKey,
+  type StreamTestSource, type StreamTestOpened,
 } from "@workspace/api-client-react";
-import { CheckCircle2, Film, FlaskConical, Loader2, MonitorPlay, Play, Radio, Search, Shuffle, Tv, XCircle } from "lucide-react";
+import { Bookmark, FlaskConical, Loader2, MonitorPlay, Play } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
 import { AdminShell } from "@/components/admin/shell";
 import { ErrorState, PageHeader, Panel } from "@/components/admin/bits";
-import { StreamPlayer, type NowPlaying } from "@/components/admin/stream-player";
+import { type NowPlaying } from "@/components/admin/stream-player";
+import { NowShowing, StreamGuide, type Outcome } from "@/components/admin/stream-guide";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { errorMessage, toDate } from "@/lib/format";
 import { usePageMeta } from "@/lib/meta";
 
-type Kind = StreamTestListInputKind;
-type Outcome = StreamTestResult | { failed: string } | "running";
-
-const SECTIONS: { kind: Kind; title: string; count: "live" | "movies" | "series"; icon: typeof Tv; hint: string }[] = [
-  { kind: "live", title: "Live channels", count: "live", icon: Radio, hint: "Channel name" },
-  { kind: "movie", title: "VOD · Movies", count: "movies", icon: Film, hint: "Movie title" },
-  { kind: "series", title: "VOD · TV Shows", count: "series", icon: Tv, hint: "Show name" },
-];
 const inputClass = "h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus:border-primary";
 
-function ResultLine({ outcome }: { outcome: Outcome | undefined }) {
-  if (!outcome) return null;
-  if (outcome === "running") return <span className="flex items-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Testing…</span>;
-  if ("failed" in outcome) return <span className="flex items-start gap-1.5 text-xs text-[#b42318]"><XCircle className="mt-px h-3.5 w-3.5 shrink-0" /> {outcome.failed}</span>;
-  if (!outcome.ok) {
-    return (
-      <span className="flex items-start gap-1.5 text-xs text-[#b42318]" data-testid="text-stream-failed">
-        <XCircle className="mt-px h-3.5 w-3.5 shrink-0" />
-        <span>{outcome.verdict}{outcome.status ? ` (HTTP ${outcome.status})` : ""}{outcome.host ? ` · ${outcome.host}` : ""}</span>
-      </span>
-    );
-  }
-  return (
-    <span className="flex items-start gap-1.5 text-xs text-[#18794e]" data-testid="text-stream-ok">
-      <CheckCircle2 className="mt-px h-3.5 w-3.5 shrink-0" />
-      <span>
-        Plays · {outcome.format}{outcome.hls ? " (HLS)" : ""}{outcome.tracks ? ` · ${outcome.tracks}` : ""} · started in {outcome.firstByteMs} ms
-        {outcome.host ? ` · ${outcome.host}` : ""}
-      </span>
-    </span>
-  );
-}
-
-function Section({ source, kind, title, icon: Icon, hint, known, onPlay }: { source: StreamTestSource; kind: Kind; title: string; icon: typeof Tv; hint: string; known: number; onPlay: (playing: NowPlaying) => void }) {
-  const list = useListStreamTest();
-  const probe = useProbeStreamTest();
-  const player = usePlayStreamTest();
-  const [typed, setTyped] = useState("");
-  const [items, setItems] = useState<StreamTestItem[]>([]);
-  const [summary, setSummary] = useState("");
-  const [total, setTotal] = useState(known);
-  const [outcomes, setOutcomes] = useState<Record<string, Outcome>>({});
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState("");
-  const [categories, setCategories] = useState<StreamTestCategory[] | null>(null);
-  const [category, setCategory] = useState("");
-
-  const test = async (item: StreamTestItem) => {
-    setOutcomes((old) => ({ ...old, [item.id]: "running" }));
-    try {
-      const result = await probe.mutateAsync({ data: { ...source, kind, id: item.id } });
-      setOutcomes((old) => ({ ...old, [item.id]: result }));
-    } catch (e) {
-      setOutcomes((old) => ({ ...old, [item.id]: { failed: errorMessage(e) } }));
-    }
-  };
-  // Play tests the stream first, so a broken one shows its reason here instead of an empty player.
-  const watch = async (item: StreamTestItem) => {
-    setOutcomes((old) => ({ ...old, [item.id]: "running" }));
-    try {
-      const result = await player.mutateAsync({ data: { ...source, kind, id: item.id } });
-      setOutcomes((old) => ({ ...old, [item.id]: result }));
-      if (result.ok && result.ticket) onPlay({ ...result, live: kind === "live" });
-    } catch (e) {
-      setOutcomes((old) => ({ ...old, [item.id]: { failed: errorMessage(e) } }));
-    }
-  };
-  // Tests run one after another: each one uses a connection on the line for a few seconds.
-  const fetchItems = async (q: string, limit: number, random: boolean, within = category) => {
-    setBusy(true); setProblem("");
-    try {
-      const found = await list.mutateAsync({ data: { ...source, kind, limit, shuffle: random, ...(q && { q }), ...(within && { category: within }) } });
-      setItems(found.items); setOutcomes({}); setTotal(found.total); setCategories(found.categories);
-      const where = within ? ` in ${within}` : "";
-      setSummary(random ? `${found.items.length} picked at random${where}` : `${found.matched.toLocaleString()} ${q ? (found.matched === 1 ? "match" : "matches") : found.matched === 1 ? "entry" : "entries"}${where}${found.matched > found.items.length ? `, first ${found.items.length} shown` : ""}`);
-      if (random) for (const item of found.items) await test(item);
-    } catch (e) {
-      setProblem(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  const search = (e: FormEvent) => { e.preventDefault(); if (typed.trim() || category) void fetchItems(typed.trim().slice(0, 80), 25, false); };
-  const choose = (name: string) => { setCategory(name); void fetchItems(typed.trim().slice(0, 80), 25, false, name); };
-  const loadCategories = () => { if (!categories && !busy) void fetchItems("", 1, false, "").then(() => { setItems([]); setSummary(""); }); };
-  const testAll = async () => { setBusy(true); try { for (const item of items) await test(item); } finally { setBusy(false); } };
-  const passed = items.filter((item) => { const o = outcomes[item.id]; return o && o !== "running" && "ok" in o && o.ok; }).length;
-  const done = items.filter((item) => { const o = outcomes[item.id]; return o && o !== "running"; }).length;
-
-  return (
-    <Panel title={<span className="flex items-center gap-2"><Icon className="h-4 w-4 text-muted-foreground" /> {title}</span>}
-      aside={<span className="num text-xs text-muted-foreground" data-testid={`text-count-${kind}`}>{total >= 0 ? `${total.toLocaleString()} on this line` : ""}</span>}>
-      <div className="flex flex-wrap gap-2">
-        <form onSubmit={search} className="flex min-w-0 grow gap-2">
-          <div className="relative grow">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-            <input value={typed} onChange={(e) => setTyped(e.target.value)} maxLength={80} placeholder={hint} aria-label={`Search ${title}`} className={cn(inputClass, "pl-8")} data-testid={`input-search-${kind}`} />
-          </div>
-          <Button type="submit" variant="outline" disabled={busy || !(typed.trim() || category)} data-testid={`button-search-${kind}`}>Search</Button>
-        </form>
-        <Button variant="outline" disabled={busy} onClick={() => void fetchItems("", 5, true)} data-testid={`button-random-${kind}`}>
-          <Shuffle className="mr-1.5 h-4 w-4" /> Test 5 at random
-        </Button>
-      </div>
-      <select value={category} onChange={(e) => choose(e.target.value)} onFocus={loadCategories} onMouseDown={loadCategories} disabled={busy} aria-label={`${title} category`}
-        className={cn(inputClass, "mt-2")} data-testid={`select-category-${kind}`}>
-        <option value="">{categories ? `All categories (${categories.length})` : "All categories"}</option>
-        {category && !categories?.some((c) => c.name === category) && <option value={category}>{category}</option>}
-        {categories?.map((c) => <option key={c.name} value={c.name}>{c.name} ({c.count.toLocaleString()})</option>)}
-      </select>
-      {problem && <p className="mt-3 text-sm text-[#b42318]" role="alert">{problem}</p>}
-      {busy && !items.length && !problem && <p className="mt-3 flex items-center gap-1.5 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Reading the list from the server…</p>}
-      {items.length > 0 && (
-        <>
-          <div className="mt-4 flex items-center justify-between gap-3 text-xs text-muted-foreground">
-            <span>{summary}{done > 0 && ` · ${passed} of ${done} played`}</span>
-            <button type="button" disabled={busy} onClick={() => void testAll()} className="font-medium text-primary hover:underline disabled:opacity-50" data-testid={`button-test-all-${kind}`}>Test all shown</button>
-          </div>
-          <ul className="mt-2 divide-y divide-border/60">
-            {items.map((item) => (
-              <li key={item.id} className="flex items-start justify-between gap-3 py-2">
-                <div className="min-w-0">
-                  <div className="truncate text-sm font-medium">{item.name}</div>
-                  {item.category && !category && <div className="truncate text-[11px] uppercase tracking-wide text-muted-foreground">{item.category}</div>}
-                  <ResultLine outcome={outcomes[item.id]} />
-                </div>
-                <div className="flex shrink-0 gap-1.5">
-                  <Button size="sm" variant="outline" disabled={busy || outcomes[item.id] === "running"} onClick={() => void test(item)} data-testid={`button-test-${kind}-${item.id}`}>
-                    <FlaskConical className="mr-1 h-3.5 w-3.5" /> Test
-                  </Button>
-                  <Button size="sm" disabled={busy || outcomes[item.id] === "running"} onClick={() => void watch(item)} data-testid={`button-play-${kind}-${item.id}`}>
-                    <Play className="mr-1 h-3.5 w-3.5" /> Play
-                  </Button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-      {!items.length && summary && !busy && <p className="mt-3 text-sm text-muted-foreground">Nothing found.</p>}
-    </Panel>
-  );
-}
-
-function LineSummary({ opened }: { opened: StreamTestOpened }) {
+function LineSummary({ opened, children }: { opened: StreamTestOpened; children?: ReactNode }) {
   const a = opened.account;
   const facts: [string, string][] = [["Server", opened.host]];
   if (a.known) {
@@ -172,6 +33,7 @@ function LineSummary({ opened }: { opened: StreamTestOpened }) {
         {facts.map(([label, value]) => (
           <div key={label}><div className="text-[11px] uppercase tracking-wide text-muted-foreground">{label}</div><div className="text-sm font-medium">{value}</div></div>
         ))}
+        {children && <div className="flex flex-wrap items-center gap-2 lg:ml-auto">{children}</div>}
       </div>
       {!a.known && opened.mode === "playlist" && <p className="mt-3 text-sm text-muted-foreground">This server does not report the line's status, so the channels and VOD below come from the M3U file itself.</p>}
       {a.known && a.maxConnections > 0 && a.activeConnections >= a.maxConnections && (
@@ -194,6 +56,12 @@ export default function StreamTesterPage() {
   const [password, setPassword] = useState("");
   const [session, setSession] = useState<{ source: StreamTestSource; opened: StreamTestOpened; run: number } | null>(null);
   const [single, setSingle] = useState<Outcome | undefined>();
+  const queryClient = useQueryClient();
+  const savedLine = useGetSavedStreamLine({ query: { queryKey: getGetSavedStreamLineQueryKey(), staleTime: Infinity, retry: false } });
+  const saveLine = useSaveStreamLine();
+  const forgetLine = useForgetSavedStreamLine();
+  const setSaved = (value: { saved: boolean; host: string }) => queryClient.setQueryData(getGetSavedStreamLineQueryKey(), value);
+  const openedSaved = useRef(false);
   const ready = how === "link" ? link.trim().length > 0 : Boolean(server.trim() && username.trim() && password);
 
   const testSingle = async (source: StreamTestSource) => {
@@ -209,11 +77,8 @@ export default function StreamTesterPage() {
       if (result.ok && result.ticket) setPlaying({ ...result, live: result.format === "MPEG-TS" });
     } catch (e) { setSingle({ failed: errorMessage(e) }); }
   };
-  const check = (e: FormEvent) => {
-    e.preventDefault();
-    const source: StreamTestSource = how === "link" ? { link: link.trim() } : { server: server.trim(), username: username.trim(), password };
-    if (how === "login") { try { localStorage.setItem("stream-tester-server", server.trim()); } catch { /* private browsing */ } }
-    setSession(null); setSingle(undefined);
+  const start = (source: StreamTestSource) => {
+    setSession(null); setSingle(undefined); setPlaying(null); setFormOpen(false); saveLine.reset();
     open.mutate({ data: source }, {
       onSuccess: (opened) => {
         setSession({ source, opened, run: Date.now() });
@@ -221,11 +86,46 @@ export default function StreamTesterPage() {
       },
     });
   };
+  const check = (e: FormEvent) => {
+    e.preventDefault();
+    if (how === "login") { try { localStorage.setItem("stream-tester-server", server.trim()); } catch { /* private browsing */ } }
+    start(how === "link" ? { link: link.trim() } : { server: server.trim(), username: username.trim(), password });
+  };
+  // The saved line opens by itself, once, so its channels and VOD are there as soon as the page is.
+  useEffect(() => {
+    if (savedLine.data?.saved && !openedSaved.current) { openedSaved.current = true; start({ saved: true }); }
+  }, [savedLine.data?.saved]); // eslint-disable-line react-hooks/exhaustive-deps
+  const usingSaved = Boolean(session?.source.saved);
+  const [formOpen, setFormOpen] = useState(false);
+  // The form steps aside once a line is on screen, so the guide starts near the top of the page.
+  const formShown = formOpen || (!session && !open.isPending && savedLine.isFetched && !savedLine.data?.saved);
+  const removeSaved = () => { if (window.confirm("Remove the saved line from the stream tester?")) forgetLine.mutate(undefined, { onSuccess: (value) => { setSaved(value); if (usingSaved) setSession(null); } }); };
+  const otherLine = <Button size="sm" variant="outline" onClick={() => setFormOpen(!formOpen)} data-testid="button-other-line">{formOpen ? "Hide the form" : "Test another line"}</Button>;
 
   return (
     <AdminShell>
-      <PageHeader title="Stream tester" description="Check a line's M3U and whether its live channels, movies and TV shows actually play. The test is run from this site's server, the way a player would open the stream." />
+      <PageHeader title="Stream tester" description="Browse a line's live channels, movies and TV shows, play them here, and test whether they really work." />
 
+      {savedLine.data?.saved && !usingSaved && (
+        <Panel className="mb-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-sm">
+              <Bookmark className="h-4 w-4 text-muted-foreground" />
+              <span><span className="font-medium">Saved line</span>{savedLine.data.host ? ` · ${savedLine.data.host}` : ""}</span>
+            </div>
+            <div className="flex gap-2">
+              <Button size="sm" disabled={open.isPending} onClick={() => start({ saved: true })} data-testid="button-open-saved">
+                {open.isPending && open.variables?.data.saved ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <MonitorPlay className="mr-1.5 h-4 w-4" />} Open saved line
+              </Button>
+              <Button size="sm" variant="outline" disabled={forgetLine.isPending} onClick={removeSaved} data-testid="button-forget-saved">Remove</Button>
+              {!session && otherLine}
+            </div>
+          </div>
+          {forgetLine.isError && <p className="mt-2 text-sm text-[#b42318]" role="alert">{errorMessage(forgetLine.error)}</p>}
+        </Panel>
+      )}
+
+      {formShown && (
       <Panel className="mb-4">
         <div className="mb-3 flex gap-2">
           {([["link", "M3U or stream link"], ["login", "Server, username and password"]] as const).map(([value, label]) => (
@@ -253,34 +153,46 @@ export default function StreamTesterPage() {
             {open.isPending ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <MonitorPlay className="mr-1.5 h-4 w-4" />} Check
           </Button>
         </form>
-        <p className="mt-3 text-xs text-muted-foreground">Nothing you enter here is saved. Each test opens the stream for a few seconds on this line, so on a one-connection line it can interrupt whoever is watching.</p>
+        <p className="mt-3 text-xs text-muted-foreground">A line is only kept if you press Save this line; it is then stored encrypted on this site and opens by itself next time. Each test opens the stream for a few seconds on this line, so on a one-connection line it can interrupt whoever is watching.</p>
       </Panel>
+      )}
 
       {open.isError && <ErrorState title="Couldn't check this line" message={errorMessage(open.error)} />}
 
       {session && (
         <>
-          <LineSummary opened={session.opened} />
-          {session.opened.mode === "stream" ? (
-            <Panel title="This stream">
-              <div className="flex items-start justify-between gap-3">
-                <ResultLine outcome={single} />
-                <div className="flex shrink-0 gap-1.5">
-                  <Button size="sm" variant="outline" disabled={single === "running"} onClick={() => void testSingle(session.source)} data-testid="button-test-single"><FlaskConical className="mr-1 h-3.5 w-3.5" /> Test again</Button>
-                  <Button size="sm" disabled={single === "running"} onClick={() => void watchSingle(session.source)} data-testid="button-play-single"><Play className="mr-1 h-3.5 w-3.5" /> Play</Button>
-                </div>
-              </div>
-            </Panel>
-          ) : (
-            <div className="grid gap-4 xl:grid-cols-3">
-              {SECTIONS.map((s) => (
-                <Section key={`${session.run}-${s.kind}`} source={session.source} kind={s.kind} title={s.title} icon={s.icon} hint={s.hint} known={session.opened.counts[s.count]} onPlay={setPlaying} />
-              ))}
+          <LineSummary opened={session.opened}>
+            {usingSaved && (
+              <>
+                <span className="flex items-center gap-1.5 text-xs text-muted-foreground"><Bookmark className="h-3.5 w-3.5" /> Saved line</span>
+                <Button size="sm" variant="outline" disabled={open.isPending} onClick={() => start({ saved: true })} data-testid="button-open-saved">Reload</Button>
+                <Button size="sm" variant="outline" disabled={forgetLine.isPending} onClick={removeSaved} data-testid="button-forget-saved">Remove</Button>
+              </>
+            )}
+            {otherLine}
+          </LineSummary>
+          {!usingSaved && session.opened.mode !== "stream" && (
+            <div className="mb-4 flex flex-wrap items-center gap-3">
+              <Button size="sm" variant="outline" disabled={saveLine.isPending || saveLine.isSuccess}
+                onClick={() => saveLine.mutate({ data: session.source }, { onSuccess: setSaved })} data-testid="button-save-line">
+                <Bookmark className="mr-1.5 h-4 w-4" /> {saveLine.isSuccess ? "Saved" : savedLine.data?.saved ? "Save this line instead" : "Save this line"}
+              </Button>
+              <span className="text-xs text-muted-foreground">{saveLine.isSuccess ? "This line now opens by itself whenever you come to this page." : "Keeps this line on the stream tester, so you never have to enter it again."}</span>
+              {saveLine.isError && <span className="text-sm text-[#b42318]" role="alert">{errorMessage(saveLine.error)}</span>}
             </div>
+          )}
+          {session.opened.mode === "stream" ? (
+            <div className="rounded-xl bg-[#0b1016] p-4">
+              <NowShowing playing={playing} waiting={single === "running" && !playing} title={playing?.name || "This stream"} sub={session.opened.host} outcome={single} onStop={() => setPlaying(null)}>
+                <Button size="sm" variant="secondary" disabled={single === "running"} onClick={() => void testSingle(session.source)} data-testid="button-test-single"><FlaskConical className="mr-1 h-3.5 w-3.5" /> Test again</Button>
+                <Button size="sm" disabled={single === "running"} onClick={() => void watchSingle(session.source)} data-testid="button-play-single"><Play className="mr-1 h-3.5 w-3.5" /> Play</Button>
+              </NowShowing>
+            </div>
+          ) : (
+            <StreamGuide key={session.run} source={session.source} opened={session.opened} />
           )}
         </>
       )}
-      <StreamPlayer playing={playing} onClose={() => setPlaying(null)} />
     </AdminShell>
   );
 }

@@ -802,6 +802,10 @@ export const OpenStreamTestBody = zod.object({
   server: zod.string().max(openStreamTestBodyServerMax).optional(),
   username: zod.string().max(openStreamTestBodyUsernameMax).optional(),
   password: zod.string().max(openStreamTestBodyPasswordMax).optional(),
+  saved: zod
+    .boolean()
+    .optional()
+    .describe("Use the owner's saved line instead of a link or login"),
 });
 
 export const OpenStreamTestResponse = zod.object({
@@ -836,7 +840,10 @@ export const listStreamTestBodyQMax = 80;
 
 export const listStreamTestBodyCategoryMax = 200;
 
-export const listStreamTestBodyLimitMax = 25;
+export const listStreamTestBodyLimitMax = 100;
+
+export const listStreamTestBodyOffsetMin = 0;
+export const listStreamTestBodyOffsetMax = 5000000;
 
 export const ListStreamTestBody = zod.object({
   link: zod
@@ -847,6 +854,10 @@ export const ListStreamTestBody = zod.object({
   server: zod.string().max(listStreamTestBodyServerMax).optional(),
   username: zod.string().max(listStreamTestBodyUsernameMax).optional(),
   password: zod.string().max(listStreamTestBodyPasswordMax).optional(),
+  saved: zod
+    .boolean()
+    .optional()
+    .describe("Use the owner's saved line instead of a link or login"),
   kind: zod.enum(["live", "movie", "series"]),
   q: zod.string().max(listStreamTestBodyQMax).optional(),
   category: zod
@@ -859,6 +870,13 @@ export const ListStreamTestBody = zod.object({
     .optional()
     .describe("Pick at random instead of the first in order"),
   limit: zod.number().int().min(1).max(listStreamTestBodyLimitMax).optional(),
+  offset: zod
+    .number()
+    .int()
+    .min(listStreamTestBodyOffsetMin)
+    .max(listStreamTestBodyOffsetMax)
+    .optional()
+    .describe("Skip this many matching entries"),
 });
 
 export const ListStreamTestResponse = zod.object({
@@ -898,6 +916,10 @@ export const ProbeStreamTestBody = zod.object({
   server: zod.string().max(probeStreamTestBodyServerMax).optional(),
   username: zod.string().max(probeStreamTestBodyUsernameMax).optional(),
   password: zod.string().max(probeStreamTestBodyPasswordMax).optional(),
+  saved: zod
+    .boolean()
+    .optional()
+    .describe("Use the owner's saved line instead of a link or login"),
   kind: zod.enum(["live", "movie", "series", "direct"]),
   id: zod.string().max(probeStreamTestBodyIdMax).optional(),
 });
@@ -940,6 +962,10 @@ export const PlayStreamTestBody = zod.object({
   server: zod.string().max(playStreamTestBodyServerMax).optional(),
   username: zod.string().max(playStreamTestBodyUsernameMax).optional(),
   password: zod.string().max(playStreamTestBodyPasswordMax).optional(),
+  saved: zod
+    .boolean()
+    .optional()
+    .describe("Use the owner's saved line instead of a link or login"),
   kind: zod.enum(["live", "movie", "series", "direct"]),
   id: zod.string().max(playStreamTestBodyIdMax).optional(),
 });
@@ -967,6 +993,44 @@ export const PlayStreamTestResponse = zod.object({
       "Names the stream for the player; empty when the stream did not play",
     ),
   link: zod.string().describe("The stream's own address"),
+});
+
+export const GetSavedStreamLineResponse = zod.object({
+  saved: zod.boolean(),
+  host: zod.string().describe("The saved line's server"),
+});
+
+export const saveStreamLineBodyLinkMax = 2000;
+
+export const saveStreamLineBodyServerMax = 300;
+
+export const saveStreamLineBodyUsernameMax = 200;
+
+export const saveStreamLineBodyPasswordMax = 200;
+
+export const SaveStreamLineBody = zod.object({
+  link: zod
+    .string()
+    .max(saveStreamLineBodyLinkMax)
+    .optional()
+    .describe("An M3U link or a single stream link"),
+  server: zod.string().max(saveStreamLineBodyServerMax).optional(),
+  username: zod.string().max(saveStreamLineBodyUsernameMax).optional(),
+  password: zod.string().max(saveStreamLineBodyPasswordMax).optional(),
+  saved: zod
+    .boolean()
+    .optional()
+    .describe("Use the owner's saved line instead of a link or login"),
+});
+
+export const SaveStreamLineResponse = zod.object({
+  saved: zod.boolean(),
+  host: zod.string().describe("The saved line's server"),
+});
+
+export const ForgetSavedStreamLineResponse = zod.object({
+  saved: zod.boolean(),
+  host: zod.string().describe("The saved line's server"),
 });
 
 export const GetPanelAccountResponse = zod.object({

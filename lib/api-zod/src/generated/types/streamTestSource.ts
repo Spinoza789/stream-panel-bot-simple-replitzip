@@ -18,4 +18,6 @@ export interface StreamTestSource {
   username?: string;
   /** @maxLength 200 */
   password?: string;
+  /** Use the owner's saved line instead of a link or login */
+  saved?: boolean;
 }

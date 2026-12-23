@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import {
-  ConfirmTrialRecoveryBody, ResolveAdminOrderBody, ResolveAdminOrderResponse, AllowAnotherTrialResponse, CloseOrderOffPlatformResponse, ChangeOrderPlanBody, ChangeOrderPlanResponse, ConfirmOrderPaymentBody, ConfirmOrderPaymentResponse, GetTelegramAdminResponse, GetPanelAccountResponse, ListSiteLinesQueryParams, ListSiteLinesResponse, OpenStreamTestBody, OpenStreamTestResponse, ListStreamTestBody, ListStreamTestResponse, ProbeStreamTestBody, ProbeStreamTestResponse, PlayStreamTestBody, PlayStreamTestResponse, SetTelegramAdminBody, SetTelegramAdminResponse, GetAdminAccessResponse, GetAdminOverviewResponse,
+  ConfirmTrialRecoveryBody, ResolveAdminOrderBody, ResolveAdminOrderResponse, AllowAnotherTrialResponse, CloseOrderOffPlatformResponse, ChangeOrderPlanBody, ChangeOrderPlanResponse, ConfirmOrderPaymentBody, ConfirmOrderPaymentResponse, GetTelegramAdminResponse, GetPanelAccountResponse, ListSiteLinesQueryParams, ListSiteLinesResponse, OpenStreamTestBody, OpenStreamTestResponse, GetSavedStreamLineResponse, SaveStreamLineBody, SaveStreamLineResponse, ForgetSavedStreamLineResponse, ListStreamTestBody, ListStreamTestResponse, ProbeStreamTestBody, ProbeStreamTestResponse, PlayStreamTestBody, PlayStreamTestResponse, SetTelegramAdminBody, SetTelegramAdminResponse, GetAdminAccessResponse, GetAdminOverviewResponse,
   ListAdminOrdersQueryParams, ListAdminOrdersResponse, GetAdminOrderResponse,
   GetAdminStatusResponse, PreviewTrialRecoveryResponse, ConfirmTrialRecoveryResponse,
   ListAdminResellersQueryParams, ListAdminResellersResponse, GetAdminResellerResponse,
@@ -134,6 +134,15 @@ router.use(async (req, res) => {
       const params = new URLSearchParams();
       for (const [key, value] of Object.entries(parsed.data)) if (value !== undefined) params.set(key, String(value));
       target = "/lines?" + params.toString(); schema = ListSiteLinesResponse;
+    } else if (req.method === "GET" && req.path === "/stream-test/saved") {
+      target = req.path; schema = GetSavedStreamLineResponse;
+    } else if (req.method === "POST" && req.path === "/stream-test/saved") {
+      const parsed = SaveStreamLineBody.safeParse(req.body);
+      if (!parsed.success) { res.status(400).json({ error: "Invalid stream test request." }); return; }
+      target = req.path; schema = SaveStreamLineResponse; body = parsed.data;
+    } else if (req.method === "POST" && req.path === "/stream-test/saved/forget") {
+      if (!req.body || Object.keys(req.body).length) { res.status(400).json({ error: "Invalid request." }); return; }
+      target = req.path; schema = ForgetSavedStreamLineResponse; body = {};
     } else if (req.method === "POST" && req.path === "/stream-test/open") {
       const parsed = OpenStreamTestBody.safeParse(req.body);
       if (!parsed.success) { res.status(400).json({ error: "Paste an M3U or stream link, or enter the server, username and password." }); return; }

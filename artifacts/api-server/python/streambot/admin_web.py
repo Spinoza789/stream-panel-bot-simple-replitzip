@@ -619,6 +619,18 @@ def register_admin(app, service):
     def stream_test_play():
         return jsonify(stream_tester.play(request.admin_actor, stream_body()))
 
+    @routes.get('/stream-test/saved')
+    def stream_test_saved():
+        return jsonify(stream_tester.saved(request.admin_actor))
+
+    @routes.post('/stream-test/saved')
+    def stream_test_save():
+        return jsonify(stream_tester.save(request.admin_actor, stream_body()))
+
+    @routes.post('/stream-test/saved/forget')
+    def stream_test_forget():
+        return jsonify(stream_tester.forget(request.admin_actor))
+
     @routes.get('/stream-test/ticket/<ticket>')
     def stream_test_ticket(ticket):
         # Asked only by the gateway while it relays a stream; it is not on the gateway's list of browser routes.

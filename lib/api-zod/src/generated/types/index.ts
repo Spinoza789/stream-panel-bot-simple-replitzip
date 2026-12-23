@@ -139,6 +139,7 @@ export * from "./streamTestPlay";
 export * from "./streamTestProbeInput";
 export * from "./streamTestProbeInputKind";
 export * from "./streamTestResult";
+export * from "./streamTestSaved";
 export * from "./streamTestSource";
 export * from "./subscriptionAddInput";
 export * from "./subscriptionAddResult";

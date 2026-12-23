@@ -1081,6 +1081,8 @@ export interface StreamTestSource {
   username?: string;
   /** @maxLength 200 */
   password?: string;
+  /** Use the owner's saved line instead of a link or login */
+  saved?: boolean;
 }
 
 export type StreamTestListInputKind =
@@ -1104,6 +1106,8 @@ export interface StreamTestListInput {
   username?: string;
   /** @maxLength 200 */
   password?: string;
+  /** Use the owner's saved line instead of a link or login */
+  saved?: boolean;
   kind: StreamTestListInputKind;
   /** @maxLength 80 */
   q?: string;
@@ -1116,9 +1120,15 @@ export interface StreamTestListInput {
   shuffle?: boolean;
   /**
    * @minimum 1
-   * @maximum 25
+   * @maximum 100
    */
   limit?: number;
+  /**
+   * Skip this many matching entries
+   * @minimum 0
+   * @maximum 5000000
+   */
+  offset?: number;
 }
 
 export type StreamTestProbeInputKind =
@@ -1143,6 +1153,8 @@ export interface StreamTestProbeInput {
   username?: string;
   /** @maxLength 200 */
   password?: string;
+  /** Use the owner's saved line instead of a link or login */
+  saved?: boolean;
   kind: StreamTestProbeInputKind;
   /** @maxLength 40 */
   id?: string;
@@ -1164,6 +1176,12 @@ export interface StreamTestCounts {
   live: number;
   movies: number;
   series: number;
+}
+
+export interface StreamTestSaved {
+  saved: boolean;
+  /** The saved line's server */
+  host: string;
 }
 
 export type StreamTestOpenedMode =

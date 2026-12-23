@@ -51,6 +51,9 @@ STATUS_REASONS = {
 }
 
 
+SAVED_KEY = 'stream_test_line'
+
+
 def _public(host):
     """Only real internet hosts may be tested, never this machine or its private network."""
     try:
@@ -89,10 +92,10 @@ class _Listed:
         item = self.items.get(number)
         return item[:2] if item else None
 
-    def pick(self, find, category, limit, shuffle):
+    def pick(self, find, category, limit, shuffle, offset=0):
         hits = [(number, name, group) for number, (name, _, group) in self.items.items()
                 if (category is None or group == category) and (not find or find in name.casefold())]
-        return len(hits), random.sample(hits, min(limit, len(hits))) if shuffle else hits[:limit]
+        return len(hits), random.sample(hits, min(limit, len(hits))) if shuffle else hits[offset:offset + limit]
 
 
 class _File:
@@ -140,20 +143,20 @@ class _File:
         name, address = self._entry(int(number) - 1)
         return name, ('url', address)
 
-    def pick(self, find, category, limit, shuffle):
+    def pick(self, find, category, limit, shuffle, offset=0):
         wanted = None
         if category is not None:
             wanted = next((number for number, name in enumerate(self.names) if name == category), -1)
         if not find:
             where = range(len(self)) if wanted is None else [at for at, group in enumerate(self.groups) if group == wanted]
-            chosen = random.sample(where, min(limit, len(where))) if shuffle else where[:limit]
+            chosen = random.sample(where, min(limit, len(where))) if shuffle else where[offset:offset + limit]
             return len(where), [(str(at + 1), self._entry(at)[0], self.names[self.groups[at]]) for at in chosen]
         hits = []
         for at in range(len(self)):
             if wanted is not None and self.groups[at] != wanted: continue
             name = self._entry(at)[0]
             if find in name.casefold(): hits.append((str(at + 1), name, self.names[self.groups[at]]))
-        return len(hits), random.sample(hits, min(limit, len(hits))) if shuffle else hits[:limit]
+        return len(hits), random.sample(hits, min(limit, len(hits))) if shuffle else hits[offset:offset + limit]
 
     @classmethod
     def kind(cls, name, address):
@@ -214,6 +217,7 @@ class StreamTester:
     def source(self, data):
         """Work out what is being tested from a pasted link, or from server + username + password."""
         if not isinstance(data, dict): raise CheckoutError('Invalid request.')
+        if data.get('saved') is True: data = self._saved()
         link = _text(data.get('link'), 2000)
         server, username, password = _text(data.get('server'), 300), _text(data.get('username'), 200), _text(data.get('password'), 200)
         if link:
@@ -227,6 +231,38 @@ class StreamTester:
             parts = self._parts(server if '://' in server else 'http://' + server)
             return dict(mode='xtream', base=parts.scheme + '://' + parts.netloc, username=username, password=password, link='')
         raise CheckoutError('Paste an M3U or stream link, or enter the server, username and password.')
+
+    # ---- the owner's saved line --------------------------------------------------------
+    # Kept encrypted in the site's own records and never sent back to the browser: the page asks
+    # for "the saved line" and the login is filled in here.
+
+    def _saved(self):
+        store = self.service.store
+        kept = store.metadata(SAVED_KEY)
+        if not kept: raise CheckoutError('No line is saved. Enter a link or a login.')
+        try: data = json.loads(store.cipher.decrypt(kept.encode()).decode())
+        except Exception: raise CheckoutError('The saved line could not be read. Remove it and save it again.') from None
+        return data if isinstance(data, dict) else {}
+
+    def saved(self, actor):
+        self.service.accounts.admin(actor)
+        if not self.service.store.metadata(SAVED_KEY): return dict(saved=False, host='')
+        try: return dict(saved=True, host=urlsplit(self.source(dict(saved=True))['base']).hostname or '')
+        except CheckoutError: return dict(saved=True, host='')
+
+    def save(self, actor, data):
+        self.service.accounts.admin(actor)
+        if not isinstance(data, dict) or data.get('saved'): raise CheckoutError('Enter the link or login to save.')
+        self.source(data)  # refuses anything that is not a usable link or login
+        keep = {key: _text(data.get(key), size) for key, size in (('link', 2000), ('server', 300), ('username', 200), ('password', 200)) if data.get(key)}
+        store = self.service.store
+        store.metadata(SAVED_KEY, store.cipher.encrypt(json.dumps(keep).encode()).decode())
+        return self.saved(actor)
+
+    def forget(self, actor):
+        self.service.accounts.admin(actor)
+        with self.service.store.connection() as db: db.execute('DELETE FROM metadata WHERE key=?', (SAVED_KEY,))
+        return dict(saved=False, host='')
 
     @staticmethod
     def _parts(link):
@@ -399,12 +435,14 @@ class StreamTester:
         kind = data.get('kind')
         find = _text(data.get('q'), 80).casefold()
         limit = data.get('limit', 25)
-        if type(limit) is not int or not 1 <= limit <= 25: raise CheckoutError('Invalid request.')
+        if type(limit) is not int or not 1 <= limit <= 100: raise CheckoutError('Invalid request.')
+        offset = data.get('offset', 0)
+        if type(offset) is not int or not 0 <= offset <= 5_000_000: raise CheckoutError('Invalid request.')
         category = _text(data.get('category'), 200) or None
         shuffle = data.get('shuffle', False)
         if type(shuffle) is not bool: raise CheckoutError('Invalid request.')
         entries = self._catalog(src, kind)
-        matched, shown = entries.pick(find, category, limit, shuffle)
+        matched, shown = entries.pick(find, category, limit, shuffle, offset)
         return dict(total=len(entries), matched=matched,
                     categories=[dict(name=name, count=count) for name, count in entries.categories],
                     items=[dict(id=number, name=name, category=group) for number, name, group in shown])

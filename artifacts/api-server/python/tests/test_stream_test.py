@@ -92,10 +92,29 @@ class StreamTesterTests(unittest.TestCase):
         # A server that offers no categories still lists its shows.
         shows = self.tester.list(ADMIN, dict(self.link, kind='series'))
         self.assertEqual((shows['items'], shows['categories']), ([dict(id='31', name='The Bear', category='')], []))
-        for bad in (dict(self.link, kind='radio'), dict(self.link, kind='live', limit=26), dict(self.link, kind='live', q='x' * 81), dict(self.link, kind='live', shuffle='yes'),
+        for bad in (dict(self.link, kind='radio'), dict(self.link, kind='live', limit=101), dict(self.link, kind='live', q='x' * 81), dict(self.link, kind='live', shuffle='yes'),
                     dict(kind='live'), dict(link='ftp://tv.example/a', kind='live'), dict(link='not a link', kind='live')):
             with self.assertRaises(CheckoutError): self.tester.list(ADMIN, bad)
         with self.assertRaises(CheckoutError): self.tester.open(4242, self.link)  # owner only
+
+    def test_a_saved_line_opens_without_its_login_being_sent_again(self):
+        self.assertEqual(self.tester.saved(ADMIN), dict(saved=False, host=''))
+        with self.assertRaises(CheckoutError): self.tester.open(ADMIN, dict(saved=True))
+        with self.assertRaises(CheckoutError): self.tester.save(ADMIN, dict(link='not a link'))
+        with self.assertRaises(CheckoutError): self.tester.save(42, dict(self.link))  # not the owner
+        self.assertEqual(self.tester.save(ADMIN, dict(self.link)), dict(saved=True, host='tv.example'))
+        kept = self.service.store.metadata(stream_test.SAVED_KEY)
+        self.assertNotIn('s3cret', kept); self.assertNotIn('alice', kept)  # encrypted at rest
+        self.assertNotIn('s3cret', json.dumps(self.tester.saved(ADMIN)))
+        opened = self.tester.open(ADMIN, dict(saved=True))
+        self.assertEqual(opened['mode'], 'xtream'); self.assertEqual(opened['account']['status'], 'Active')
+        found = self.tester.list(ADMIN, dict(saved=True, kind='live', limit=1, offset=1))
+        self.assertEqual(found['matched'], 2); self.assertEqual(len(found['items']), 1)
+        first = self.tester.list(ADMIN, dict(saved=True, kind='live', limit=1))['items']
+        self.assertNotEqual(first[0]['id'], found['items'][0]['id'])
+        with self.assertRaises(CheckoutError): self.tester.list(ADMIN, dict(saved=True, kind='live', offset=-1))
+        self.assertEqual(self.tester.forget(ADMIN), dict(saved=False, host=''))
+        with self.assertRaises(CheckoutError): self.tester.list(ADMIN, dict(saved=True, kind='live'))
 
     def test_wrong_login_and_unreachable_server(self):
         self.put(BASE + '/player_api.php?username=alice&password=wrong', dict(user_info=dict(auth=0)))
