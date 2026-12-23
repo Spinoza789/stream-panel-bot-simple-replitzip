@@ -49,7 +49,7 @@ export default function StreamTesterPage() {
   const probe = useProbeStreamTest();
   const player = usePlayStreamTest();
   const [playing, setPlaying] = useState<NowPlaying | null>(null);
-  const [how, setHow] = useState<"link" | "login">("link");
+  const [how, setHow] = useState<"link" | "login">("login");
   const [link, setLink] = useState("");
   const [server, setServer] = useState(() => { try { return localStorage.getItem("stream-tester-server") || ""; } catch { return ""; } });
   const [username, setUsername] = useState("");
@@ -128,7 +128,7 @@ export default function StreamTesterPage() {
       {formShown && (
       <Panel className="mb-4">
         <div className="mb-3 flex gap-2">
-          {([["link", "M3U or stream link"], ["login", "Server, username and password"]] as const).map(([value, label]) => (
+          {([["login", "URL, username and password"], ["link", "M3U or stream link instead"]] as const).map(([value, label]) => (
             <button key={value} type="button" onClick={() => setHow(value)} aria-pressed={how === value} data-testid={`tab-source-${value}`}
               className={cn("rounded-full border px-3 py-1.5 text-sm", how === value ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card hover:bg-muted")}>{label}</button>
           ))}
@@ -141,8 +141,8 @@ export default function StreamTesterPage() {
             </label>
           ) : (
             <>
-              <label className="grow text-sm"><span className="mb-1 block text-xs text-muted-foreground">Server</span>
-                <input value={server} onChange={(e) => setServer(e.target.value)} maxLength={300} placeholder="http://server:port" autoComplete="off" spellCheck={false} className={inputClass} data-testid="input-stream-server" /></label>
+              <label className="grow text-sm"><span className="mb-1 block text-xs text-muted-foreground">URL</span>
+                <input value={server} onChange={(e) => setServer(e.target.value)} maxLength={300} placeholder="http://server:port" inputMode="url" autoComplete="off" spellCheck={false} className={inputClass} data-testid="input-stream-server" /></label>
               <label className="grow text-sm"><span className="mb-1 block text-xs text-muted-foreground">Username</span>
                 <input value={username} onChange={(e) => setUsername(e.target.value)} maxLength={200} autoComplete="off" spellCheck={false} className={inputClass} data-testid="input-stream-username" /></label>
               <label className="grow text-sm"><span className="mb-1 block text-xs text-muted-foreground">Password</span>
