@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 from .service import CheckoutError
 from .store import digest
-from .tickets import TOPICS, ICONS, STATUS_LABEL, ID_PATTERN
+from .tickets import TOPICS, ICONS, ISSUES, STATUS_LABEL, ID_PATTERN
 
 
 def when(value):
@@ -64,7 +64,7 @@ class TicketBot:
         self.send(uid, text, rows)
 
     def topics(self, uid):
-        rows = [[button(ICONS[key] + ' ' + label, 'topic:' + key)] for key, label in TOPICS.items()] + [[button('⬅️ Back', 'menu')]]
+        rows = [[button(ICONS[key] + ' ' + label, 'topic:' + key)] for key, label in TOPICS.items() if key not in ISSUES] + [[button('⬅️ Back', 'menu')]]
         self.send(uid, '<b>🆕 NEW TICKET</b>\n\nWhat is it about?', rows)
 
     def view(self, uid, tid):
@@ -83,10 +83,19 @@ class TicketBot:
         rows.append([button('⬅️ Support', 'menu')])
         self.send(uid, text, rows)
 
+    ISSUE_NAMES = {'issue_stream': 'Stream', 'issue_movies': 'VOD · Movies', 'issue_shows': 'VOD · TV Shows'}
+
     def prompt(self, uid, state):
         self.bot.checkout.clear_session(uid); self.bot.reseller.state(uid, clear=True)  # free text now belongs to the ticket
         self.state(uid, state)
-        if state.get('ticket') == 'new':
+        if state.get('ticket') == 'new' and state.get('topic') in ISSUES:
+            topic = state['topic']
+            what = {'issue_stream': '• the channel name\n', 'issue_movies': '• the movie title\n',
+                    'issue_shows': '• the show, with season and episode\n'}[topic]
+            text = ('<b>🚩 REPORT AN ISSUE · ' + ICONS[topic] + ' ' + escape(self.ISSUE_NAMES[topic]) + '</b>\n\nTell us in one message:\n' + what +
+                    '• what happens (will not play, buffering, wrong content, no sound…)\n• the customer username and device, if you know them'
+                    '\n\nIt goes straight to the owner, who answers here in Telegram and in your web dashboard. Send it as text, up to 2000 characters.')
+        elif state.get('ticket') == 'new':
             text = ('<b>' + ICONS[state['topic']] + ' ' + escape(TOPICS[state['topic']]) + '</b>\n\nDescribe the problem in one message. Include the account username and what you see on screen if you can.'
                     '\n\nSend it as text. Up to 2000 characters.')
         else:
@@ -100,7 +109,20 @@ class TicketBot:
         try:
             if name == 'menu': self.state(uid, clear=True); self.menu(uid)
             elif name == 'new': self.tickets.require_ready(); self.topics(uid)
-            elif name == 'topic': self.prompt(uid, {'ticket': 'new', 'topic': self.tickets.topic(parts[2])})
+            elif name == 'topic' and parts[2] not in ISSUES: self.prompt(uid, {'ticket': 'new', 'topic': self.tickets.topic(parts[2])})
+            elif name == 'issue':
+                self.tickets.require_ready()
+                if not self.service.resellers.member(uid): raise CheckoutError('Report an issue is for resellers. Open a support ticket instead.')
+                step = parts[2] if len(parts) > 2 else ''
+                if step in ('stream', 'movies', 'shows'): self.prompt(uid, {'ticket': 'new', 'topic': 'issue_' + step})
+                elif step == 'vod':
+                    self.send(uid, '<b>🚩 REPORT AN ISSUE · VOD</b>\n\nIs it a movie or a TV show?',
+                              [[button('🎬 Movies', 'issue:movies'), button('📺 TV Shows', 'issue:shows')], [button('⬅️ Back', 'issue')]])
+                elif not step:
+                    self.state(uid, clear=True)
+                    self.send(uid, '<b>🚩 REPORT AN ISSUE</b>\n\nWhat is the issue with?',
+                              [[button('📡 Stream', 'issue:stream'), button('🎬 VOD', 'issue:vod')], [{'text': '⬅️ Main menu', 'callback_data': 'menu'}]])
+                else: raise CheckoutError('This option is unavailable.')
             elif name == 'cancel': self.state(uid, clear=True); self.bot.send(uid, 'Cancelled. Nothing was sent.', {'inline_keyboard': [[button('⬅️ Support', 'menu')], [{'text': '⬅️ Main menu', 'callback_data': 'menu'}]]})
             elif name == 'view': self.view(uid, self.tickets.ticket_id(parts[2]))
             elif name == 'reply':

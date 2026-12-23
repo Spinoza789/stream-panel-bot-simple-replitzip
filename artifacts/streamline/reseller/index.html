@@ -70,7 +70,7 @@
         <a href="#/support" data-tab="support"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2a8 8 0 0 1 8 8c0 4.4-3.6 8-8 8H3.5l1.6-3.2A8 8 0 0 1 10 2zm-4 7v2h8V9H6z"/></svg>Support</a>
         <a href="#/account" data-tab="account"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm0 10c4 0 7 2 7 4v2H3v-2c0-2 3-4 7-4z"/></svg>Account</a>
       </nav>
-      <div class="side-foot"><a class="text-button" href="#/support" id="support-button">Contact support</a></div>
+      <div class="side-foot"><a class="text-button" href="#/support?report=1" id="report-button">Report an issue</a><a class="text-button" href="#/support" id="support-button">Contact support</a></div>
     </aside>
     <main class="page">
       <div id="error" class="notice error" role="alert" hidden></div>
@@ -257,7 +257,7 @@
       </section>
 
       <section id="view-support" hidden>
-        <div class="page-head"><div><h1>Support</h1><p class="muted page-sub">Open a ticket and we reply here and in Telegram. Everything stays on the ticket, so you can pick it up on either.</p></div><button class="primary" id="new-ticket" type="button">New ticket</button></div>
+        <div class="page-head"><div><h1>Support</h1><p class="muted page-sub">Open a ticket and we reply here and in Telegram. Everything stays on the ticket, so you can pick it up on either.</p></div><div class="head-actions"><button class="secondary" id="report-issue" type="button">Report an issue</button><button class="primary" id="new-ticket" type="button">New ticket</button></div></div>
         <div class="support-grid">
           <article class="card index">
             <div class="toolbar"><div class="filters" id="ticket-filters"><button data-tfilter="active" class="chip" aria-pressed="true">Open</button><button data-tfilter="closed" class="chip">Closed</button><button data-tfilter="all" class="chip">All</button></div></div>
@@ -265,10 +265,20 @@
             <div class="pager"><button class="secondary" id="tk-prev">Previous</button><span id="tk-page"></span><button class="secondary" id="tk-next">Next</button></div>
           </article>
           <form class="card" id="ticket-form" hidden>
-            <h2>New ticket</h2>
-            <label class="select-label" for="ticket-topic">What is it about?</label>
-            <select id="ticket-topic"></select>
-            <label class="select-label" for="ticket-body">Describe the problem</label>
+            <h2 id="ticket-form-title">New ticket</h2>
+            <div id="ticket-topic-field">
+              <label class="select-label" for="ticket-topic">What is it about?</label>
+              <select id="ticket-topic"></select>
+            </div>
+            <div id="issue-fields" hidden>
+              <label class="select-label" for="issue-area">What is the issue with?</label>
+              <select id="issue-area"><option value="stream">Stream</option><option value="vod">VOD</option></select>
+              <div id="issue-vod-field" hidden>
+                <label class="select-label" for="issue-vod">Movies or TV Shows?</label>
+                <select id="issue-vod"><option value="movies">Movies</option><option value="shows">TV Shows</option></select>
+              </div>
+            </div>
+            <label class="select-label" for="ticket-body" id="ticket-body-label">Describe the problem</label>
             <textarea id="ticket-body" rows="6" maxlength="2000" placeholder="Include the customer's username and what they see on screen."></textarea>
             <div class="actions"><button class="primary" type="submit">Send ticket</button><button class="secondary" type="button" id="ticket-cancel">Cancel</button></div>
             <p class="inline-error" hidden></p>
@@ -313,7 +323,7 @@
     </nav>
     <div class="sheet" id="more-sheet" hidden>
       <div class="sheet-body">
-        <a href="#/apps">Apps &amp; setup</a><a href="#/history">Credit history</a><a href="#/support">Support</a><a href="#/account">Account</a><button type="button" id="sheet-close">Close</button>
+        <a href="#/apps">Apps &amp; setup</a><a href="#/history">Credit history</a><a href="#/support">Support</a><a href="#/support?report=1">Report an issue</a><a href="#/account">Account</a><button type="button" id="sheet-close">Close</button>
       </div>
     </div>
 

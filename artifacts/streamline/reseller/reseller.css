@@ -86,7 +86,7 @@ form .primary{margin-top:4px}
 .sidenav a:hover{background:rgba(127,127,127,.12)}
 .sidenav a[aria-current=page]{background:var(--surface);box-shadow:0 1px 0 rgba(0,0,0,.05)}
 .sidenav a[aria-current=page] svg{fill:var(--green);opacity:1}
-.side-foot{margin-top:auto;padding:10px}
+.side-foot{margin-top:auto;padding:10px;display:flex;flex-direction:column;gap:2px}
 .page{padding:20px 24px 48px;max-width:1040px;width:100%;min-width:0}
 .page-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 16px}
 .tabbar,.sheet{display:none}

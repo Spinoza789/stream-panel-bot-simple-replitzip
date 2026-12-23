@@ -107,7 +107,7 @@ class ResellerBot:
                   [button('📺 My subscriptions','list:active:0'),button('🧾 History','history:0')],
                   [button('🌐 Open web dashboard','web')],
                   [button('💡 What credits buy','guide'),button('📲 Setup guide','apps')],
-                  [button('❓ Help','help')],
+                  [button('❓ Help','help'),{'text':'🚩 Report an issue','callback_data':'tk:issue'}],
                   [{'text':'🔔 Notifications','callback_data':'nt:settings'}]]
             if uid==self.bot.service.config.get('support_admin_id'):rows.append([button('🛠 Administration','admin')])
             rows.append([{'text':'⬅️ Main menu','callback_data':'menu'}])

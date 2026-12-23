@@ -122,6 +122,52 @@ class TicketTests(unittest.TestCase):
         self.message(ADMIN, 'answer', reply_to=self.last(ADMIN)[1])
         self.assertIn('could not deliver', self.last(ADMIN)[0]['text'])
 
+    def test_reseller_reports_an_issue_from_the_bot(self):
+        finance = self.service.resellers.finance
+        finance.register(42, 'shop_one'); finance.account_status(ADMIN, 42, 'active', 'Test approval')
+        # The button is on the reseller's main menu and on the reseller dashboard.
+        self.message(42, '/start')
+        self.assertIn('tk:issue', self.buttons(self.last(42)[0]))
+        self.click(42, 'rs:home')
+        self.assertIn('tk:issue', self.buttons(self.last(42)[0]))
+        # First question: Stream or VOD. VOD then asks Movies or TV Shows.
+        self.click(42, 'tk:issue')
+        self.assertEqual(self.buttons(self.last(42)[0])[:2], ['tk:issue:stream', 'tk:issue:vod'])
+        self.click(42, 'tk:issue:vod')
+        self.assertEqual(self.buttons(self.last(42)[0])[:2], ['tk:issue:movies', 'tk:issue:shows'])
+        self.click(42, 'tk:issue:shows')
+        self.assertIn('VOD · TV Shows', self.last(42)[0]['text']); self.assertIn('season and episode', self.last(42)[0]['text'])
+        self.message(42, 'The Bear S2 E4 will not play', username='shop_one')
+        ticket = self.t.list(42)[0]
+        self.assertEqual((ticket['topic'], ticket['topic_label'], ticket['reseller'], ticket['channel']), ('issue_shows', 'Issue · VOD · TV Shows', 1, 'bot'))
+        notice = next(p for m, p, _ in reversed(self.calls) if p.get('chat_id') == ADMIN)
+        self.assertIn('Issue · VOD · TV Shows', notice['text']); self.assertIn('will not play', notice['text'])
+        self.click(42, 'tk:issue:stream')
+        self.assertIn('channel name', self.last(42)[0]['text'])
+        self.message(42, 'Sky Sports F1 is buffering', username='shop_one')
+        self.click(42, 'tk:issue:movies')
+        self.assertIn('movie title', self.last(42)[0]['text'])
+        self.message(42, 'Dune has no sound', username='shop_one')
+        self.assertEqual(sorted(t['topic'] for t in self.t.list(42)), ['issue_movies', 'issue_shows', 'issue_stream'])
+        # A suspended reseller can still report a problem.
+        finance.account_status(ADMIN, 42, 'suspended', 'Test suspension')
+        self.click(42, 'tk:issue:stream')
+        self.assertIn('REPORT AN ISSUE', self.last(42)[0]['text'])
+        self.click(42, 'tk:cancel')
+        # It is not in the ordinary topic list, and customers who are not resellers cannot use it.
+        self.click(42, 'tk:new')
+        self.assertFalse([b for b in self.buttons(self.last(42)[0]) if 'issue' in b])
+        self.message(77, '/start')
+        self.assertNotIn('tk:issue', self.buttons(self.last(77)[0]))
+        self.click(77, 'tk:issue')
+        self.assertIn('for resellers', self.last(77)[0]['text'])
+        self.click(77, 'tk:issue:stream')
+        self.assertIn('for resellers', self.last(77)[0]['text'])
+        self.click(77, 'tk:topic:issue_stream')
+        self.assertIn('unavailable', self.last(77)[0]['text'])
+        with self.assertRaises(CheckoutError): self.t.open(77, 'issue_stream', 'Not a reseller')
+        self.assertEqual(self.t.list(77), [])
+
     def test_reseller_panel_routes(self):
         finance = self.service.resellers.finance
         finance.register(42, 'shop'); finance.account_status(ADMIN, 42, 'active', 'test')
@@ -146,6 +192,11 @@ class TicketTests(unittest.TestCase):
         self.assertEqual(closed['ticket']['status'], 'closed')
         listing = client.get('/api/reseller/tickets').get_json()
         self.assertEqual((listing['items'][0]['id'], listing['items'][0]['messages'], listing['items'][0]['last_sender']), (tid, 3, 'customer'))
+        # Report an issue is the same form with its own topic.
+        self.assertEqual(empty['topics']['issue_stream'], 'Issue · Stream')
+        report = post('/api/reseller/tickets', {'topic': 'issue_movies', 'body': 'Dune has no sound'}).get_json()['ticket']
+        self.assertEqual((report['topic'], report['topic_label']), ('issue_movies', 'Issue · VOD · Movies'))
+        self.assertIn('Issue · VOD · Movies', self.last(ADMIN)[0]['text'])
         other = app.test_client()
         finance.register(43, 'other'); finance.account_status(ADMIN, 43, 'active', 'test')
         other.post('/api/reseller/session/code', json={'code': self.service.resellers.web.issue_code(43)}, headers={'Origin': ORIGIN})

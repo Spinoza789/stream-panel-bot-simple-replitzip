@@ -219,6 +219,7 @@ class Menus:
                     str(c.get('expiring', 0)) + ' expiring this week · 🎁 ' + plural(c.get('trials', 0), 'trial') + ' running')
             rows = [[b('➕ New subscription', 'rs:create'), b('🎁 New trial', 'rs:trial')], [b('💼 Reseller dashboard', 'rs:home')],
                     [b('🪙 Buy credits', 'rs:packages'), b('🛟 Support', 'menu:contact')],
+                    [b('🚩 Report an issue', 'tk:issue')],
                     [b('🎁 My own free trial', 'menu:trial'), b('👤 My account', 'menu:account')]]
             return text, {'inline_keyboard': rows}
         else:

@@ -16,6 +16,11 @@ from .service import CheckoutError
 TOPICS = {'payment': 'Payment', 'login': 'Login or app', 'playback': 'Playback',
           'reseller': 'Reseller account', 'other': 'Something else'}
 ICONS = {'payment': '💳', 'login': '🔑', 'playback': '📺', 'reseller': '🏪', 'other': '❓'}
+# "Report an issue": resellers only, reached by its own button rather than the topic list.
+# The reseller says what it is about first: a stream, or VOD and then movies or TV shows.
+ISSUES = {'issue_stream': 'Issue · Stream', 'issue_movies': 'Issue · VOD · Movies', 'issue_shows': 'Issue · VOD · TV Shows'}
+TOPICS.update(ISSUES)
+ICONS.update(issue_stream='📡', issue_movies='🎬', issue_shows='📺')
 STATUS_LABEL = {'open': 'Open', 'answered': 'Answered', 'closed': 'Closed'}
 ID_PATTERN = r'T[A-HJ-NP-Z2-9]{6}'
 ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
@@ -113,6 +118,7 @@ class Tickets:
         if not self.store.limit('ticket_open:' + str(uid), 5, 3600): raise CheckoutError('You have opened several tickets recently. Please wait a while, or reply on an existing ticket.')
         username = username if isinstance(username, str) and re.fullmatch(r'[A-Za-z0-9_]{1,64}', username) else ''
         member = self.service.resellers.member(uid)
+        if topic in ISSUES and not member: raise CheckoutError('Report an issue is for resellers. Open a support ticket instead.')
         with self.store.connection() as db:
             open_count = db.execute("SELECT COUNT(*) FROM tk_tickets WHERE telegram_id=? AND status!='closed'", (uid,)).fetchone()[0]
             if open_count >= MAX_OPEN: raise CheckoutError('You already have %d open tickets. Reply on one of them instead.' % open_count)
