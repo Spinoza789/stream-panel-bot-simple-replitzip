@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import {
-  ConfirmTrialRecoveryBody, ResolveAdminOrderBody, ResolveAdminOrderResponse, AllowAnotherTrialResponse, CloseOrderOffPlatformResponse, ChangeOrderPlanBody, ChangeOrderPlanResponse, ConfirmOrderPaymentBody, ConfirmOrderPaymentResponse, GetTelegramAdminResponse, GetPanelAccountResponse, ListSiteLinesQueryParams, ListSiteLinesResponse, OpenStreamTestBody, OpenStreamTestResponse, GetSavedStreamLineResponse, SaveStreamLineBody, SaveStreamLineResponse, ForgetSavedStreamLineResponse, ListStreamTestBody, ListStreamTestResponse, ProbeStreamTestBody, ProbeStreamTestResponse, PlayStreamTestBody, PlayStreamTestResponse, SetTelegramAdminBody, SetTelegramAdminResponse, GetAdminAccessResponse, GetAdminOverviewResponse,
+  ConfirmTrialRecoveryBody, ResolveAdminOrderBody, ResolveAdminOrderResponse, AllowAnotherTrialResponse, CloseOrderOffPlatformResponse, ChangeOrderPlanBody, ChangeOrderPlanResponse, ConfirmOrderPaymentBody, ConfirmOrderPaymentResponse, GetTelegramAdminResponse, GetPanelAccountResponse, ListSiteLinesQueryParams, ListSiteLinesResponse, OpenStreamTestBody, OpenStreamTestResponse, GetStreamTestSeriesBody, GetStreamTestSeriesResponse, GetStreamTestEpgBody, GetStreamTestEpgResponse, GetSavedStreamLineResponse, SaveStreamLineBody, SaveStreamLineResponse, ForgetSavedStreamLineResponse, ListStreamTestBody, ListStreamTestResponse, ProbeStreamTestBody, ProbeStreamTestResponse, PlayStreamTestBody, PlayStreamTestResponse, SetTelegramAdminBody, SetTelegramAdminResponse, GetAdminAccessResponse, GetAdminOverviewResponse,
   ListAdminOrdersQueryParams, ListAdminOrdersResponse, GetAdminOrderResponse,
   GetAdminStatusResponse, PreviewTrialRecoveryResponse, ConfirmTrialRecoveryResponse,
   ListAdminResellersQueryParams, ListAdminResellersResponse, GetAdminResellerResponse,
@@ -14,7 +14,7 @@ import {
 } from "@workspace/api-zod";
 import { authConfigured, sessionActor, ownerState, requireOwner } from "../lib/admin-auth";
 import { adminRequest } from "../lib/python-bridge";
-import { relayStream } from "../lib/stream-relay";
+import { relayPicture, relayStream } from "../lib/stream-relay";
 import {
   GetAdminNotificationsResponse, PreviewAdminNotificationBody, PreviewAdminNotificationResponse,
   SendAdminNotificationBody, SendAdminNotificationResponse, CancelAdminNotificationResponse,
@@ -81,6 +81,14 @@ router.get("/stream-test/watch/:ticket", async (req, res) => {
     if (res.headersSent) res.destroy(); else res.status(502).json({ error: "The stream could not be relayed." });
   }
 });
+// Posters and channel logos for the stream tester. They sit on other people's servers, often over plain http,
+// so the gateway fetches them: only pictures, only from public hosts, and only up to a few megabytes.
+router.get("/stream-test/picture", async (req, res) => {
+  const address = typeof req.query.u === "string" ? req.query.u : "";
+  if (!address || address.length > 500) { res.sendStatus(404); return; }
+  try { await relayPicture(address, res); }
+  catch { if (res.headersSent) res.destroy(); else res.sendStatus(502); }
+});
 router.post("/notifications/test", async (req, res) => {
   const parsed = SendAdminNotificationBody.safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: "Preview the message first." }); return; }
@@ -143,6 +151,14 @@ router.use(async (req, res) => {
     } else if (req.method === "POST" && req.path === "/stream-test/saved/forget") {
       if (!req.body || Object.keys(req.body).length) { res.status(400).json({ error: "Invalid request." }); return; }
       target = req.path; schema = ForgetSavedStreamLineResponse; body = {};
+    } else if (req.method === "POST" && req.path === "/stream-test/series") {
+      const parsed = GetStreamTestSeriesBody.safeParse(req.body);
+      if (!parsed.success) { res.status(400).json({ error: "Invalid stream test request." }); return; }
+      target = req.path; schema = GetStreamTestSeriesResponse; body = parsed.data; slow = true;
+    } else if (req.method === "POST" && req.path === "/stream-test/epg") {
+      const parsed = GetStreamTestEpgBody.safeParse(req.body);
+      if (!parsed.success) { res.status(400).json({ error: "Invalid stream test request." }); return; }
+      target = req.path; schema = GetStreamTestEpgResponse; body = parsed.data; slow = true;
     } else if (req.method === "POST" && req.path === "/stream-test/open") {
       const parsed = OpenStreamTestBody.safeParse(req.body);
       if (!parsed.success) { res.status(400).json({ error: "Paste an M3U or stream link, or enter the server, username and password." }); return; }

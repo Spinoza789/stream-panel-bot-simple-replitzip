@@ -1158,6 +1158,93 @@ export interface StreamTestProbeInput {
   kind: StreamTestProbeInputKind;
   /** @maxLength 40 */
   id?: string;
+  /**
+   * One episode of the show named by id
+   * @maxLength 40
+   */
+  episode?: string;
+}
+
+export interface StreamTestSeriesInput {
+  /**
+   * An M3U link or a single stream link
+   * @maxLength 2000
+   */
+  link?: string;
+  /** @maxLength 300 */
+  server?: string;
+  /** @maxLength 200 */
+  username?: string;
+  /** @maxLength 200 */
+  password?: string;
+  /** Use the owner's saved line instead of a link or login */
+  saved?: boolean;
+  /** @maxLength 40 */
+  id: string;
+}
+
+export interface StreamTestEpgInput {
+  /**
+   * An M3U link or a single stream link
+   * @maxLength 2000
+   */
+  link?: string;
+  /** @maxLength 300 */
+  server?: string;
+  /** @maxLength 200 */
+  username?: string;
+  /** @maxLength 200 */
+  password?: string;
+  /** Use the owner's saved line instead of a link or login */
+  saved?: boolean;
+  /**
+   * @minItems 1
+   * @maxItems 60
+   * @items.maxLength 40
+   */
+  ids: string[];
+}
+
+export interface StreamTestEpisode {
+  id: string;
+  episode: string;
+  title: string;
+  plot: string;
+  image: string;
+  duration: string;
+}
+
+export interface StreamTestSeason {
+  season: string;
+  episodes: StreamTestEpisode[];
+}
+
+export interface StreamTestSeries {
+  name: string;
+  plot: string;
+  image: string;
+  genre: string;
+  year: string;
+  rating: string;
+  seasons: StreamTestSeason[];
+}
+
+export interface StreamTestProgramme {
+  title: string;
+  description: string;
+  /** Unix time */
+  start: number;
+  /** Unix time */
+  end: number;
+}
+
+export interface StreamTestGuide {
+  id: string;
+  programmes: StreamTestProgramme[];
+}
+
+export interface StreamTestEpg {
+  guides: StreamTestGuide[];
 }
 
 export interface StreamTestAccount {
@@ -1204,6 +1291,8 @@ export interface StreamTestItem {
   id: string;
   name: string;
   category: string;
+  /** Poster or channel logo address */
+  image?: string;
 }
 
 export interface StreamTestCategory {

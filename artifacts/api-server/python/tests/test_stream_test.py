@@ -77,7 +77,7 @@ class StreamTesterTests(unittest.TestCase):
         self.assertEqual(self.tester.open(ADMIN, typed)['account']['status'], 'Active')
         found = self.tester.list(ADMIN, dict(typed, kind='live', q='sky'))
         cats = [dict(name='UK | ENTERTAINMENT', count=1), dict(name='UK | SPORTS', count=1)]  # the server's order; empty ones left out
-        self.assertEqual(found, dict(total=2, matched=1, categories=cats, items=[dict(id='11', name='Sky Sports F1', category='UK | SPORTS')]))
+        self.assertEqual(found, dict(total=2, matched=1, categories=cats, items=[dict(id='11', name='Sky Sports F1', category='UK | SPORTS', image='')]))
         asked = len(self.server.asked)
         some = self.tester.list(ADMIN, dict(self.link, kind='live', limit=1, shuffle=True))
         self.assertEqual((some['total'], len(some['items'])), (2, 1))
@@ -88,10 +88,10 @@ class StreamTesterTests(unittest.TestCase):
         self.assertEqual((only['matched'], [i['name'] for i in only['items']]), (1, ['Sky Sports F1']))
         self.assertEqual(self.tester.list(ADMIN, dict(self.link, kind='live', category='UK | SPORTS', q='bbc'))['matched'], 0)
         self.assertEqual([i['id'] for i in self.tester.list(ADMIN, dict(self.link, kind='live'))['items']], ['11', '12'])
-        self.assertEqual(self.tester.list(ADMIN, dict(self.link, kind='movie'))['items'], [dict(id='21', name='Dune', category='SCI-FI')])
+        self.assertEqual(self.tester.list(ADMIN, dict(self.link, kind='movie'))['items'], [dict(id='21', name='Dune', category='SCI-FI', image='')])
         # A server that offers no categories still lists its shows.
         shows = self.tester.list(ADMIN, dict(self.link, kind='series'))
-        self.assertEqual((shows['items'], shows['categories']), ([dict(id='31', name='The Bear', category='')], []))
+        self.assertEqual((shows['items'], shows['categories']), ([dict(id='31', name='The Bear', category='', image='')], []))
         for bad in (dict(self.link, kind='radio'), dict(self.link, kind='live', limit=101), dict(self.link, kind='live', q='x' * 81), dict(self.link, kind='live', shuffle='yes'),
                     dict(kind='live'), dict(link='ftp://tv.example/a', kind='live'), dict(link='not a link', kind='live')):
             with self.assertRaises(CheckoutError): self.tester.list(ADMIN, bad)
@@ -115,6 +115,43 @@ class StreamTesterTests(unittest.TestCase):
         with self.assertRaises(CheckoutError): self.tester.list(ADMIN, dict(saved=True, kind='live', offset=-1))
         self.assertEqual(self.tester.forget(ADMIN), dict(saved=False, host=''))
         with self.assertRaises(CheckoutError): self.tester.list(ADMIN, dict(saved=True, kind='live'))
+
+    def test_posters_seasons_and_the_programme_guide(self):
+        import base64, time
+        api = BASE + '/player_api.php?' + LOGIN
+        self.put(api + '&action=get_vod_streams', [dict(stream_id=21, name='Dune', container_extension='mkv', stream_icon='https://img.example/dune.jpg'),
+                                                   dict(stream_id=22, name='Odd', stream_icon='javascript:alert(1)')])
+        self.put(api + '&action=get_series', [dict(series_id=31, name='The Bear', cover='http://img.example/bear.jpg')])
+        self.put(api + '&action=get_series_info&series_id=31', dict(info=dict(plot='A chef comes home. ' * 200, genre='Drama', releaseDate='2022-06-23', rating='8.6'), episodes={
+            '2': [dict(id='314', season=2, episode_num=1, title='Beef', container_extension='mp4', info=dict(plot='p', duration='00:30:00', movie_image='https://img.example/e.jpg'))],
+            '1': [dict(id='301', season=1, episode_num=1, title='System', container_extension='mkv'), dict(id='302', season=1, episode_num=2, title='Hands', container_extension='mkv'), dict(id='bad')]}))
+        movies = self.tester.list(ADMIN, dict(self.link, kind='movie'))['items']
+        self.assertEqual([m['image'] for m in movies], ['https://img.example/dune.jpg', ''])  # only plain web addresses are passed on
+        self.assertEqual(self.tester.list(ADMIN, dict(self.link, kind='series'))['items'][0]['image'], 'http://img.example/bear.jpg')
+        show = self.tester.series(ADMIN, dict(self.link, id='31'))
+        self.assertEqual((show['name'], show['genre'], show['year'], show['rating'], len(show['plot'])), ('The Bear', 'Drama', '2022', '8.6', 1200))
+        self.assertEqual([(s['season'], [e['id'] for e in s['episodes']]) for s in show['seasons']], [('1', ['301', '302']), ('2', ['314'])])
+        self.assertEqual(show['seasons'][1]['episodes'][0], dict(id='314', episode='1', title='Beef', plot='p', image='https://img.example/e.jpg', duration='00:30:00'))
+        self.put(BASE + '/series/alice/s3cret/302.mkv', MP4)
+        played = self.tester.probe(ADMIN, dict(self.link, kind='series', id='31', episode='302'))
+        self.assertTrue(played['ok']); self.assertEqual(played['name'], 'The Bear · S1E2')
+        with self.assertRaises(CheckoutError): self.tester.probe(ADMIN, dict(self.link, kind='series', id='31', episode='999'))
+        with self.assertRaises(CheckoutError): self.tester.series(ADMIN, dict(self.link, id='77'))
+        with self.assertRaises(CheckoutError): self.tester.series(42, dict(self.link, id='31'))
+        # The guide: titles arrive base64-encoded; programmes that have finished are left out.
+        now = int(time.time()); code = lambda text: base64.b64encode(text.encode()).decode()
+        self.put(api + '&action=get_short_epg&stream_id=11&limit=10', dict(epg_listings=[
+            dict(title=code('Old show'), description='', start_timestamp=now - 7200, stop_timestamp=now - 3600),
+            dict(title=code('Grand Prix Live'), description=code('The race.'), start_timestamp=str(now - 600), stop_timestamp=str(now + 3000)),
+            dict(title='Plain title', description='', start_timestamp=now + 3000, stop_timestamp=now + 6000)]))
+        guide = self.tester.epg(ADMIN, dict(self.link, ids=['11']))['guides']
+        self.assertEqual([(g['id'], [p['title'] for p in g['programmes']]) for g in guide], [('11', ['Grand Prix Live', 'Plain title'])])
+        self.assertEqual(guide[0]['programmes'][0]['description'], 'The race.')
+        both = self.tester.epg(ADMIN, dict(self.link, ids=['11', '12', '21', 'nope']))['guides']  # 12 has no guide; 21 is not a channel
+        self.assertEqual(sorted((g['id'], len(g['programmes'])) for g in both), [('11', 2), ('12', 0)])
+        for bad in ([], 'x', [1], ['1'] * 61):
+            with self.assertRaises(CheckoutError): self.tester.epg(ADMIN, dict(self.link, ids=bad))
+        with self.assertRaises(CheckoutError): self.tester.epg(42, dict(self.link, ids=['11']))
 
     def test_wrong_login_and_unreachable_server(self):
         self.put(BASE + '/player_api.php?username=alice&password=wrong', dict(user_info=dict(auth=0)))
@@ -215,7 +252,7 @@ class StreamTesterTests(unittest.TestCase):
         opened = self.tester.open(ADMIN, source)
         self.assertEqual((opened['mode'], opened['account']['known'], opened['counts']), ('playlist', False, dict(live=1, movies=1, series=1)))
         news = self.tester.list(ADMIN, dict(source, kind='live'))
-        self.assertEqual((news['items'], news['categories']), ([dict(id='1', name='BBC News', category='News')], [dict(name='News', count=1)]))
+        self.assertEqual((news['items'], news['categories']), ([dict(id='1', name='BBC News', category='News', image='')], [dict(name='News', count=1)]))
         self.server.pages['http://tv.example/play/1'] = Answer(body=TS)
         self.assertTrue(self.tester.probe(ADMIN, dict(source, kind='live', id='1'))['ok'])
         self.server.pages['http://tv.example/series/u/p/9.mkv'] = Answer(body=b'\x1a\x45\xdf\xa3' + b'\x00' * 500)
@@ -261,7 +298,7 @@ class StreamTesterTests(unittest.TestCase):
         self.put(self.link['link'], b'#EXTM3U\n#EXTINF:-1,BBC One\nhttp://tv.example/alice/s3cret/12\n')
         opened = self.tester.open(ADMIN, self.link)
         self.assertEqual((opened['mode'], opened['counts']['live']), ('playlist', 1))
-        self.assertEqual(self.tester.list(ADMIN, dict(self.link, kind='live', q='bbc'))['items'], [dict(id='1', name='BBC One', category='')])
+        self.assertEqual(self.tester.list(ADMIN, dict(self.link, kind='live', q='bbc'))['items'], [dict(id='1', name='BBC One', category='', image='')])
         self.server.pages['http://tv.example/alice/s3cret/12'] = Answer(body=TS)
         self.assertTrue(self.tester.probe(ADMIN, dict(self.link, kind='live', id='1'))['ok'])
 

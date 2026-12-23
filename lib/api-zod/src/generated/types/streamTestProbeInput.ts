@@ -24,4 +24,9 @@ export interface StreamTestProbeInput {
   kind: StreamTestProbeInputKind;
   /** @maxLength 40 */
   id?: string;
+  /**
+   * One episode of the show named by id
+   * @maxLength 40
+   */
+  episode?: string;
 }

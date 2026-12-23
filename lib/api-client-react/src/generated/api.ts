@@ -83,6 +83,8 @@ import type {
   ResellerTrialLimitsInput,
   SearchAdminNotificationRecipientsParams,
   SiteLinePage,
+  StreamTestEpg,
+  StreamTestEpgInput,
   StreamTestList,
   StreamTestListInput,
   StreamTestOpened,
@@ -90,6 +92,8 @@ import type {
   StreamTestProbeInput,
   StreamTestResult,
   StreamTestSaved,
+  StreamTestSeries,
+  StreamTestSeriesInput,
   StreamTestSource,
   SubscriptionAddInput,
   SubscriptionAddResult,
@@ -3976,6 +3980,235 @@ export const usePlayStreamTest = <
   TContext
 > => {
   return useMutation(getPlayStreamTestMutationOptions(options), queryClient);
+};
+
+export const getGetStreamTestSeriesUrl = () => {
+  return `/api/admin/stream-test/series`;
+};
+
+export const getStreamTestSeries = async (
+  streamTestSeriesInput: StreamTestSeriesInput,
+  options?: Parameters<typeof customFetch>[1],
+): Promise<StreamTestSeries> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<
+      string | readonly string[] | undefined
+    >(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return customFetch<StreamTestSeries>(getGetStreamTestSeriesUrl(), {
+    ...options,
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...getHeaders(options?.headers),
+    },
+    body: JSON.stringify(streamTestSeriesInput),
+  });
+};
+
+export const getGetStreamTestSeriesMutationKey = () =>
+  ["getStreamTestSeries"] as const;
+
+export const getGetStreamTestSeriesMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof getStreamTestSeries>>,
+    TError,
+    GetStreamTestSeriesMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof getStreamTestSeries>>,
+  TError,
+  GetStreamTestSeriesMutationVariables,
+  TContext
+> => {
+  const mutationKey = getGetStreamTestSeriesMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof getStreamTestSeries>>,
+    GetStreamTestSeriesMutationVariables
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return getStreamTestSeries(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type GetStreamTestSeriesMutationResult = NonNullable<
+  Awaited<ReturnType<typeof getStreamTestSeries>>
+>;
+export type GetStreamTestSeriesMutationBody = BodyType<StreamTestSeriesInput>;
+export type GetStreamTestSeriesMutationError = ErrorType<unknown>;
+export type GetStreamTestSeriesMutationVariables = {
+  data: BodyType<StreamTestSeriesInput>;
+};
+
+export const useGetStreamTestSeries = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof getStreamTestSeries>>,
+      TError,
+      GetStreamTestSeriesMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof getStreamTestSeries>>,
+  TError,
+  GetStreamTestSeriesMutationVariables,
+  TContext
+> => {
+  return useMutation(
+    getGetStreamTestSeriesMutationOptions(options),
+    queryClient,
+  );
+};
+
+export const getGetStreamTestEpgUrl = () => {
+  return `/api/admin/stream-test/epg`;
+};
+
+export const getStreamTestEpg = async (
+  streamTestEpgInput: StreamTestEpgInput,
+  options?: Parameters<typeof customFetch>[1],
+): Promise<StreamTestEpg> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<
+      string | readonly string[] | undefined
+    >(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return customFetch<StreamTestEpg>(getGetStreamTestEpgUrl(), {
+    ...options,
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...getHeaders(options?.headers),
+    },
+    body: JSON.stringify(streamTestEpgInput),
+  });
+};
+
+export const getGetStreamTestEpgMutationKey = () =>
+  ["getStreamTestEpg"] as const;
+
+export const getGetStreamTestEpgMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof getStreamTestEpg>>,
+    TError,
+    GetStreamTestEpgMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof getStreamTestEpg>>,
+  TError,
+  GetStreamTestEpgMutationVariables,
+  TContext
+> => {
+  const mutationKey = getGetStreamTestEpgMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof getStreamTestEpg>>,
+    GetStreamTestEpgMutationVariables
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return getStreamTestEpg(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type GetStreamTestEpgMutationResult = NonNullable<
+  Awaited<ReturnType<typeof getStreamTestEpg>>
+>;
+export type GetStreamTestEpgMutationBody = BodyType<StreamTestEpgInput>;
+export type GetStreamTestEpgMutationError = ErrorType<unknown>;
+export type GetStreamTestEpgMutationVariables = {
+  data: BodyType<StreamTestEpgInput>;
+};
+
+export const useGetStreamTestEpg = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof getStreamTestEpg>>,
+      TError,
+      GetStreamTestEpgMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof getStreamTestEpg>>,
+  TError,
+  GetStreamTestEpgMutationVariables,
+  TContext
+> => {
+  return useMutation(getGetStreamTestEpgMutationOptions(options), queryClient);
 };
 
 export const getGetSavedStreamLineUrl = () => {

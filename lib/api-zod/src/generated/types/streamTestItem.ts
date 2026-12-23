@@ -10,4 +10,6 @@ export interface StreamTestItem {
   id: string;
   name: string;
   category: string;
+  /** Poster or channel logo address */
+  image?: string;
 }

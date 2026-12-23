@@ -70,3 +70,38 @@ export async function relayStream(start: string, req: Request, res: Response, al
   }
   res.status(502).json({ error: "The streaming server kept redirecting." });
 }
+
+const PICTURE_BYTES = 6 * 1024 * 1024;
+
+/** Passes on one poster or logo. Anything that is not a picture, is too large or is not on a public host is refused. */
+export async function relayPicture(start: string, res: Response, allowed: (hostname: string) => Promise<boolean> = publicHost) {
+  const stop = AbortSignal.timeout(15_000);
+  let url = start;
+  for (let hop = 0; hop <= REDIRECTS; hop += 1) {
+    let target: URL;
+    try { target = new URL(url); } catch { res.sendStatus(404); return; }
+    if (!["http:", "https:"].includes(target.protocol) || !(await allowed(target.hostname))) { res.sendStatus(404); return; }
+    const upstream = await fetch(url, { redirect: "manual", headers: { "User-Agent": "Mozilla/5.0", Accept: "image/*" }, signal: stop });
+    const next = upstream.headers.get("location");
+    if ([301, 302, 303, 307, 308].includes(upstream.status) && next) {
+      await upstream.body?.cancel();
+      url = new URL(next, url).toString();
+      continue;
+    }
+    const type = (upstream.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+    const size = Number(upstream.headers.get("content-length") || 0);
+    if (!upstream.ok || !upstream.body || !/^image\/(jpeg|png|webp|gif|avif)$/.test(type) || size > PICTURE_BYTES) {
+      await upstream.body?.cancel();
+      res.sendStatus(404); return;
+    }
+    const picture = Buffer.from(await upstream.arrayBuffer());
+    if (picture.length > PICTURE_BYTES) { res.sendStatus(404); return; }
+    res.status(200);
+    res.setHeader("Content-Type", type);
+    res.setHeader("Cache-Control", "private, max-age=86400");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.end(picture);
+    return;
+  }
+  res.sendStatus(404);
+}

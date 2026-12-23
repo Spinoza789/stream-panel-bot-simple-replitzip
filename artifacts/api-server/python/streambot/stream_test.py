@@ -1,14 +1,15 @@
 """The owner's stream tester: check a line's playlist and whether its channels and VOD actually play.
 
-The owner gives an M3U link, a single stream link, or a server with a username and password. Nothing
-is stored: the login is used for the requests it takes to answer and is never logged or written to
-the database. A test opens the stream the way a player would, reads a few seconds of it and reports
+The owner gives an M3U link, a single stream link, or a server with a username and password. Unless the owner
+saves a line (kept encrypted), nothing is stored: the login is used for the requests it takes to
+answer and is never logged or written to the database. A test opens the stream the way a player would, reads a few seconds of it and reports
 what came back.
 
 The lists of channels, movies and shows can be large, so each is fetched once and kept in memory
 for a few minutes (names and stream numbers only) while the owner searches and tests.
 """
 import array
+import base64
 import hashlib
 import ipaddress
 import json
@@ -17,6 +18,7 @@ import re
 import secrets
 import socket
 import threading
+from concurrent.futures import ThreadPoolExecutor, wait
 import time
 from urllib.parse import parse_qs, quote, urljoin, urlsplit
 
@@ -52,6 +54,8 @@ STATUS_REASONS = {
 
 
 SAVED_KEY = 'stream_test_line'
+EPG_SECONDS = 300
+EPG_WAIT = 25
 
 
 def _public(host):
@@ -72,17 +76,36 @@ def _text(value, size):
     return value.strip()
 
 
+def _cut(value, size):
+    """Text from the server, tidied and shortened; never refused."""
+    return ' '.join(str(value or '').split())[:size]
+
+
+def _picture(value):
+    """A poster or logo address from the server's list, only if it is a plain web address."""
+    value = str(value or '').strip()
+    return value if len(value) <= 500 and re.match(r'https?://[^\s"<>]+$', value, re.I) else ''
+
+
+def _words(value, size):
+    """Guide text arrives base64-encoded from most servers, and plain from a few."""
+    text = str(value or '').strip()
+    try: text = base64.b64decode(text, validate=True).decode('utf-8')
+    except (ValueError, UnicodeDecodeError): pass
+    return ' '.join(text.split())[:size]
+
+
 def _number(value):
     try: return int(str(value).strip())
     except (TypeError, ValueError): return 0
 
 
 class _Listed:
-    """Channels, movies or shows as the server's own list gave them: number -> (name, where to find it, category)."""
+    """Channels, movies or shows as the server's own list gave them: number -> (name, where to find it, category, picture)."""
     def __init__(self, items, order=()):
         self.items = items
         counts = {}
-        for _, _, category in items.values(): counts[category] = counts.get(category, 0) + 1
+        for entry in items.values(): counts[entry[2]] = counts.get(entry[2], 0) + 1
         names = [name for name in order if name in counts] + sorted(name for name in counts if name not in order)
         self.categories = [(name, counts[name]) for name in names if name]
 
@@ -93,7 +116,7 @@ class _Listed:
         return item[:2] if item else None
 
     def pick(self, find, category, limit, shuffle, offset=0):
-        hits = [(number, name, group) for number, (name, _, group) in self.items.items()
+        hits = [(number, name, group, image) for number, (name, _, group, image) in self.items.items()
                 if (category is None or group == category) and (not find or find in name.casefold())]
         return len(hits), random.sample(hits, min(limit, len(hits))) if shuffle else hits[offset:offset + limit]
 
@@ -209,6 +232,8 @@ class StreamTester:
         self.session = session or requests.Session()
         self.public = public
         self._kept = {}
+        self._shows = {}
+        self._guides = {}
         self._tickets = {}
         self._lock = threading.Lock()
 
@@ -426,7 +451,8 @@ class StreamTester:
             if not re.fullmatch('[0-9]{1,12}', number): continue
             extension = re.sub('[^a-z0-9]', '', str(row.get('container_extension') or '').lower())[:5]
             ref = ('series', number) if kind == 'series' else ('movie', number, extension or 'mp4') if kind == 'movie' else ('live', number)
-            items[number] = (str(row.get('name') or number).strip()[:200], ref, groups.get(str(row.get('category_id') or ''), ''))
+            items[number] = (str(row.get('name') or number).strip()[:200], ref, groups.get(str(row.get('category_id') or ''), ''),
+                             _picture(row.get('cover' if kind == 'series' else 'stream_icon')))
         return self._keep(key, _Listed(items, list(groups.values())))
 
     def list(self, actor, data):
@@ -445,7 +471,96 @@ class StreamTester:
         matched, shown = entries.pick(find, category, limit, shuffle, offset)
         return dict(total=len(entries), matched=matched,
                     categories=[dict(name=name, count=count) for name, count in entries.categories],
-                    items=[dict(id=number, name=name, category=group) for number, name, group in shown])
+                    items=[dict(id=entry[0], name=entry[1], category=entry[2], image=entry[3] if len(entry) > 3 else '') for entry in shown])
+
+    # ---- a show's seasons and episodes --------------------------------------------------
+
+    def _show(self, src, number):
+        """One show as the server describes it: its blurb and every episode, season by season. Kept for a while."""
+        key = self._key(src, 'show:' + number)
+        with self._lock:
+            kept = self._shows.get(key)
+            if kept and time.time() - kept[0] <= KEEP_SECONDS: return kept[1]
+        info = self._api(src, 'get_series_info', series_id=number)
+        about = info.get('info') if isinstance(info, dict) and isinstance(info.get('info'), dict) else {}
+        episodes = info.get('episodes') if isinstance(info, dict) else None
+        listed = list(episodes.items()) if isinstance(episodes, dict) else list(enumerate(episodes, 1)) if isinstance(episodes, list) else []
+        seasons = []
+        for season_number, season in listed:
+            found = []
+            for episode in season if isinstance(season, list) else []:
+                if not isinstance(episode, dict): continue
+                ident = str(episode.get('id') or '')
+                if not re.fullmatch('[0-9]{1,12}', ident): continue
+                more = episode.get('info') if isinstance(episode.get('info'), dict) else {}
+                found.append(dict(id=ident, extension=re.sub('[^a-z0-9]', '', str(episode.get('container_extension') or '').lower())[:5] or 'mp4',
+                                  season=_cut(episode.get('season') or season_number, 8), episode=_cut(episode.get('episode_num') or '?', 8),
+                                  title=_cut(episode.get('title') or '', 200), plot=_cut(more.get('plot') or '', 600),
+                                  image=_picture(more.get('movie_image')), duration=_cut(more.get('duration') or '', 12)))
+            if found: seasons.append(dict(season=found[0]['season'], episodes=found))
+        seasons.sort(key=lambda each: (not each['season'].isdigit(), int(each['season']) if each['season'].isdigit() else 0))
+        show = dict(plot=_cut(about.get('plot') or '', 1200), image=_picture(about.get('cover')), genre=_cut(about.get('genre') or '', 120),
+                    year=_cut(about.get('releaseDate') or about.get('release_date') or '', 4), rating=_cut(about.get('rating') or '', 6), seasons=seasons)
+        with self._lock:
+            while len(self._shows) >= 40: del self._shows[min(self._shows, key=lambda k: self._shows[k][0])]
+            self._shows[key] = (time.time(), show)
+        return show
+
+    def series(self, actor, data):
+        """A show's seasons and episodes, for the owner to pick one. A plain M3U file lists episodes singly, so it has none."""
+        self.service.accounts.admin(actor)
+        src = self.source(data)
+        item = self._catalog(src, 'series').get(_text(data.get('id'), 40))
+        if not item: raise CheckoutError('That entry is no longer in the list. Search again.')
+        name, ref = item
+        empty = dict(name=name, plot='', image='', genre='', year='', rating='', seasons=[])
+        if ref[0] != 'series': return empty
+        show = self._show(src, ref[1])
+        return dict(empty, **{key: show[key] for key in ('plot', 'image', 'genre', 'year', 'rating')},
+                    seasons=[dict(season=each['season'], episodes=[{key: episode[key] for key in ('id', 'episode', 'title', 'plot', 'image', 'duration')}
+                                                                   for episode in each['episodes']]) for each in show['seasons']])
+
+    # ---- what is on: the programme guide ------------------------------------------------
+
+    def _programmes(self, src, number, count):
+        key = self._key(src, 'epg:' + number)
+        now = time.time()
+        with self._lock:
+            kept = self._guides.get(key)
+            if kept and now - kept[0] <= EPG_SECONDS and kept[1] >= count: return kept[2]
+        found = []
+        try:
+            rows = self._api(src, 'get_short_epg', stream_id=number, limit=count)
+            rows = rows.get('epg_listings') if isinstance(rows, dict) else None
+            for row in rows if isinstance(rows, list) else []:
+                if not isinstance(row, dict): continue
+                start, end = _number(row.get('start_timestamp')), _number(row.get('stop_timestamp'))
+                if not start or end <= start or end < now: continue
+                found.append(dict(title=_words(row.get('title'), 200), description=_words(row.get('description'), 600), start=start, end=end))
+        except (CheckoutError, requests.RequestException, ValueError, TypeError):
+            found = []
+        found.sort(key=lambda each: each['start'])
+        with self._lock:
+            if len(self._guides) >= 3000: self._guides.clear()
+            self._guides[key] = (now, count, found)
+        return found
+
+    def epg(self, actor, data):
+        """Now and next for a handful of channels at once, or a longer run for one channel."""
+        self.service.accounts.admin(actor)
+        src = self.source(data)
+        ids = data.get('ids')
+        if not isinstance(ids, list) or not 1 <= len(ids) <= 60 or not all(isinstance(each, str) for each in ids): raise CheckoutError('Invalid request.')
+        if src['mode'] != 'xtream' or self._recall(self._key(src, 'file-only')): return dict(guides=[])
+        channels = self._catalog(src, 'live')
+        wanted = [each for each in dict.fromkeys(ids) if (channels.get(each) or (None, ('',)))[1][0] == 'live']
+        count = 10 if len(wanted) == 1 else 2
+        pool = ThreadPoolExecutor(max_workers=6)
+        jobs = {pool.submit(self._programmes, src, each, count): each for each in wanted}
+        done, _ = wait(jobs, timeout=EPG_WAIT)
+        pool.shutdown(wait=False, cancel_futures=True)
+        return dict(guides=[dict(id=jobs[job], programmes=job.result()) for job in jobs if job in done])
+
 
     # ---- testing one stream ------------------------------------------------------------
 
@@ -466,16 +581,13 @@ class StreamTester:
             return name, [src['base'] + '/live' + who + ref[1] + '.ts', src['base'] + who + ref[1]], None
         if ref[0] == 'movie':
             return name, [src['base'] + '/movie' + who + ref[1] + '.' + ref[2]], None
-        info = self._api(src, 'get_series_info', series_id=ref[1])
-        episodes = info.get('episodes') if isinstance(info, dict) else None
-        seasons = list(episodes.items()) if isinstance(episodes, dict) else list(enumerate(episodes, 1)) if isinstance(episodes, list) else []
-        for season_number, season in seasons:
-            for episode in season if isinstance(season, list) else []:
-                number = str(episode.get('id') or '') if isinstance(episode, dict) else ''
-                if not re.fullmatch('[0-9]{1,12}', number): continue
-                extension = re.sub('[^a-z0-9]', '', str(episode.get('container_extension') or '').lower())[:5] or 'mp4'
-                label = 'S%sE%s' % (episode.get('season') or season_number, episode.get('episode_num') or '?')
-                return name + ' · ' + label, [src['base'] + '/series' + who + number + '.' + extension], None
+        chosen = _text(data.get('episode'), 40)
+        for season in self._show(src, ref[1])['seasons']:
+            for episode in season['episodes']:
+                if chosen and episode['id'] != chosen: continue
+                label = 'S%sE%s' % (episode['season'], episode['episode'])
+                return name + ' · ' + label, [src['base'] + '/series' + who + episode['id'] + '.' + episode['extension']], None
+        if chosen: raise CheckoutError('That episode is no longer listed. Open the show again.')
         return name, [], self._result(name, False, 'The server lists no episodes for this show')
 
     def _tested(self, actor, data):

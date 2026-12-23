@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { StreamTestPlay } from "@workspace/api-client-react";
-import { AlertTriangle, Loader2, MonitorPlay } from "lucide-react";
+import { AlertTriangle, Loader2, Maximize, Minimize, MonitorPlay, Pause, PictureInPicture2, Play, RotateCcw, RotateCw, SkipBack, SkipForward, Volume1, Volume2, VolumeX } from "lucide-react";
+import { cn } from "@/lib/utils";
 
 export type NowPlaying = StreamTestPlay & { live: boolean };
 
@@ -49,8 +50,25 @@ export function saveForVlc(playing: StreamTestPlay) {
   window.setTimeout(() => URL.revokeObjectURL(link.href), 5000);
 }
 
-/** The screen of the stream tester: plays whatever it is handed, in place, and stops when handed nothing. */
-export function StreamScreen({ playing, waiting }: { playing: NowPlaying | null; waiting?: boolean }) {
+const SPECTRUM = "linear-gradient(90deg,#ff9e00,#ff0d55,#9d00d9,#0072ff)";
+
+function clock(seconds: number) {
+  if (!Number.isFinite(seconds) || seconds < 0) seconds = 0;
+  const h = Math.floor(seconds / 3600), m = Math.floor((seconds % 3600) / 60), s = Math.floor(seconds % 60);
+  return (h ? `${h}:${String(m).padStart(2, "0")}` : String(m)) + ":" + String(s).padStart(2, "0");
+}
+function storedVolume() {
+  try { const kept = Number(localStorage.getItem("stream-player-volume")); return Number.isFinite(kept) && kept > 0 && kept <= 1 ? kept : 1; } catch { return 1; }
+}
+const control = "grid h-9 w-9 shrink-0 place-items-center rounded-full text-white/90 hover:bg-white/20 hover:text-white disabled:opacity-30 disabled:hover:bg-transparent";
+
+/**
+ * The screen of the stream tester: plays whatever it is handed, in place, with its own controls.
+ * Keys while it has focus: space play/pause, ←/→ skip 10 seconds, ↑/↓ volume, M mute, F full screen, N/P next and previous.
+ */
+export function StreamScreen({ playing, waiting, title, sub, onPrev, onNext, idle, className }: {
+  playing: NowPlaying | null; waiting?: boolean; title?: string; sub?: string; onPrev?: () => void; onNext?: () => void; idle?: ReactNode; className?: string;
+}) {
   // The effect waits for the video element itself, wherever the screen is mounted.
   const [el, setEl] = useState<HTMLVideoElement | null>(null);
   const [problem, setProblem] = useState("");
@@ -103,22 +121,148 @@ export function StreamScreen({ playing, waiting }: { playing: NowPlaying | null;
     };
   }, [ticket, el]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const frame = useRef<HTMLDivElement>(null);
+  const hide = useRef(0);
+  const [paused, setPaused] = useState(false);
+  const [time, setTime] = useState(0);
+  const [length, setLength] = useState(0);
+  const [loaded, setLoaded] = useState(0);
+  const [volume, setVolume] = useState(storedVolume);
+  const [muted, setMuted] = useState(false);
+  const [whole, setWhole] = useState(false);
+  const [shown, setShown] = useState(true);
+  const [stalled, setStalled] = useState(false);
+  const live = Boolean(playing?.live) || !Number.isFinite(length) || length <= 0;
+
+  useEffect(() => {
+    if (!el) return;
+    const sync = () => {
+      setPaused(el.paused); setTime(el.currentTime); setLength(el.duration); setMuted(el.muted);
+      try { setLoaded(el.buffered.length ? el.buffered.end(el.buffered.length - 1) : 0); } catch { setLoaded(0); }
+    };
+    const wait = () => setStalled(true), go = () => setStalled(false);
+    const events = ["play", "pause", "timeupdate", "durationchange", "volumechange", "progress", "loadedmetadata", "emptied"];
+    for (const name of events) el.addEventListener(name, sync);
+    el.addEventListener("waiting", wait); el.addEventListener("playing", go); el.addEventListener("seeked", go);
+    el.volume = volume;
+    sync();
+    return () => {
+      for (const name of events) el.removeEventListener(name, sync);
+      el.removeEventListener("waiting", wait); el.removeEventListener("playing", go); el.removeEventListener("seeked", go);
+    };
+  }, [el]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setTime(0); setLength(0); setLoaded(0); setStalled(false); }, [ticket]);
+  useEffect(() => {
+    const changed = () => setWhole(document.fullscreenElement === frame.current);
+    document.addEventListener("fullscreenchange", changed);
+    return () => document.removeEventListener("fullscreenchange", changed);
+  }, []);
+
+  // The controls step aside after a few quiet seconds while something is playing.
+  const wake = useCallback(() => {
+    setShown(true);
+    window.clearTimeout(hide.current);
+    hide.current = window.setTimeout(() => setShown(false), 3200);
+  }, []);
+  useEffect(() => () => window.clearTimeout(hide.current), []);
+
+  const toggle = () => { if (!el || !playing) return; if (el.paused) void el.play().catch(() => undefined); else el.pause(); };
+  const skip = (by: number) => { if (el && !live) el.currentTime = Math.max(0, Math.min(el.duration - 1, el.currentTime + by)); };
+  const loud = (value: number) => {
+    if (!el) return;
+    const next = Math.max(0, Math.min(1, value));
+    el.volume = next; el.muted = next === 0; setVolume(next || volume);
+    try { if (next) localStorage.setItem("stream-player-volume", String(next)); } catch { /* private browsing */ }
+  };
+  const mute = () => { if (el) el.muted = !el.muted; };
+  const fullScreen = () => {
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+    else void frame.current?.requestFullscreen?.().catch(() => undefined);
+  };
+  const small = () => {
+    const doc = document as Document & { pictureInPictureElement?: Element | null; exitPictureInPicture?: () => Promise<void> };
+    if (doc.pictureInPictureElement) void doc.exitPictureInPicture?.().catch(() => undefined);
+    else void (el as (HTMLVideoElement & { requestPictureInPicture?: () => Promise<unknown> }) | null)?.requestPictureInPicture?.().catch(() => undefined);
+  };
+  const keys = (e: KeyboardEvent) => {
+    if (!playing || e.altKey || e.ctrlKey || e.metaKey || (e.target as HTMLElement).tagName === "INPUT") return;
+    const key = e.key.toLowerCase();
+    const act: Record<string, () => void> = {
+      " ": toggle, k: toggle, arrowleft: () => skip(-10), arrowright: () => skip(10), arrowup: () => loud((el?.muted ? 0 : el?.volume ?? 1) + 0.1),
+      arrowdown: () => loud((el?.muted ? 0 : el?.volume ?? 1) - 0.1), m: mute, f: fullScreen, n: () => onNext?.(), p: () => onPrev?.(),
+    };
+    if (act[key]) { e.preventDefault(); act[key](); wake(); }
+  };
+  const quiet = muted || volume === 0;
+  const busy = waiting || (playing && !problem && (!started || stalled));
+  const bar = shown || paused || !started || Boolean(problem);
+
   return (
-    <div className="relative aspect-video w-full overflow-hidden rounded-lg bg-black">
-      <video ref={setEl} controls={Boolean(playing)} playsInline className={playing ? "h-full w-full bg-black" : "hidden"} data-testid="video-stream" />
-      {!playing && !waiting && (
+    <div ref={frame} tabIndex={0} onKeyDown={keys} onMouseMove={wake} onMouseLeave={() => { if (!paused) setShown(false); }} onTouchStart={wake}
+      className={cn("group/screen relative aspect-video w-full overflow-hidden rounded-xl bg-black outline-none ring-white/60 focus-visible:ring-2", whole && "rounded-none", !bar && playing && "cursor-none", className)} data-testid="stream-screen">
+      <video ref={setEl} playsInline onClick={() => { toggle(); wake(); }} onDoubleClick={fullScreen} className={playing ? "h-full w-full bg-black" : "hidden"} data-testid="video-stream" />
+      {!playing && !waiting && (idle ?? (
         <div className="absolute inset-0 grid place-items-center text-center text-sm text-white/45">
           <div><MonitorPlay className="mx-auto mb-2 h-8 w-8" />Choose a channel or title to play it here</div>
         </div>
+      ))}
+      {busy && <div className="pointer-events-none absolute inset-0 grid place-items-center text-white/85"><Loader2 className="h-9 w-9 animate-spin" /></div>}
+      {playing && paused && started && !problem && (
+        <button type="button" onClick={toggle} aria-label="Play" className="absolute left-1/2 top-1/2 grid h-16 w-16 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-white/20 text-white backdrop-blur hover:bg-white/30">
+          <Play className="h-7 w-7 fill-current" />
+        </button>
       )}
-      {(waiting || (playing && !started && !problem)) && (
-        <div className="pointer-events-none absolute inset-0 grid place-items-center text-white/80"><Loader2 className="h-7 w-7 animate-spin" /></div>
-      )}
-      {problem && (
-        <p className="absolute inset-x-0 bottom-0 flex items-start gap-2 bg-black/85 p-3 text-sm text-[#ff8a80]" role="alert" data-testid="text-player-problem">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>{problem} The stream itself passed its test, so open it in VLC to watch it.</span>
-        </p>
+      {playing && (
+        <>
+          <div className={cn("pointer-events-none absolute inset-x-0 top-0 bg-gradient-to-b from-black/75 to-transparent px-4 pb-8 pt-3 transition-opacity duration-300", bar ? "opacity-100" : "opacity-0")}>
+            <div className="truncate text-sm font-semibold text-white">{title || playing.name}</div>
+            {sub && <div className="truncate text-xs text-white/70">{sub}</div>}
+          </div>
+          <div className={cn("absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 to-transparent px-3 pb-2 pt-8 transition-opacity duration-300", bar ? "opacity-100" : "pointer-events-none opacity-0")} data-testid="player-controls">
+            {problem && (
+              <p className="mb-2 flex items-start gap-2 rounded-md bg-black/70 p-2 text-sm text-[#ff8a80]" role="alert" data-testid="text-player-problem">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{problem} The stream itself passed its test, so open it in VLC to watch it.</span>
+              </p>
+            )}
+            {!live && (
+              <div className="group/seek relative mx-1 mb-1 h-4">
+                <div className="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 overflow-hidden rounded-full bg-white/25 group-hover/seek:h-1.5">
+                  <div className="absolute inset-y-0 left-0 bg-white/30" style={{ width: `${Math.min(100, (loaded / length) * 100)}%` }} />
+                  <div className="absolute inset-y-0 left-0" style={{ width: `${Math.min(100, (time / length) * 100)}%`, background: SPECTRUM }} />
+                </div>
+                <input type="range" min={0} max={Math.floor(length)} step={1} value={Math.floor(time)} aria-label="Seek" onChange={(e) => { if (el) el.currentTime = Number(e.target.value); }}
+                  className="absolute inset-0 h-full w-full cursor-pointer opacity-0" data-testid="player-seek" />
+              </div>
+            )}
+            <div className="flex items-center gap-0.5">
+              {onPrev && <button type="button" className={control} onClick={onPrev} title="Previous (P)" aria-label="Previous" data-testid="player-prev"><SkipBack className="h-4 w-4 fill-current" /></button>}
+              <button type="button" className={control} onClick={toggle} title={paused ? "Play (space)" : "Pause (space)"} aria-label={paused ? "Play" : "Pause"} data-testid="player-toggle">
+                {paused ? <Play className="h-5 w-5 fill-current" /> : <Pause className="h-5 w-5 fill-current" />}
+              </button>
+              {onNext && <button type="button" className={control} onClick={onNext} title="Next (N)" aria-label="Next" data-testid="player-next"><SkipForward className="h-4 w-4 fill-current" /></button>}
+              {!live && (
+                <>
+                  <button type="button" className={control} onClick={() => skip(-10)} title="Back 10 seconds (←)" aria-label="Back 10 seconds"><RotateCcw className="h-4 w-4" /></button>
+                  <button type="button" className={control} onClick={() => skip(10)} title="Forward 10 seconds (→)" aria-label="Forward 10 seconds"><RotateCw className="h-4 w-4" /></button>
+                </>
+              )}
+              <span className="group/volume flex items-center">
+                <button type="button" className={control} onClick={mute} title="Mute (M)" aria-label={quiet ? "Unmute" : "Mute"}>
+                  {quiet ? <VolumeX className="h-4 w-4" /> : volume < 0.5 ? <Volume1 className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+                </button>
+                <input type="range" min={0} max={1} step={0.05} value={quiet ? 0 : volume} onChange={(e) => loud(Number(e.target.value))} aria-label="Volume"
+                  className="h-1 w-0 cursor-pointer opacity-0 accent-white transition-all duration-200 focus:w-16 focus:opacity-100 group-hover/volume:w-16 group-hover/volume:opacity-100" />
+              </span>
+              {live
+                ? <span className="ml-2 flex items-center gap-1.5 rounded bg-[#e4002b] px-1.5 py-0.5 text-[11px] font-bold tracking-wide text-white"><span className="h-1.5 w-1.5 rounded-full bg-white" /> LIVE</span>
+                : <span className="num ml-2 whitespace-nowrap text-xs text-white/85" data-testid="player-time">{clock(time)} / {clock(length)}</span>}
+              <span className="grow" />
+              {"pictureInPictureEnabled" in document && <button type="button" className={control} onClick={small} title="Picture in picture" aria-label="Picture in picture"><PictureInPicture2 className="h-4 w-4" /></button>}
+              <button type="button" className={control} onClick={fullScreen} title="Full screen (F)" aria-label="Full screen" data-testid="player-fullscreen">{whole ? <Minimize className="h-4 w-4" /> : <Maximize className="h-4 w-4" />}</button>
+            </div>
+          </div>
+        </>
       )}
     </div>
   );

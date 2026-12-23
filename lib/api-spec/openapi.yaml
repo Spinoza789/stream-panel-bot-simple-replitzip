@@ -411,6 +411,34 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/StreamTestPlay" }
+  /admin/stream-test/series:
+    post:
+      operationId: getStreamTestSeries
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/StreamTestSeriesInput" }
+      responses:
+        "200":
+          description: A show's seasons and episodes
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StreamTestSeries" }
+  /admin/stream-test/epg:
+    post:
+      operationId: getStreamTestEpg
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/StreamTestEpgInput" }
+      responses:
+        "200":
+          description: What is on now and next for the channels asked about
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StreamTestEpg" }
   /admin/stream-test/saved:
     get:
       operationId: getSavedStreamLine
@@ -1608,6 +1636,75 @@ components:
         saved: { type: boolean, description: Use the owner's saved line instead of a link or login }
         kind: { type: string, enum: [live, movie, series, direct] }
         id: { type: string, maxLength: 40 }
+        episode: { type: string, maxLength: 40, description: One episode of the show named by id }
+    StreamTestSeriesInput:
+      type: object
+      additionalProperties: false
+      required: [id]
+      properties:
+        link: { type: string, maxLength: 2000, description: An M3U link or a single stream link }
+        server: { type: string, maxLength: 300 }
+        username: { type: string, maxLength: 200 }
+        password: { type: string, maxLength: 200 }
+        saved: { type: boolean, description: Use the owner's saved line instead of a link or login }
+        id: { type: string, maxLength: 40 }
+    StreamTestEpgInput:
+      type: object
+      additionalProperties: false
+      required: [ids]
+      properties:
+        link: { type: string, maxLength: 2000, description: An M3U link or a single stream link }
+        server: { type: string, maxLength: 300 }
+        username: { type: string, maxLength: 200 }
+        password: { type: string, maxLength: 200 }
+        saved: { type: boolean, description: Use the owner's saved line instead of a link or login }
+        ids: { type: array, minItems: 1, maxItems: 60, items: { type: string, maxLength: 40 } }
+    StreamTestEpisode:
+      type: object
+      required: [id, episode, title, plot, image, duration]
+      properties:
+        id: { type: string }
+        episode: { type: string }
+        title: { type: string }
+        plot: { type: string }
+        image: { type: string }
+        duration: { type: string }
+    StreamTestSeason:
+      type: object
+      required: [season, episodes]
+      properties:
+        season: { type: string }
+        episodes: { type: array, items: { $ref: "#/components/schemas/StreamTestEpisode" } }
+    StreamTestSeries:
+      type: object
+      required: [name, plot, image, genre, year, rating, seasons]
+      properties:
+        name: { type: string }
+        plot: { type: string }
+        image: { type: string }
+        genre: { type: string }
+        year: { type: string }
+        rating: { type: string }
+        seasons: { type: array, items: { $ref: "#/components/schemas/StreamTestSeason" } }
+    StreamTestProgramme:
+      type: object
+      required: [title, description, start, end]
+      properties:
+        title: { type: string }
+        description: { type: string }
+        start: { type: integer, description: Unix time }
+        end: { type: integer, description: Unix time }
+    StreamTestGuide:
+      type: object
+      required: [id, programmes]
+      properties:
+        id: { type: string }
+        programmes: { type: array, items: { $ref: "#/components/schemas/StreamTestProgramme" } }
+    StreamTestEpg:
+      type: object
+      required: [guides]
+      properties:
+        guides: { type: array, items: { $ref: "#/components/schemas/StreamTestGuide" } }
     StreamTestAccount:
       type: object
       required: [known, status, expiresAt, trial, activeConnections, maxConnections]
@@ -1646,6 +1743,7 @@ components:
         id: { type: string }
         name: { type: string }
         category: { type: string }
+        image: { type: string, description: Poster or channel logo address, when the server lists one }
     StreamTestCategory:
       type: object
       required: [name, count]

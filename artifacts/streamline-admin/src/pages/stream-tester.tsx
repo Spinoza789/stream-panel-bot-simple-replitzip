@@ -9,7 +9,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import { AdminShell } from "@/components/admin/shell";
 import { ErrorState, PageHeader, Panel } from "@/components/admin/bits";
 import { type NowPlaying } from "@/components/admin/stream-player";
-import { NowShowing, StreamGuide, type Outcome } from "@/components/admin/stream-guide";
+import { NowShowing, StreamGuide, SKY, type Outcome } from "@/components/admin/stream-guide";
+import { holdLine } from "@/lib/stream-handoff";
+import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { errorMessage, toDate } from "@/lib/format";
@@ -57,6 +59,7 @@ export default function StreamTesterPage() {
   const [session, setSession] = useState<{ source: StreamTestSource; opened: StreamTestOpened; run: number } | null>(null);
   const [single, setSingle] = useState<Outcome | undefined>();
   const queryClient = useQueryClient();
+  const [, navigate] = useLocation();
   const savedLine = useGetSavedStreamLine({ query: { queryKey: getGetSavedStreamLineQueryKey(), staleTime: Infinity, retry: false } });
   const saveLine = useSaveStreamLine();
   const forgetLine = useForgetSavedStreamLine();
@@ -182,14 +185,14 @@ export default function StreamTesterPage() {
             </div>
           )}
           {session.opened.mode === "stream" ? (
-            <div className="rounded-xl bg-[#0b1016] p-4">
+            <div className="rounded-2xl p-4" style={{ background: SKY }}>
               <NowShowing playing={playing} waiting={single === "running" && !playing} title={playing?.name || "This stream"} sub={session.opened.host} outcome={single} onStop={() => setPlaying(null)}>
                 <Button size="sm" variant="secondary" disabled={single === "running"} onClick={() => void testSingle(session.source)} data-testid="button-test-single"><FlaskConical className="mr-1 h-3.5 w-3.5" /> Test again</Button>
                 <Button size="sm" disabled={single === "running"} onClick={() => void watchSingle(session.source)} data-testid="button-play-single"><Play className="mr-1 h-3.5 w-3.5" /> Play</Button>
               </NowShowing>
             </div>
           ) : (
-            <StreamGuide key={session.run} source={session.source} opened={session.opened} />
+            <StreamGuide key={session.run} source={session.source} opened={session.opened} onFull={() => { holdLine({ source: session.source, opened: session.opened }); navigate("/stream-tester/tv"); }} />
           )}
         </>
       )}

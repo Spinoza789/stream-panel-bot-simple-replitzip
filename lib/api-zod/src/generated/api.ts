@@ -893,6 +893,7 @@ export const ListStreamTestResponse = zod.object({
       id: zod.string(),
       name: zod.string(),
       category: zod.string(),
+      image: zod.string().optional().describe("Poster or channel logo address"),
     }),
   ),
 });
@@ -906,6 +907,8 @@ export const probeStreamTestBodyUsernameMax = 200;
 export const probeStreamTestBodyPasswordMax = 200;
 
 export const probeStreamTestBodyIdMax = 40;
+
+export const probeStreamTestBodyEpisodeMax = 40;
 
 export const ProbeStreamTestBody = zod.object({
   link: zod
@@ -922,6 +925,11 @@ export const ProbeStreamTestBody = zod.object({
     .describe("Use the owner's saved line instead of a link or login"),
   kind: zod.enum(["live", "movie", "series", "direct"]),
   id: zod.string().max(probeStreamTestBodyIdMax).optional(),
+  episode: zod
+    .string()
+    .max(probeStreamTestBodyEpisodeMax)
+    .optional()
+    .describe("One episode of the show named by id"),
 });
 
 export const ProbeStreamTestResponse = zod.object({
@@ -953,6 +961,8 @@ export const playStreamTestBodyPasswordMax = 200;
 
 export const playStreamTestBodyIdMax = 40;
 
+export const playStreamTestBodyEpisodeMax = 40;
+
 export const PlayStreamTestBody = zod.object({
   link: zod
     .string()
@@ -968,6 +978,11 @@ export const PlayStreamTestBody = zod.object({
     .describe("Use the owner's saved line instead of a link or login"),
   kind: zod.enum(["live", "movie", "series", "direct"]),
   id: zod.string().max(playStreamTestBodyIdMax).optional(),
+  episode: zod
+    .string()
+    .max(playStreamTestBodyEpisodeMax)
+    .optional()
+    .describe("One episode of the show named by id"),
 });
 
 export const PlayStreamTestResponse = zod.object({
@@ -993,6 +1008,103 @@ export const PlayStreamTestResponse = zod.object({
       "Names the stream for the player; empty when the stream did not play",
     ),
   link: zod.string().describe("The stream's own address"),
+});
+
+export const getStreamTestSeriesBodyLinkMax = 2000;
+
+export const getStreamTestSeriesBodyServerMax = 300;
+
+export const getStreamTestSeriesBodyUsernameMax = 200;
+
+export const getStreamTestSeriesBodyPasswordMax = 200;
+
+export const getStreamTestSeriesBodyIdMax = 40;
+
+export const GetStreamTestSeriesBody = zod.object({
+  link: zod
+    .string()
+    .max(getStreamTestSeriesBodyLinkMax)
+    .optional()
+    .describe("An M3U link or a single stream link"),
+  server: zod.string().max(getStreamTestSeriesBodyServerMax).optional(),
+  username: zod.string().max(getStreamTestSeriesBodyUsernameMax).optional(),
+  password: zod.string().max(getStreamTestSeriesBodyPasswordMax).optional(),
+  saved: zod
+    .boolean()
+    .optional()
+    .describe("Use the owner's saved line instead of a link or login"),
+  id: zod.string().max(getStreamTestSeriesBodyIdMax),
+});
+
+export const GetStreamTestSeriesResponse = zod.object({
+  name: zod.string(),
+  plot: zod.string(),
+  image: zod.string(),
+  genre: zod.string(),
+  year: zod.string(),
+  rating: zod.string(),
+  seasons: zod.array(
+    zod.object({
+      season: zod.string(),
+      episodes: zod.array(
+        zod.object({
+          id: zod.string(),
+          episode: zod.string(),
+          title: zod.string(),
+          plot: zod.string(),
+          image: zod.string(),
+          duration: zod.string(),
+        }),
+      ),
+    }),
+  ),
+});
+
+export const getStreamTestEpgBodyLinkMax = 2000;
+
+export const getStreamTestEpgBodyServerMax = 300;
+
+export const getStreamTestEpgBodyUsernameMax = 200;
+
+export const getStreamTestEpgBodyPasswordMax = 200;
+
+export const getStreamTestEpgBodyIdsItemMax = 40;
+
+export const getStreamTestEpgBodyIdsMax = 60;
+
+export const GetStreamTestEpgBody = zod.object({
+  link: zod
+    .string()
+    .max(getStreamTestEpgBodyLinkMax)
+    .optional()
+    .describe("An M3U link or a single stream link"),
+  server: zod.string().max(getStreamTestEpgBodyServerMax).optional(),
+  username: zod.string().max(getStreamTestEpgBodyUsernameMax).optional(),
+  password: zod.string().max(getStreamTestEpgBodyPasswordMax).optional(),
+  saved: zod
+    .boolean()
+    .optional()
+    .describe("Use the owner's saved line instead of a link or login"),
+  ids: zod
+    .array(zod.string().max(getStreamTestEpgBodyIdsItemMax))
+    .min(1)
+    .max(getStreamTestEpgBodyIdsMax),
+});
+
+export const GetStreamTestEpgResponse = zod.object({
+  guides: zod.array(
+    zod.object({
+      id: zod.string(),
+      programmes: zod.array(
+        zod.object({
+          title: zod.string(),
+          description: zod.string(),
+          start: zod.number().int().describe("Unix time"),
+          end: zod.number().int().describe("Unix time"),
+        }),
+      ),
+    }),
+  ),
 });
 
 export const GetSavedStreamLineResponse = zod.object({
