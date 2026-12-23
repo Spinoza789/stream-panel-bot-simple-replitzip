@@ -4,7 +4,8 @@ import {
   useGetSavedStreamLine, useSaveStreamLine, useForgetSavedStreamLine, getGetSavedStreamLineQueryKey,
   type StreamTestSource, type StreamTestOpened,
 } from "@workspace/api-client-react";
-import { Bookmark, FlaskConical, Loader2, MonitorPlay, Play } from "lucide-react";
+import { Bookmark, FlaskConical, ListChecks, Loader2, MonitorPlay, Play } from "lucide-react";
+import { LinePicker } from "@/components/admin/line-picker";
 import { useQueryClient } from "@tanstack/react-query";
 import { AdminShell } from "@/components/admin/shell";
 import { ErrorState, PageHeader, Panel } from "@/components/admin/bits";
@@ -81,13 +82,27 @@ export default function StreamTesterPage() {
     } catch (e) { setSingle({ failed: errorMessage(e) }); }
   };
   const start = (source: StreamTestSource) => {
+    openedSaved.current = true; // a line is being opened by hand: the saved one must not open over it
     setSession(null); setSingle(undefined); setPlaying(null); setFormOpen(false); saveLine.reset();
     open.mutate({ data: source }, {
       onSuccess: (opened) => {
         setSession({ source, opened, run: Date.now() });
+        // Ticked "Remember this line": keep it, so next time the page opens it without any typing.
+        if (remember && !source.saved && opened.mode !== "stream") saveLine.mutate({ data: source }, { onSuccess: setSaved });
         if (opened.mode === "stream") void testSingle(source);
       },
     });
+  };
+  const [picking, setPicking] = useState(false);
+  // Ticked by default until a line is remembered; after that it is a choice, so testing a customer's line does not replace yours.
+  const [chosen, setRemember] = useState<boolean | null>(null);
+  const remember = chosen ?? !savedLine.data?.saved;
+  const urlBox = useRef<HTMLInputElement>(null);
+  // A subscription picked from the site's own list: its login is filled in, and it opens straight away when the URL is already there.
+  const pick = (line: { username: string; password: string }) => {
+    setPicking(false); setHow("login"); setUsername(line.username); setPassword(line.password);
+    if (server.trim() && line.password) start({ server: server.trim(), username: line.username, password: line.password });
+    else window.setTimeout(() => urlBox.current?.focus(), 50);
   };
   const check = (e: FormEvent) => {
     e.preventDefault();
@@ -130,11 +145,14 @@ export default function StreamTesterPage() {
 
       {formShown && (
       <Panel className="mb-4">
-        <div className="mb-3 flex gap-2">
+        <div className="mb-3 flex flex-wrap gap-2">
           {([["login", "URL, username and password"], ["link", "M3U or stream link instead"]] as const).map(([value, label]) => (
             <button key={value} type="button" onClick={() => setHow(value)} aria-pressed={how === value} data-testid={`tab-source-${value}`}
               className={cn("rounded-full border px-3 py-1.5 text-sm", how === value ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card hover:bg-muted")}>{label}</button>
           ))}
+          <button type="button" onClick={() => setPicking(true)} className="ml-auto inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5 text-sm font-medium hover:bg-muted" data-testid="button-pick-line">
+            <ListChecks className="h-4 w-4" /> Choose from subscriptions
+          </button>
         </div>
         <form onSubmit={check} className="flex flex-col gap-3 lg:flex-row lg:items-end">
           {how === "link" ? (
@@ -145,7 +163,7 @@ export default function StreamTesterPage() {
           ) : (
             <>
               <label className="grow text-sm"><span className="mb-1 block text-xs text-muted-foreground">URL</span>
-                <input value={server} onChange={(e) => setServer(e.target.value)} maxLength={300} placeholder="http://server:port" inputMode="url" autoComplete="off" spellCheck={false} className={inputClass} data-testid="input-stream-server" /></label>
+                <input ref={urlBox} value={server} onChange={(e) => setServer(e.target.value)} maxLength={300} placeholder="http://server:port" inputMode="url" autoComplete="off" spellCheck={false} className={inputClass} data-testid="input-stream-server" /></label>
               <label className="grow text-sm"><span className="mb-1 block text-xs text-muted-foreground">Username</span>
                 <input value={username} onChange={(e) => setUsername(e.target.value)} maxLength={200} autoComplete="off" spellCheck={false} className={inputClass} data-testid="input-stream-username" /></label>
               <label className="grow text-sm"><span className="mb-1 block text-xs text-muted-foreground">Password</span>
@@ -156,7 +174,11 @@ export default function StreamTesterPage() {
             {open.isPending ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <MonitorPlay className="mr-1.5 h-4 w-4" />} Check
           </Button>
         </form>
-        <p className="mt-3 text-xs text-muted-foreground">A line is only kept if you press Save this line; it is then stored encrypted on this site and opens by itself next time. Each test opens the stream for a few seconds on this line, so on a one-connection line it can interrupt whoever is watching.</p>
+        <label className="mt-3 flex w-fit cursor-pointer items-center gap-2 text-sm">
+          <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} className="h-4 w-4 accent-primary" data-testid="checkbox-remember-line" />
+          {savedLine.data?.saved ? "Remember this line instead of the saved one" : "Remember this line, so I don't have to enter it again"}
+        </label>
+        <p className="mt-3 text-xs text-muted-foreground">Choose from subscriptions fills in a customer's username and password; the URL is remembered from last time. A remembered line is stored encrypted on this site and opens by itself next time; it replaces the one remembered before. Each test opens the stream for a few seconds on this line, so on a one-connection line it can interrupt whoever is watching.</p>
       </Panel>
       )}
 
@@ -196,6 +218,7 @@ export default function StreamTesterPage() {
           )}
         </>
       )}
+      <LinePicker open={picking} onClose={() => setPicking(false)} onPick={pick} />
     </AdminShell>
   );
 }
