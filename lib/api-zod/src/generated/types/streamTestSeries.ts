@@ -11,8 +11,12 @@ export interface StreamTestSeries {
   name: string;
   plot: string;
   image: string;
+  backdrop: string;
   genre: string;
   year: string;
   rating: string;
+  cast: string;
+  director: string;
+  duration: string;
   seasons: StreamTestSeason[];
 }

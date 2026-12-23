@@ -7,6 +7,7 @@
 // browser never supplies one.
 import { lookup } from "node:dns/promises";
 import { BlockList, isIP } from "node:net";
+import { spawn, type ChildProcess } from "node:child_process";
 import { Readable } from "node:stream";
 import type { Request, Response } from "express";
 
@@ -104,4 +105,76 @@ export async function relayPicture(start: string, res: Response, allowed: (hostn
     return;
   }
   res.sendStatus(404);
+}
+
+// ---- converting a stream the browser cannot decode ------------------------------------------------
+//
+// Many channels and films are HEVC, which a lot of browsers cannot show. For those the gateway runs the
+// stream through ffmpeg and sends H.264 with AAC sound instead. ffmpeg never opens a network address:
+// the gateway fetches the stream itself, with the same public-host checks as above, and feeds it in.
+
+const FFMPEG = process.env.FFMPEG_PATH || "ffmpeg";
+let converting: { stop: () => void } | null = null; // one conversion at a time: it is heavy, and there is one viewer
+
+async function openUpstream(start: string, signal: AbortSignal, allowed: (hostname: string) => Promise<boolean>) {
+  let url = start;
+  for (let hop = 0; hop <= REDIRECTS; hop += 1) {
+    const target = new URL(url);
+    if (!["http:", "https:"].includes(target.protocol) || !(await allowed(target.hostname))) return "That address is not a public streaming server.";
+    const upstream = await fetch(url, { redirect: "manual", headers: { "User-Agent": PLAYER, Accept: "*/*", "Accept-Encoding": "identity" }, signal });
+    const next = upstream.headers.get("location");
+    if ([301, 302, 303, 307, 308].includes(upstream.status) && next) {
+      await upstream.body?.cancel();
+      url = new URL(next, url).toString();
+      continue;
+    }
+    if (!upstream.ok || !upstream.body) {
+      await upstream.body?.cancel();
+      return `The streaming server answered with error ${upstream.status}.`;
+    }
+    return upstream;
+  }
+  return "The streaming server kept redirecting.";
+}
+
+/**
+ * Sends the stream as H.264 + AAC in MPEG-TS. "live" and "film" re-encode the picture (at most 720p), a film
+ * paced at its own speed; "sound" keeps the picture as it is and only re-encodes sound the browser cannot play.
+ */
+export async function relayConverted(start: string, mode: "live" | "film" | "sound", res: Response, allowed: (hostname: string) => Promise<boolean> = publicHost) {
+  converting?.stop();
+  const abort = new AbortController();
+  let ffmpeg: ChildProcess | null = null;
+  const session = { stop: () => { abort.abort(); ffmpeg?.kill("SIGKILL"); if (converting === session) converting = null; } };
+  converting = session;
+  res.on("close", session.stop); // the viewer closed the player: stop pulling and stop converting
+  const upstream = await openUpstream(start, abort.signal, allowed);
+  if (typeof upstream === "string") { session.stop(); res.status(502).json({ error: upstream }); return; }
+  ffmpeg = spawn(FFMPEG, [
+    "-hide_banner", "-loglevel", "error", "-nostdin", "-protocol_whitelist", "pipe", "-fflags", "+genpts+discardcorrupt",
+    ...(mode === "film" ? ["-re"] : []), "-i", "pipe:0",
+    "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn",
+    ...(mode === "sound" ? ["-c:v", "copy"] : [
+      "-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency", "-crf", "23", "-maxrate", "3500k", "-bufsize", "7000k",
+      "-vf", "scale=-2:'min(720,ih)'", "-pix_fmt", "yuv420p", "-g", "50"]),
+    "-c:a", "aac", "-ac", "2", "-b:a", "128k", "-f", "mpegts", "pipe:1",
+  ], { stdio: ["pipe", "pipe", "ignore"] });
+  const source = Readable.fromWeb(upstream.body as Parameters<typeof Readable.fromWeb>[0]);
+  let sent = false;
+  ffmpeg.on("error", () => { // ffmpeg is not installed on this server
+    session.stop();
+    if (!res.headersSent) res.status(501).json({ error: "This server cannot convert streams yet: ffmpeg is not installed." }); else res.destroy();
+  });
+  ffmpeg.on("exit", () => { session.stop(); if (!sent && !res.headersSent) res.status(502).json({ error: "This stream could not be converted." }); else res.end(); });
+  source.on("error", () => ffmpeg?.stdin?.destroy());
+  ffmpeg.stdin?.on("error", () => source.destroy()); // ffmpeg stopped reading
+  source.pipe(ffmpeg.stdin!);
+  ffmpeg.stdout?.once("data", (first: Buffer) => {
+    sent = true;
+    res.status(200);
+    res.setHeader("Content-Type", "video/mp2t");
+    res.setHeader("Cache-Control", "no-store");
+    res.write(first);
+    ffmpeg!.stdout!.pipe(res);
+  });
 }

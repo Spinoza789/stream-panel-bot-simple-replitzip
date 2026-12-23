@@ -1219,13 +1219,85 @@ export interface StreamTestSeason {
   episodes: StreamTestEpisode[];
 }
 
+export type StreamTestShelvesInputKind =
+  (typeof StreamTestShelvesInputKind)[keyof typeof StreamTestShelvesInputKind];
+
+export const StreamTestShelvesInputKind = {
+  movie: "movie",
+  series: "series",
+} as const;
+
+export interface StreamTestShelvesInput {
+  /**
+   * An M3U link or a single stream link
+   * @maxLength 2000
+   */
+  link?: string;
+  /** @maxLength 300 */
+  server?: string;
+  /** @maxLength 200 */
+  username?: string;
+  /** @maxLength 200 */
+  password?: string;
+  /** Use the owner's saved line instead of a link or login */
+  saved?: boolean;
+  kind: StreamTestShelvesInputKind;
+  /**
+   * @minimum 0
+   * @maximum 5000
+   */
+  offset?: number;
+  /**
+   * @minimum 1
+   * @maximum 10
+   */
+  limit?: number;
+}
+
+export interface StreamTestItem {
+  id: string;
+  name: string;
+  category: string;
+  /** Poster or channel logo address */
+  image?: string;
+}
+
+export interface StreamTestShelf {
+  name: string;
+  count: number;
+  items: StreamTestItem[];
+}
+
+export interface StreamTestShelves {
+  /** How many categories there are in all */
+  total: number;
+  shelves: StreamTestShelf[];
+}
+
+export interface StreamTestTitle {
+  name: string;
+  plot: string;
+  image: string;
+  backdrop: string;
+  genre: string;
+  year: string;
+  rating: string;
+  cast: string;
+  director: string;
+  duration: string;
+}
+
 export interface StreamTestSeries {
   name: string;
   plot: string;
   image: string;
+  backdrop: string;
   genre: string;
   year: string;
   rating: string;
+  cast: string;
+  director: string;
+  duration: string;
   seasons: StreamTestSeason[];
 }
 
@@ -1285,14 +1357,6 @@ export interface StreamTestOpened {
   host: string;
   account: StreamTestAccount;
   counts: StreamTestCounts;
-}
-
-export interface StreamTestItem {
-  id: string;
-  name: string;
-  category: string;
-  /** Poster or channel logo address */
-  image?: string;
 }
 
 export interface StreamTestCategory {

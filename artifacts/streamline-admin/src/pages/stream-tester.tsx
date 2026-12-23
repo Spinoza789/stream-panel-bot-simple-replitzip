@@ -22,7 +22,7 @@ const inputClass = "h-9 w-full rounded-md border border-input bg-background px-3
 
 function LineSummary({ opened, children }: { opened: StreamTestOpened; children?: ReactNode }) {
   const a = opened.account;
-  const facts: [string, string][] = [["Server", opened.host]];
+  const facts: [string, string][] = opened.host ? [["Server", opened.host]] : [];  // the site's own server is not named
   if (a.known) {
     facts.push(["Status", (a.status || "Unknown") + (a.trial ? " · trial" : "")]);
     facts.push(["Expires", a.expiresAt ? toDate(a.expiresAt).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }) : "No expiry reported"]);
@@ -47,7 +47,7 @@ function LineSummary({ opened, children }: { opened: StreamTestOpened; children?
 }
 
 export default function StreamTesterPage() {
-  usePageMeta("Stream tester", "Check that a line's channels and VOD play.");
+  usePageMeta("Stream player", "Watch and test a line's channels, movies and TV shows.");
   const open = useOpenStreamTest();
   const probe = useProbeStreamTest();
   const player = usePlayStreamTest();
@@ -66,7 +66,10 @@ export default function StreamTesterPage() {
   const forgetLine = useForgetSavedStreamLine();
   const setSaved = (value: { saved: boolean; host: string }) => queryClient.setQueryData(getGetSavedStreamLineQueryKey(), value);
   const openedSaved = useRef(false);
-  const ready = how === "link" ? link.trim().length > 0 : Boolean(server.trim() && username.trim() && password);
+  // Lines play from the site's own server unless a custom URL is given; the server's address is never shown.
+  const [custom, setCustom] = useState(() => Boolean(server));
+  const login = (name: string, pass: string): StreamTestSource => ({ ...(custom && server.trim() && { server: server.trim() }), username: name, password: pass });
+  const ready = how === "link" ? link.trim().length > 0 : Boolean(username.trim() && password && (!custom || server.trim()));
 
   const testSingle = async (source: StreamTestSource) => {
     setSingle("running");
@@ -101,13 +104,13 @@ export default function StreamTesterPage() {
   // A subscription picked from the site's own list: its login is filled in, and it opens straight away when the URL is already there.
   const pick = (line: { username: string; password: string }) => {
     setPicking(false); setHow("login"); setUsername(line.username); setPassword(line.password);
-    if (server.trim() && line.password) start({ server: server.trim(), username: line.username, password: line.password });
+    if (line.password && (!custom || server.trim())) start(login(line.username, line.password));
     else window.setTimeout(() => urlBox.current?.focus(), 50);
   };
   const check = (e: FormEvent) => {
     e.preventDefault();
-    if (how === "login") { try { localStorage.setItem("stream-tester-server", server.trim()); } catch { /* private browsing */ } }
-    start(how === "link" ? { link: link.trim() } : { server: server.trim(), username: username.trim(), password });
+    if (how === "login") { try { if (custom && server.trim()) localStorage.setItem("stream-tester-server", server.trim()); else localStorage.removeItem("stream-tester-server"); } catch { /* private browsing */ } }
+    start(how === "link" ? { link: link.trim() } : login(username.trim(), password));
   };
   // The saved line opens by itself, once, so its channels and VOD are there as soon as the page is.
   useEffect(() => {
@@ -117,12 +120,12 @@ export default function StreamTesterPage() {
   const [formOpen, setFormOpen] = useState(false);
   // The form steps aside once a line is on screen, so the guide starts near the top of the page.
   const formShown = formOpen || (!session && !open.isPending && savedLine.isFetched && !savedLine.data?.saved);
-  const removeSaved = () => { if (window.confirm("Remove the saved line from the stream tester?")) forgetLine.mutate(undefined, { onSuccess: (value) => { setSaved(value); if (usingSaved) setSession(null); } }); };
+  const removeSaved = () => { if (window.confirm("Remove the saved line from the stream player?")) forgetLine.mutate(undefined, { onSuccess: (value) => { setSaved(value); if (usingSaved) setSession(null); } }); };
   const otherLine = <Button size="sm" variant="outline" onClick={() => setFormOpen(!formOpen)} data-testid="button-other-line">{formOpen ? "Hide the form" : "Test another line"}</Button>;
 
   return (
     <AdminShell>
-      <PageHeader title="Stream tester" description="Browse a line's live channels, movies and TV shows, play them here, and test whether they really work." />
+      <PageHeader title="Stream player" description="Watch a line's live channels, movies and TV shows here, and test whether they really work." />
 
       {savedLine.data?.saved && !usingSaved && (
         <Panel className="mb-4">
@@ -146,7 +149,7 @@ export default function StreamTesterPage() {
       {formShown && (
       <Panel className="mb-4">
         <div className="mb-3 flex flex-wrap gap-2">
-          {([["login", "URL, username and password"], ["link", "M3U or stream link instead"]] as const).map(([value, label]) => (
+          {([["login", "Username and password"], ["link", "M3U or stream link instead"]] as const).map(([value, label]) => (
             <button key={value} type="button" onClick={() => setHow(value)} aria-pressed={how === value} data-testid={`tab-source-${value}`}
               className={cn("rounded-full border px-3 py-1.5 text-sm", how === value ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card hover:bg-muted")}>{label}</button>
           ))}
@@ -162,8 +165,10 @@ export default function StreamTesterPage() {
             </label>
           ) : (
             <>
+{custom && (
               <label className="grow text-sm"><span className="mb-1 block text-xs text-muted-foreground">URL</span>
                 <input ref={urlBox} value={server} onChange={(e) => setServer(e.target.value)} maxLength={300} placeholder="http://server:port" inputMode="url" autoComplete="off" spellCheck={false} className={inputClass} data-testid="input-stream-server" /></label>
+              )}
               <label className="grow text-sm"><span className="mb-1 block text-xs text-muted-foreground">Username</span>
                 <input value={username} onChange={(e) => setUsername(e.target.value)} maxLength={200} autoComplete="off" spellCheck={false} className={inputClass} data-testid="input-stream-username" /></label>
               <label className="grow text-sm"><span className="mb-1 block text-xs text-muted-foreground">Password</span>
@@ -174,11 +179,16 @@ export default function StreamTesterPage() {
             {open.isPending ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <MonitorPlay className="mr-1.5 h-4 w-4" />} Check
           </Button>
         </form>
+        {how === "login" && (
+          <button type="button" onClick={() => { setCustom(!custom); if (!custom) window.setTimeout(() => urlBox.current?.focus(), 50); }} className="mt-3 block text-xs font-medium text-primary hover:underline" data-testid="button-custom-url">
+            {custom ? "Use the default server instead" : "Use a custom URL"}
+          </button>
+        )}
         <label className="mt-3 flex w-fit cursor-pointer items-center gap-2 text-sm">
           <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} className="h-4 w-4 accent-primary" data-testid="checkbox-remember-line" />
           {savedLine.data?.saved ? "Remember this line instead of the saved one" : "Remember this line, so I don't have to enter it again"}
         </label>
-        <p className="mt-3 text-xs text-muted-foreground">Choose from subscriptions fills in a customer's username and password; the URL is remembered from last time. A remembered line is stored encrypted on this site and opens by itself next time; it replaces the one remembered before. Each test opens the stream for a few seconds on this line, so on a one-connection line it can interrupt whoever is watching.</p>
+        <p className="mt-3 text-xs text-muted-foreground">Choose from subscriptions fills in a customer's username and password. Lines play from the default server unless you give a custom URL. A remembered line is stored encrypted on this site and opens by itself next time; it replaces the one remembered before. Each test opens the stream for a few seconds on this line, so on a one-connection line it can interrupt whoever is watching.</p>
       </Panel>
       )}
 

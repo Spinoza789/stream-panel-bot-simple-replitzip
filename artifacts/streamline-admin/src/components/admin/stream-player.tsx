@@ -30,10 +30,23 @@ function loadTsLibrary(): Promise<TsLibrary> {
 }
 
 // Formats a desktop player handles but browsers usually do not.
-export function browserTrouble(playing: StreamTestPlay) {
-  const sound = ["E-AC-3", "AC-3", "DTS"].find((name) => playing.tracks.includes(`${name} audio`));
+const hardSound = (playing: StreamTestPlay) => ["E-AC-3", "AC-3", "DTS"].find((name) => playing.tracks.includes(`${name} audio`));
+
+/**
+ * What the server has to convert for a browser to play this: HEVC pictures become H.264 ("live", or "film" for a
+ * file); a live channel whose only problem is its sound keeps its picture and has the sound re-encoded ("sound").
+ */
+export function conversion(playing: StreamTestPlay & { live?: boolean }): "" | "live" | "film" | "sound" {
+  if (playing.tracks.includes("HEVC video")) return playing.live ? "live" : "film";
+  return playing.live && hardSound(playing) ? "sound" : "";
+}
+
+export function browserTrouble(playing: StreamTestPlay & { live?: boolean }) {
+  const sound = hardSound(playing);
   const notes: string[] = [];
-  if (playing.tracks.includes("HEVC video")) notes.push("The picture is HEVC, which only some browsers and devices can show.");
+  const mode = conversion(playing);
+  if (mode === "sound") return [`The sound is ${sound}, so it is being converted on the server for this browser. The picture is untouched.`];
+  if (mode) return [`The picture is HEVC, so it is being converted on the server for this browser: up to 720p${playing.live ? "" : ", and without seeking"}.`];
   if (sound) notes.push(`The sound is ${sound}, which most browsers cannot play, so it may be silent here.`);
   if (["MKV", "AVI", "FLV"].includes(playing.format)) notes.push(`${playing.format} files are not made for browsers and may not start.`);
   return notes;
@@ -74,34 +87,37 @@ export function StreamScreen({ playing, waiting, title, sub, onPrev, onNext, idl
   const [problem, setProblem] = useState("");
   const [started, setStarted] = useState(false);
   const ticket = playing?.ticket ?? "";
+  const [forced, setForced] = useState("");
 
   useEffect(() => {
     setProblem(""); setStarted(false);
     if (!playing || !ticket || !el) return;
-    const address = new URL(`/api/admin/stream-test/watch/${ticket}`, window.location.href).href;
+    // A stream the browser turned out not to manage gets one more go, fully converted.
+    const convert = conversion(playing) || (forced === ticket ? (playing.live ? "live" : "film") : "");
+    const address = new URL(`/api/admin/stream-test/watch/${ticket}${convert ? `?convert=${convert}` : ""}`, window.location.href).href;
     let closed = false;
     let ts: TsPlayer | null = null;
-    const fail = (message: string) => {
+    const fail = (message: string, decoding = false) => {
       if (closed) return;
+      if (decoding && convert !== "live" && convert !== "film" && forced !== ticket) { setForced(ticket); return; }
       setProblem(message);
       // Stop pulling a stream that cannot be shown, once the library has finished reporting the error.
       const broken = ts; ts = null;
       window.setTimeout(() => { try { broken?.destroy(); } catch { /* already torn down */ } }, 0);
     };
     const onPlaying = () => setStarted(true);
-    const onError = () => fail("This browser could not play the stream.");
+    const onError = () => fail("This browser could not play the stream.", true);
     el.addEventListener("playing", onPlaying);
     // Nothing on screen after a while almost always means a format the browser cannot decode.
-    const patience = window.setTimeout(() => { if (!closed && el.readyState < 2) fail("Nothing has started playing. This browser probably cannot decode this stream."); }, 20_000);
-    if (playing.format === "MPEG-TS") {
+    const patience = window.setTimeout(() => { if (!closed && el.readyState < 2) fail("Nothing has started playing. This browser probably cannot decode this stream.", true); }, convert ? 40_000 : 20_000);
+    if (convert || playing.format === "MPEG-TS") {
       loadTsLibrary().then((mpegts) => {
         if (closed) return;
         if (!mpegts.isSupported() || !mpegts.getFeatureList().mseLivePlayback) { fail("This browser cannot play live streams in the page."); return; }
-        ts = mpegts.createPlayer({ type: "mpegts", isLive: playing.live, url: address }, { enableWorker: false, lazyLoad: false });
+        ts = mpegts.createPlayer({ type: "mpegts", isLive: playing.live || Boolean(convert), url: address }, { enableWorker: false, lazyLoad: false });
         ts.on(mpegts.Events.ERROR, (kind, detail) => fail(
-          kind === "MediaError" && playing.tracks.includes("HEVC video") ? "This browser or device cannot show HEVC video."
-            : kind === "NetworkError" ? "The stream stopped arriving."
-            : `This browser could not play the stream${typeof detail === "string" ? ` (${detail})` : ""}.`));
+          kind === "NetworkError" ? (convert ? "The converted stream stopped arriving. The server may not have ffmpeg installed, or the stream could not be converted." : "The stream stopped arriving.")
+            : `This browser could not play the stream${typeof detail === "string" ? ` (${detail})` : ""}.`, kind === "MediaError"));
         ts.attachMediaElement(el);
         ts.load();
         void Promise.resolve(ts.play()).catch(() => { /* autoplay refused: the controls still work */ });
@@ -119,7 +135,7 @@ export function StreamScreen({ playing, waiting, title, sub, onPrev, onNext, idl
       try { ts?.destroy(); } catch { /* already torn down */ }
       el.pause(); el.removeAttribute("src"); el.load(); // stops the relay pulling from the server
     };
-  }, [ticket, el]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ticket, el, forced]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const frame = useRef<HTMLDivElement>(null);
   const hide = useRef(0);
@@ -255,7 +271,9 @@ export function StreamScreen({ playing, waiting, title, sub, onPrev, onNext, idl
                   className="h-1 w-0 cursor-pointer opacity-0 accent-white transition-all duration-200 focus:w-16 focus:opacity-100 group-hover/volume:w-16 group-hover/volume:opacity-100" />
               </span>
               {live
-                ? <span className="ml-2 flex items-center gap-1.5 rounded bg-[#e4002b] px-1.5 py-0.5 text-[11px] font-bold tracking-wide text-white"><span className="h-1.5 w-1.5 rounded-full bg-white" /> LIVE</span>
+                ? (playing.live
+                  ? <span className="ml-2 flex items-center gap-1.5 rounded bg-[#e4002b] px-1.5 py-0.5 text-[11px] font-bold tracking-wide text-white"><span className="h-1.5 w-1.5 rounded-full bg-white" /> LIVE</span>
+                  : <span className="num ml-2 whitespace-nowrap text-xs text-white/85">{clock(time)}{conversion(playing) || forced === ticket ? " · converted" : ""}</span>)
                 : <span className="num ml-2 whitespace-nowrap text-xs text-white/85" data-testid="player-time">{clock(time)} / {clock(length)}</span>}
               <span className="grow" />
               {"pictureInPictureEnabled" in document && <button type="button" className={control} onClick={small} title="Picture in picture" aria-label="Picture in picture"><PictureInPicture2 className="h-4 w-4" /></button>}

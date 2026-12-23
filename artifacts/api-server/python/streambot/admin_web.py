@@ -623,6 +623,14 @@ def register_admin(app, service):
     def stream_test_series():
         return jsonify(stream_tester.series(request.admin_actor, stream_body()))
 
+    @routes.post('/stream-test/movie')
+    def stream_test_movie():
+        return jsonify(stream_tester.movie(request.admin_actor, stream_body()))
+
+    @routes.post('/stream-test/shelves')
+    def stream_test_shelves():
+        return jsonify(stream_tester.shelves(request.admin_actor, stream_body()))
+
     @routes.post('/stream-test/epg')
     def stream_test_epg():
         return jsonify(stream_tester.epg(request.admin_actor, stream_body()))

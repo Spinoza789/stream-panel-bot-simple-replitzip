@@ -1040,9 +1040,13 @@ export const GetStreamTestSeriesResponse = zod.object({
   name: zod.string(),
   plot: zod.string(),
   image: zod.string(),
+  backdrop: zod.string(),
   genre: zod.string(),
   year: zod.string(),
   rating: zod.string(),
+  cast: zod.string(),
+  director: zod.string(),
+  duration: zod.string(),
   seasons: zod.array(
     zod.object({
       season: zod.string(),
@@ -1054,6 +1058,107 @@ export const GetStreamTestSeriesResponse = zod.object({
           plot: zod.string(),
           image: zod.string(),
           duration: zod.string(),
+        }),
+      ),
+    }),
+  ),
+});
+
+export const getStreamTestMovieBodyLinkMax = 2000;
+
+export const getStreamTestMovieBodyServerMax = 300;
+
+export const getStreamTestMovieBodyUsernameMax = 200;
+
+export const getStreamTestMovieBodyPasswordMax = 200;
+
+export const getStreamTestMovieBodyIdMax = 40;
+
+export const GetStreamTestMovieBody = zod.object({
+  link: zod
+    .string()
+    .max(getStreamTestMovieBodyLinkMax)
+    .optional()
+    .describe("An M3U link or a single stream link"),
+  server: zod.string().max(getStreamTestMovieBodyServerMax).optional(),
+  username: zod.string().max(getStreamTestMovieBodyUsernameMax).optional(),
+  password: zod.string().max(getStreamTestMovieBodyPasswordMax).optional(),
+  saved: zod
+    .boolean()
+    .optional()
+    .describe("Use the owner's saved line instead of a link or login"),
+  id: zod.string().max(getStreamTestMovieBodyIdMax),
+});
+
+export const GetStreamTestMovieResponse = zod.object({
+  name: zod.string(),
+  plot: zod.string(),
+  image: zod.string(),
+  backdrop: zod.string(),
+  genre: zod.string(),
+  year: zod.string(),
+  rating: zod.string(),
+  cast: zod.string(),
+  director: zod.string(),
+  duration: zod.string(),
+});
+
+export const getStreamTestShelvesBodyLinkMax = 2000;
+
+export const getStreamTestShelvesBodyServerMax = 300;
+
+export const getStreamTestShelvesBodyUsernameMax = 200;
+
+export const getStreamTestShelvesBodyPasswordMax = 200;
+
+export const getStreamTestShelvesBodyOffsetMin = 0;
+export const getStreamTestShelvesBodyOffsetMax = 5000;
+
+export const getStreamTestShelvesBodyLimitMax = 10;
+
+export const GetStreamTestShelvesBody = zod.object({
+  link: zod
+    .string()
+    .max(getStreamTestShelvesBodyLinkMax)
+    .optional()
+    .describe("An M3U link or a single stream link"),
+  server: zod.string().max(getStreamTestShelvesBodyServerMax).optional(),
+  username: zod.string().max(getStreamTestShelvesBodyUsernameMax).optional(),
+  password: zod.string().max(getStreamTestShelvesBodyPasswordMax).optional(),
+  saved: zod
+    .boolean()
+    .optional()
+    .describe("Use the owner's saved line instead of a link or login"),
+  kind: zod.enum(["movie", "series"]),
+  offset: zod
+    .number()
+    .int()
+    .min(getStreamTestShelvesBodyOffsetMin)
+    .max(getStreamTestShelvesBodyOffsetMax)
+    .optional(),
+  limit: zod
+    .number()
+    .int()
+    .min(1)
+    .max(getStreamTestShelvesBodyLimitMax)
+    .optional(),
+});
+
+export const GetStreamTestShelvesResponse = zod.object({
+  total: zod.number().int().describe("How many categories there are in all"),
+  shelves: zod.array(
+    zod.object({
+      name: zod.string(),
+      count: zod.number().int(),
+      items: zod.array(
+        zod.object({
+          id: zod.string(),
+          name: zod.string(),
+          category: zod.string(),
+          image: zod
+            .string()
+            .optional()
+            .describe("Poster or channel logo address"),
         }),
       ),
     }),

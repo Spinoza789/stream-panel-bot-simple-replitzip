@@ -425,6 +425,34 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/StreamTestSeries" }
+  /admin/stream-test/movie:
+    post:
+      operationId: getStreamTestMovie
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/StreamTestSeriesInput" }
+      responses:
+        "200":
+          description: What the server says about one film
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StreamTestTitle" }
+  /admin/stream-test/shelves:
+    post:
+      operationId: getStreamTestShelves
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/StreamTestShelvesInput" }
+      responses:
+        "200":
+          description: Categories of films or shows, each with its first few titles
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StreamTestShelves" }
   /admin/stream-test/epg:
     post:
       operationId: getStreamTestEpg
@@ -1675,16 +1703,60 @@ components:
       properties:
         season: { type: string }
         episodes: { type: array, items: { $ref: "#/components/schemas/StreamTestEpisode" } }
-    StreamTestSeries:
+    StreamTestShelvesInput:
       type: object
-      required: [name, plot, image, genre, year, rating, seasons]
+      additionalProperties: false
+      required: [kind]
+      properties:
+        link: { type: string, maxLength: 2000, description: An M3U link or a single stream link }
+        server: { type: string, maxLength: 300 }
+        username: { type: string, maxLength: 200 }
+        password: { type: string, maxLength: 200 }
+        saved: { type: boolean, description: Use the owner's saved line instead of a link or login }
+        kind: { type: string, enum: [movie, series] }
+        offset: { type: integer, minimum: 0, maximum: 5000 }
+        limit: { type: integer, minimum: 1, maximum: 10 }
+    StreamTestShelf:
+      type: object
+      required: [name, count, items]
+      properties:
+        name: { type: string }
+        count: { type: integer }
+        items: { type: array, items: { $ref: "#/components/schemas/StreamTestItem" } }
+    StreamTestShelves:
+      type: object
+      required: [total, shelves]
+      properties:
+        total: { type: integer, description: How many categories there are in all }
+        shelves: { type: array, items: { $ref: "#/components/schemas/StreamTestShelf" } }
+    StreamTestTitle:
+      type: object
+      required: [name, plot, image, backdrop, genre, year, rating, cast, director, duration]
       properties:
         name: { type: string }
         plot: { type: string }
         image: { type: string }
+        backdrop: { type: string }
         genre: { type: string }
         year: { type: string }
         rating: { type: string }
+        cast: { type: string }
+        director: { type: string }
+        duration: { type: string }
+    StreamTestSeries:
+      type: object
+      required: [name, plot, image, backdrop, genre, year, rating, cast, director, duration, seasons]
+      properties:
+        name: { type: string }
+        plot: { type: string }
+        image: { type: string }
+        backdrop: { type: string }
+        genre: { type: string }
+        year: { type: string }
+        rating: { type: string }
+        cast: { type: string }
+        director: { type: string }
+        duration: { type: string }
         seasons: { type: array, items: { $ref: "#/components/schemas/StreamTestSeason" } }
     StreamTestProgramme:
       type: object

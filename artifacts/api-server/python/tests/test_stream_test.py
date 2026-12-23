@@ -138,8 +138,21 @@ class StreamTesterTests(unittest.TestCase):
         with self.assertRaises(CheckoutError): self.tester.probe(ADMIN, dict(self.link, kind='series', id='31', episode='999'))
         with self.assertRaises(CheckoutError): self.tester.series(ADMIN, dict(self.link, id='77'))
         with self.assertRaises(CheckoutError): self.tester.series(42, dict(self.link, id='31'))
+        self.assertEqual((show['backdrop'], show['cast']), ('', ''))
+        self.put(api + '&action=get_vod_info&vod_id=21', dict(info=dict(plot='Sand.', genre='Sci-Fi', releasedate='2021-10-22', rating='8', duration='02:35:00', cast='A, B', director='D',
+                                                                       backdrop_path=['https://img.example/wide.jpg'], movie_image='https://img.example/dune-big.jpg')))
+        film = self.tester.movie(ADMIN, dict(self.link, id='21'))
+        self.assertEqual(film, dict(name='Dune', plot='Sand.', image='https://img.example/dune-big.jpg', backdrop='https://img.example/wide.jpg', genre='Sci-Fi', year='2021',
+                                    rating='8', cast='A, B', director='D', duration='02:35:00'))
+        self.assertEqual(self.tester.movie(ADMIN, dict(self.link, id='22'))['plot'], '')  # the server has nothing on it: still answers
+        with self.assertRaises(CheckoutError): self.tester.movie(ADMIN, dict(self.link, id='999'))
+        shelves = self.tester.shelves(ADMIN, dict(self.link, kind='movie'))
+        self.assertEqual((shelves['total'], [(s['name'], s['count'], [i['name'] for i in s['items']]) for s in shelves['shelves']]), (1, [('', 2, ['Dune', 'Odd'])]))
+        for bad in (dict(kind='live'), dict(kind='movie', limit=11), dict(kind='movie', offset=-1)):
+            with self.assertRaises(CheckoutError): self.tester.shelves(ADMIN, dict(self.link, **bad))
         # The guide: titles arrive base64-encoded; programmes that have finished are left out.
         now = int(time.time()); code = lambda text: base64.b64encode(text.encode()).decode()
+        self.put(api + '&action=get_short_epg&stream_id=11&limit=6', dict(epg_listings=[]))
         self.put(api + '&action=get_short_epg&stream_id=11&limit=10', dict(epg_listings=[
             dict(title=code('Old show'), description='', start_timestamp=now - 7200, stop_timestamp=now - 3600),
             dict(title=code('Grand Prix Live'), description=code('The race.'), start_timestamp=str(now - 600), stop_timestamp=str(now + 3000)),
@@ -152,6 +165,17 @@ class StreamTesterTests(unittest.TestCase):
         for bad in ([], 'x', [1], ['1'] * 61):
             with self.assertRaises(CheckoutError): self.tester.epg(ADMIN, dict(self.link, ids=bad))
         with self.assertRaises(CheckoutError): self.tester.epg(42, dict(self.link, ids=['11']))
+
+    def test_a_login_alone_uses_the_sites_own_server_without_naming_it(self):
+        self.service.config['stream_server_url'] = BASE
+        opened = self.tester.open(ADMIN, dict(username='alice', password='s3cret'))
+        self.assertEqual((opened['mode'], opened['host'], opened['account']['status']), ('xtream', '', 'Active'))
+        self.assertEqual(self.tester.save(ADMIN, dict(username='alice', password='s3cret')), dict(saved=True, host=''))
+        self.assertEqual(len(self.tester.list(ADMIN, dict(saved=True, kind='live'))['items']), 2)
+        self.put('http://other.example/player_api.php?' + LOGIN, dict(user_info=dict(auth=1, status='Active')))
+        self.assertEqual(self.tester.open(ADMIN, dict(server='http://other.example', username='alice', password='s3cret'))['host'], 'other.example')  # a custom URL still works
+        self.service.config['stream_server_url'] = ''
+        with self.assertRaises(CheckoutError): self.tester.open(ADMIN, dict(username='alice', password='s3cret'))
 
     def test_wrong_login_and_unreachable_server(self):
         self.put(BASE + '/player_api.php?username=alice&password=wrong', dict(user_info=dict(auth=0)))

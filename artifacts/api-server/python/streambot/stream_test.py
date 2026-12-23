@@ -54,6 +54,8 @@ STATUS_REASONS = {
 
 
 SAVED_KEY = 'stream_test_line'
+SHELF = 18
+ABOUT = ('plot', 'image', 'backdrop', 'genre', 'year', 'rating', 'cast', 'director', 'duration')
 EPG_SECONDS = 300
 EPG_WAIT = 25
 
@@ -85,6 +87,12 @@ def _picture(value):
     """A poster or logo address from the server's list, only if it is a plain web address."""
     value = str(value or '').strip()
     return value if len(value) <= 500 and re.match(r'https?://[^\s"<>]+$', value, re.I) else ''
+
+
+def _backdrop(value):
+    """The wide picture behind a title; servers send one address or a list of them."""
+    if isinstance(value, (list, tuple)): value = next((each for each in value if each), '')
+    return _picture(value)
 
 
 def _words(value, size):
@@ -252,6 +260,8 @@ class StreamTester:
             if query.get('username') and query.get('password'):
                 return dict(mode='xtream', base=base, username=query['username'][0], password=query['password'][0], link=link)
             return dict(mode='link', base=base, link=link)
+        # A username and password on their own mean a line on the site's own streaming server.
+        server = server or (self._home() if username and password else '')
         if server and username and password:
             parts = self._parts(server if '://' in server else 'http://' + server)
             return dict(mode='xtream', base=parts.scheme + '://' + parts.netloc, username=username, password=password, link='')
@@ -272,7 +282,7 @@ class StreamTester:
     def saved(self, actor):
         self.service.accounts.admin(actor)
         if not self.service.store.metadata(SAVED_KEY): return dict(saved=False, host='')
-        try: return dict(saved=True, host=urlsplit(self.source(dict(saved=True))['base']).hostname or '')
+        try: return dict(saved=True, host=self._host(self.source(dict(saved=True))))
         except CheckoutError: return dict(saved=True, host='')
 
     def save(self, actor, data):
@@ -288,6 +298,14 @@ class StreamTester:
         self.service.accounts.admin(actor)
         with self.service.store.connection() as db: db.execute('DELETE FROM metadata WHERE key=?', (SAVED_KEY,))
         return dict(saved=False, host='')
+
+    def _home(self):
+        """The streaming server the site's own lines play from (config: stream_server_url); '' when none is set."""
+        return str(self.service.config.get('stream_server_url') or '').strip().rstrip('/')
+
+    def _host(self, src):
+        """The server's name for display. The site's own server is not named: the page just calls it the default."""
+        return '' if self._home() and src['base'] == self._home() else urlsplit(src['base']).hostname or ''
 
     @staticmethod
     def _parts(link):
@@ -354,7 +372,7 @@ class StreamTester:
     def open(self, actor, data):
         self.service.accounts.admin(actor)
         src = self.source(data)
-        host = urlsplit(src['base']).hostname
+        host = self._host(src)
         unknown = dict(known=False, status='', expiresAt=0, trial=False, activeConnections=0, maxConnections=0)
         if src['mode'] == 'xtream':
             try:
@@ -500,6 +518,7 @@ class StreamTester:
             if found: seasons.append(dict(season=found[0]['season'], episodes=found))
         seasons.sort(key=lambda each: (not each['season'].isdigit(), int(each['season']) if each['season'].isdigit() else 0))
         show = dict(plot=_cut(about.get('plot') or '', 1200), image=_picture(about.get('cover')), genre=_cut(about.get('genre') or '', 120),
+                    backdrop=_backdrop(about.get('backdrop_path')), cast=_cut(about.get('cast') or '', 300), director=_cut(about.get('director') or '', 120), duration='',
                     year=_cut(about.get('releaseDate') or about.get('release_date') or '', 4), rating=_cut(about.get('rating') or '', 6), seasons=seasons)
         with self._lock:
             while len(self._shows) >= 40: del self._shows[min(self._shows, key=lambda k: self._shows[k][0])]
@@ -513,12 +532,58 @@ class StreamTester:
         item = self._catalog(src, 'series').get(_text(data.get('id'), 40))
         if not item: raise CheckoutError('That entry is no longer in the list. Search again.')
         name, ref = item
-        empty = dict(name=name, plot='', image='', genre='', year='', rating='', seasons=[])
+        empty = dict(name=name, plot='', image='', backdrop='', genre='', year='', rating='', cast='', director='', duration='', seasons=[])
         if ref[0] != 'series': return empty
         show = self._show(src, ref[1])
-        return dict(empty, **{key: show[key] for key in ('plot', 'image', 'genre', 'year', 'rating')},
+        return dict(empty, **{key: show[key] for key in ABOUT},
                     seasons=[dict(season=each['season'], episodes=[{key: episode[key] for key in ('id', 'episode', 'title', 'plot', 'image', 'duration')}
                                                                    for episode in each['episodes']]) for each in show['seasons']])
+
+    def movie(self, actor, data):
+        """What the server says about one film: blurb, artwork, cast. Missing details come back empty."""
+        self.service.accounts.admin(actor)
+        src = self.source(data)
+        entries = self._catalog(src, 'movie')
+        number = _text(data.get('id'), 40)
+        item = entries.get(number)
+        if not item: raise CheckoutError('That entry is no longer in the list. Search again.')
+        name, ref = item
+        about = dict(name=name, plot='', image='', backdrop='', genre='', year='', rating='', cast='', director='', duration='')
+        if ref[0] != 'movie': return about
+        key = self._key(src, 'film:' + ref[1])
+        with self._lock:
+            kept = self._shows.get(key)
+            if kept and time.time() - kept[0] <= KEEP_SECONDS: return kept[1]
+        try:
+            info = self._api(src, 'get_vod_info', vod_id=ref[1])
+            info = info.get('info') if isinstance(info, dict) and isinstance(info.get('info'), dict) else {}
+        except (CheckoutError, requests.RequestException):
+            info = {}
+        about.update(plot=_cut(info.get('plot') or info.get('description') or '', 1200), image=_picture(info.get('movie_image') or info.get('cover_big')),
+                     backdrop=_backdrop(info.get('backdrop_path')), genre=_cut(info.get('genre') or '', 120),
+                     year=_cut(info.get('releasedate') or info.get('release_date') or info.get('year') or '', 4), rating=_cut(info.get('rating') or '', 6),
+                     cast=_cut(info.get('cast') or info.get('actors') or '', 300), director=_cut(info.get('director') or '', 120), duration=_cut(info.get('duration') or '', 12))
+        with self._lock:
+            while len(self._shows) >= 40: del self._shows[min(self._shows, key=lambda k: self._shows[k][0])]
+            self._shows[key] = (time.time(), about)
+        return about
+
+    def shelves(self, actor, data):
+        """Films or shows a shelf at a time: each category with its first few titles, for a wall of rows."""
+        self.service.accounts.admin(actor)
+        src = self.source(data)
+        kind = data.get('kind')
+        if kind not in ('movie', 'series'): raise CheckoutError('Invalid request.')
+        offset, limit = data.get('offset', 0), data.get('limit', 6)
+        if type(offset) is not int or not 0 <= offset <= 5000 or type(limit) is not int or not 1 <= limit <= 10: raise CheckoutError('Invalid request.')
+        entries = self._catalog(src, kind)
+        names = [(name, count) for name, count in entries.categories] or [(None, len(entries))]
+        shelves = []
+        for name, count in names[offset:offset + limit]:
+            _, shown = entries.pick('', name, SHELF, False)
+            shelves.append(dict(name=name or '', count=count,
+                                items=[dict(id=entry[0], name=entry[1], category=entry[2], image=entry[3] if len(entry) > 3 else '') for entry in shown]))
+        return dict(total=len(names), shelves=shelves)
 
     # ---- what is on: the programme guide ------------------------------------------------
 
@@ -554,7 +619,7 @@ class StreamTester:
         if src['mode'] != 'xtream' or self._recall(self._key(src, 'file-only')): return dict(guides=[])
         channels = self._catalog(src, 'live')
         wanted = [each for each in dict.fromkeys(ids) if (channels.get(each) or (None, ('',)))[1][0] == 'live']
-        count = 10 if len(wanted) == 1 else 2
+        count = 10 if len(wanted) == 1 else 6
         pool = ThreadPoolExecutor(max_workers=6)
         jobs = {pool.submit(self._programmes, src, each, count): each for each in wanted}
         done, _ = wait(jobs, timeout=EPG_WAIT)

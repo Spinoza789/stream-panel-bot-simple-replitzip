@@ -124,7 +124,7 @@ function Nav({ onNavigate }: { onNavigate: () => void }) {
     { href: "/trials", label: "Trials", icon: Hourglass, count: undefined, hot: false },
     { href: "/subscriptions", label: "Subscriptions", icon: Tv, count: undefined, hot: false },
     { href: "/lines", label: "Our lines", icon: ListChecks, count: undefined, hot: false },
-    { href: "/stream-tester", label: "Stream tester", icon: MonitorPlay, count: undefined, hot: false },
+    { href: "/stream-tester", label: "Stream player", icon: MonitorPlay, count: undefined, hot: false },
     { href: "/resellers", label: "Resellers", icon: Users, count: ov.data?.activeResellers, hot: false },
     { href: "/tickets", label: "Tickets", icon: LifeBuoy, count: ov.data?.openTickets, hot: true },
     { href: "/notifications", label: "Notifications", icon: Megaphone, count: undefined, hot: false },

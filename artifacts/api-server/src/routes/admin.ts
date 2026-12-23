@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import {
-  ConfirmTrialRecoveryBody, ResolveAdminOrderBody, ResolveAdminOrderResponse, AllowAnotherTrialResponse, CloseOrderOffPlatformResponse, ChangeOrderPlanBody, ChangeOrderPlanResponse, ConfirmOrderPaymentBody, ConfirmOrderPaymentResponse, GetTelegramAdminResponse, GetPanelAccountResponse, ListSiteLinesQueryParams, ListSiteLinesResponse, OpenStreamTestBody, OpenStreamTestResponse, GetStreamTestSeriesBody, GetStreamTestSeriesResponse, GetStreamTestEpgBody, GetStreamTestEpgResponse, GetSavedStreamLineResponse, SaveStreamLineBody, SaveStreamLineResponse, ForgetSavedStreamLineResponse, ListStreamTestBody, ListStreamTestResponse, ProbeStreamTestBody, ProbeStreamTestResponse, PlayStreamTestBody, PlayStreamTestResponse, SetTelegramAdminBody, SetTelegramAdminResponse, GetAdminAccessResponse, GetAdminOverviewResponse,
+  ConfirmTrialRecoveryBody, ResolveAdminOrderBody, ResolveAdminOrderResponse, AllowAnotherTrialResponse, CloseOrderOffPlatformResponse, ChangeOrderPlanBody, ChangeOrderPlanResponse, ConfirmOrderPaymentBody, ConfirmOrderPaymentResponse, GetTelegramAdminResponse, GetPanelAccountResponse, ListSiteLinesQueryParams, ListSiteLinesResponse, OpenStreamTestBody, OpenStreamTestResponse, GetStreamTestSeriesBody, GetStreamTestSeriesResponse, GetStreamTestEpgBody, GetStreamTestEpgResponse, GetStreamTestMovieBody, GetStreamTestMovieResponse, GetStreamTestShelvesBody, GetStreamTestShelvesResponse, GetSavedStreamLineResponse, SaveStreamLineBody, SaveStreamLineResponse, ForgetSavedStreamLineResponse, ListStreamTestBody, ListStreamTestResponse, ProbeStreamTestBody, ProbeStreamTestResponse, PlayStreamTestBody, PlayStreamTestResponse, SetTelegramAdminBody, SetTelegramAdminResponse, GetAdminAccessResponse, GetAdminOverviewResponse,
   ListAdminOrdersQueryParams, ListAdminOrdersResponse, GetAdminOrderResponse,
   GetAdminStatusResponse, PreviewTrialRecoveryResponse, ConfirmTrialRecoveryResponse,
   ListAdminResellersQueryParams, ListAdminResellersResponse, GetAdminResellerResponse,
@@ -14,7 +14,7 @@ import {
 } from "@workspace/api-zod";
 import { authConfigured, sessionActor, ownerState, requireOwner } from "../lib/admin-auth";
 import { adminRequest } from "../lib/python-bridge";
-import { relayPicture, relayStream } from "../lib/stream-relay";
+import { relayConverted, relayPicture, relayStream } from "../lib/stream-relay";
 import {
   GetAdminNotificationsResponse, PreviewAdminNotificationBody, PreviewAdminNotificationResponse,
   SendAdminNotificationBody, SendAdminNotificationResponse, CancelAdminNotificationResponse,
@@ -76,7 +76,10 @@ router.get("/stream-test/watch/:ticket", async (req, res) => {
     if (!found.ok || typeof data.url !== "string") {
       res.status(404).json({ error: typeof data.error === "string" ? data.error : "This player link has expired. Press Play again." }); return;
     }
-    await relayStream(data.url, req, res);
+    // ?convert=live|film|sound: the browser cannot decode this one, so it is converted on the way through.
+    const convert = req.query.convert;
+    if (convert === "live" || convert === "film" || convert === "sound") await relayConverted(data.url, convert, res);
+    else await relayStream(data.url, req, res);
   } catch {
     if (res.headersSent) res.destroy(); else res.status(502).json({ error: "The stream could not be relayed." });
   }
@@ -155,6 +158,14 @@ router.use(async (req, res) => {
       const parsed = GetStreamTestSeriesBody.safeParse(req.body);
       if (!parsed.success) { res.status(400).json({ error: "Invalid stream test request." }); return; }
       target = req.path; schema = GetStreamTestSeriesResponse; body = parsed.data; slow = true;
+    } else if (req.method === "POST" && req.path === "/stream-test/movie") {
+      const parsed = GetStreamTestMovieBody.safeParse(req.body);
+      if (!parsed.success) { res.status(400).json({ error: "Invalid stream test request." }); return; }
+      target = req.path; schema = GetStreamTestMovieResponse; body = parsed.data; slow = true;
+    } else if (req.method === "POST" && req.path === "/stream-test/shelves") {
+      const parsed = GetStreamTestShelvesBody.safeParse(req.body);
+      if (!parsed.success) { res.status(400).json({ error: "Invalid stream test request." }); return; }
+      target = req.path; schema = GetStreamTestShelvesResponse; body = parsed.data; slow = true;
     } else if (req.method === "POST" && req.path === "/stream-test/epg") {
       const parsed = GetStreamTestEpgBody.safeParse(req.body);
       if (!parsed.success) { res.status(400).json({ error: "Invalid stream test request." }); return; }

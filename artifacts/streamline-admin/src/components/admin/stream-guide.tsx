@@ -1,29 +1,38 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
-  useListStreamTest, useProbeStreamTest, usePlayStreamTest, useGetStreamTestSeries, useGetStreamTestEpg,
+  useListStreamTest, useProbeStreamTest, usePlayStreamTest, useGetStreamTestSeries, useGetStreamTestEpg, useGetStreamTestMovie, useGetStreamTestShelves,
   type StreamTestSource, type StreamTestOpened, type StreamTestItem, type StreamTestResult, type StreamTestListInputKind, type StreamTestCategory,
-  type StreamTestSeries, type StreamTestEpisode, type StreamTestProgramme,
+  type StreamTestSeries, type StreamTestTitle, type StreamTestEpisode, type StreamTestProgramme, type StreamTestShelf,
 } from "@workspace/api-client-react";
-import { ArrowLeft, Check, ChevronLeft, Copy, Download, Film, FlaskConical, Loader2, Maximize2, Play, Radio, Search, Shuffle, Square, Star, Tv } from "lucide-react";
+import { ArrowLeft, Check, ChevronLeft, ChevronRight, Copy, Download, Film, FlaskConical, Info, Loader2, Maximize2, Play, Radio, Search, Shuffle, Square, Star, Tv, X } from "lucide-react";
 import { StreamScreen, browserTrouble, saveForVlc, type NowPlaying } from "@/components/admin/stream-player";
 import { cn } from "@/lib/utils";
 import { errorMessage } from "@/lib/format";
 
 type Kind = StreamTestListInputKind;
+type Vod = "movie" | "series";
 export type Outcome = StreamTestResult | { failed: string } | "running";
 type Current = { kind: Kind; item: StreamTestItem; episode?: StreamTestEpisode; season?: string };
+type Detail = { kind: Vod; item: StreamTestItem; info: StreamTestTitle | StreamTestSeries | null; season: string; problem?: string };
 
 const SECTIONS: { kind: Kind; title: string; all: string; count: "live" | "movies" | "series"; icon: typeof Tv; hint: string }[] = [
   { kind: "live", title: "TV Guide", all: "All channels", count: "live", icon: Radio, hint: "Search channels" },
-  { kind: "movie", title: "Movies", all: "All movies", count: "movies", icon: Film, hint: "Search movies" },
-  { kind: "series", title: "TV Shows", all: "All shows", count: "series", icon: Tv, hint: "Search shows" },
+  { kind: "movie", title: "Movies", all: "Home", count: "movies", icon: Film, hint: "Search movies" },
+  { kind: "series", title: "TV Shows", all: "Home", count: "series", icon: Tv, hint: "Search shows" },
 ];
 const PAGE = 50;
-// A deep-blue television look: navy fading to bright blue, white focus tiles and a warm-to-cool accent line.
+const SLOT = 1800;      // the guide is ruled in half hours
+const SLOTS = 4;        // and shows two hours at a time
+// Live TV wears a deep-blue television look; films and shows sit on near-black, like a streaming service.
 export const SKY = "linear-gradient(165deg,#000a2e 0%,#001a57 45%,#0036a3 100%)";
+const CINEMA = "#141414";
 export const SPECTRUM = "linear-gradient(90deg,#ff9e00,#ff0d55,#9d00d9,#0072ff)";
 const ghost = "inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/5 px-3 py-1.5 text-xs font-medium text-white/90 hover:bg-white/15 disabled:opacity-40";
-const hour = (unix: number) => new Date(unix * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+const hour = (unix: number) => {
+  const when = new Date(unix * 1000);
+  return `${when.getHours() % 12 || 12}.${String(when.getMinutes()).padStart(2, "0")}${when.getHours() >= 12 ? "pm" : "am"}`;
+};
+const seasons = (info: Detail["info"]) => (info && "seasons" in info ? info.seasons : []);
 
 /** A poster or logo, fetched through this site so plain-http artwork still loads; a tile with initials stands in when there is none. */
 export function Picture({ src, name, className, contain }: { src?: string; name: string; className?: string; contain?: boolean }) {
@@ -89,9 +98,9 @@ export function NowShowing({ playing, waiting, title, sub, outcome, onStop, onPr
             <>
               <button type="button" className={ghost} onClick={() => saveForVlc(playing)} data-testid="button-open-vlc"><Download className="h-3.5 w-3.5" /> Open in VLC</button>
               <button type="button" className={ghost} onClick={copy} data-testid="button-copy-stream-link">{copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />} Copy link</button>
-              <button type="button" className={ghost} onClick={onStop} data-testid="button-stop-stream"><Square className="h-3.5 w-3.5" /> Stop</button>
             </>
           )}
+          {(playing || outcome) && <button type="button" className={ghost} onClick={onStop} data-testid="button-stop-stream"><Square className="h-3.5 w-3.5" /> {playing ? "Stop" : "Close"}</button>}
         </div>
         {playing && <p className="mt-3 text-xs text-white/45">Playing here uses one connection on the line until you stop it. Keys: space, ← →, ↑ ↓, M, F, N, P.</p>}
       </div>
@@ -99,12 +108,54 @@ export function NowShowing({ playing, waiting, title, sub, outcome, onStop, onPr
   );
 }
 
-/** The line laid out like a TV service: sections, categories, the screen, a guide of channels, and walls of posters. */
+/** One poster: click to open it, with a small button to test it without watching. */
+function Poster({ item, on, outcome, onOpen, onTest, disabled, testId, className }: {
+  item: StreamTestItem; on?: boolean; outcome?: Outcome; onOpen: () => void; onTest: () => void; disabled?: boolean; testId: string; className?: string;
+}) {
+  return (
+    <li className={cn("group relative", className)}>
+      <button type="button" disabled={disabled} onClick={onOpen} className="block w-full text-left" data-testid={testId}>
+        <span className={cn("relative block overflow-hidden rounded-md ring-2 transition-transform duration-200 group-hover:z-10 group-hover:scale-[1.06]", on ? "ring-white" : "ring-transparent group-hover:ring-white/80")}>
+          <Picture src={item.image} name={item.name} className="aspect-[2/3] w-full" />
+          <span className="absolute inset-0 grid place-items-center bg-black/40 opacity-0 transition-opacity group-hover:opacity-100"><span className="grid h-11 w-11 place-items-center rounded-full bg-white text-black"><Play className="h-5 w-5 fill-current" /></span></span>
+          {outcome && <span className="absolute left-1.5 top-1.5"><Verdict outcome={outcome} dot /></span>}
+        </span>
+        <span className="mt-1.5 line-clamp-2 text-[13px] font-medium leading-tight text-white/85">{item.name}</span>
+      </button>
+      <button type="button" onClick={onTest} disabled={outcome === "running"} title="Test without playing"
+        className="absolute right-1.5 top-1.5 z-10 grid h-7 w-7 place-items-center rounded-full bg-black/70 text-white opacity-0 hover:bg-black focus:opacity-100 group-hover:opacity-100"><FlaskConical className="h-3.5 w-3.5" /></button>
+    </li>
+  );
+}
+
+/** One category as a row of posters that slides sideways. */
+function Shelf({ shelf, children, onAll }: { shelf: StreamTestShelf; children: ReactNode; onAll?: () => void }) {
+  const row = useRef<HTMLUListElement>(null);
+  const slide = (by: number) => row.current?.scrollBy({ left: by * row.current.clientWidth * 0.85, behavior: "smooth" });
+  const arrow = "absolute top-0 z-20 hidden h-[calc(100%-2.6rem)] w-10 place-items-center bg-black/60 text-white opacity-0 transition-opacity hover:bg-black/80 group-hover/shelf:opacity-100 md:grid";
+  return (
+    <section className="mt-6" data-testid="shelf">
+      <button type="button" onClick={onAll} disabled={!onAll} className="group/title mb-2 flex items-baseline gap-2 text-left">
+        <h3 className="text-lg font-semibold text-white">{shelf.name || "All titles"}</h3>
+        <span className="text-xs text-white/45 group-hover/title:text-white">{shelf.count.toLocaleString()} · see all ›</span>
+      </button>
+      <div className="group/shelf relative">
+        <button type="button" aria-label="Earlier titles" className={cn(arrow, "left-0 rounded-l-md")} onClick={() => slide(-1)}><ChevronLeft className="h-6 w-6" /></button>
+        <ul ref={row} className="flex gap-2 overflow-x-auto scroll-smooth px-0.5 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">{children}</ul>
+        <button type="button" aria-label="More titles" className={cn(arrow, "right-0 rounded-r-md")} onClick={() => slide(1)}><ChevronRight className="h-6 w-6" /></button>
+      </div>
+    </section>
+  );
+}
+
+/** The line laid out like a TV service: a programme guide for live channels, and walls of posters for films and shows. */
 export function StreamGuide({ source, opened, full, onFull, onExit }: { source: StreamTestSource; opened: StreamTestOpened; full?: boolean; onFull?: () => void; onExit?: () => void }) {
   const list = useListStreamTest();
   const probe = useProbeStreamTest();
   const player = usePlayStreamTest();
   const seriesInfo = useGetStreamTestSeries();
+  const movieInfo = useGetStreamTestMovie();
+  const shelfList = useGetStreamTestShelves();
   const epg = useGetStreamTestEpg();
   const [kind, setKind] = useState<Kind>("live");
   const [category, setCategory] = useState("");
@@ -122,21 +173,27 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
   const [current, setCurrent] = useState<Current | null>(null);
   const [waiting, setWaiting] = useState(false);
   const [guide, setGuide] = useState<Record<string, StreamTestProgramme[]>>({});
-  const [show, setShow] = useState<{ item: StreamTestItem; info: StreamTestSeries | null; season: string; problem?: string } | null>(null);
+  const [shift, setShift] = useState(0);
+  const [shelves, setShelves] = useState<Partial<Record<Vod, { total: number; rows: StreamTestShelf[]; loading: boolean }>>>({});
+  const [hero, setHero] = useState<Partial<Record<Vod, { item: StreamTestItem; about: StreamTestTitle | StreamTestSeries | null }>>>({});
+  const [detail, setDetail] = useState<Detail | null>(null);
+  const [queue, setQueue] = useState<Current[]>([]);
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
   const latest = useRef(0);
   const searchBox = useRef<HTMLInputElement>(null);
   const section = SECTIONS.find((s) => s.kind === kind)!;
+  const rich = opened.mode === "xtream"; // a plain playlist file has no guide, artwork details or seasons
+  const where = opened.host || "your line";
   const key = (target: { kind: Kind; item: StreamTestItem; episode?: StreamTestEpisode }) => (target.episode ? `episode:${target.episode.id}` : `${target.kind}:${target.item.id}`);
 
   useEffect(() => { const timer = window.setInterval(() => setNow(Math.floor(Date.now() / 1000)), 30_000); return () => window.clearInterval(timer); }, []);
 
-  // What is on now and next, asked for a screenful of channels at a time; a channel with no guide simply shows none.
+  // What is on over the next few hours, asked for a screenful of channels at a time; a channel with no guide simply shows none.
   const fetchGuide = async (ids: string[]) => {
-    if (opened.mode !== "xtream" || !ids.length) return;
+    if (!rich || !ids.length) return;
     try {
       const found = await epg.mutateAsync({ data: { ...source, ids } });
-      setGuide((old) => { const next = { ...old }; for (const g of found.guides) if (g.programmes.length || !next[g.id]) next[g.id] = g.programmes; return next; });
+      setGuide((old) => { const next = { ...old }; for (const g of found.guides) if (g.programmes.length >= (next[g.id]?.length ?? 0)) next[g.id] = g.programmes; return next; });
     } catch { /* the guide is a nicety */ }
   };
 
@@ -159,13 +216,43 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
       if (turn === latest.current) setBusy(false);
     }
   };
+  // The front page of films or shows: a few categories at a time, each with its first titles, and one title up in lights.
+  const fetchShelves = async (of: Vod) => {
+    const have = shelves[of];
+    if (have?.loading || (have && have.rows.length >= have.total)) return;
+    setShelves((old) => ({ ...old, [of]: { total: have?.total ?? 0, rows: have?.rows ?? [], loading: true } }));
+    try {
+      const found = await shelfList.mutateAsync({ data: { ...source, kind: of, offset: have?.rows.length ?? 0, limit: 6 } });
+      const rows = [...(have?.rows ?? []), ...found.shelves];
+      setShelves((old) => ({ ...old, [of]: { total: Math.max(found.total, rows.length), rows, loading: false } }));
+      const lead = rows.flatMap((shelf) => shelf.items).find((item) => item.image);
+      if (!have && lead) {
+        setHero((old) => ({ ...old, [of]: { item: lead, about: null } }));
+        if (rich) {
+          const about = await (of === "movie" ? movieInfo : seriesInfo).mutateAsync({ data: { ...source, id: lead.id } }).catch(() => null);
+          if (about) setHero((old) => ({ ...old, [of]: { item: lead, about } }));
+        }
+      }
+    } catch (e) {
+      setProblem(errorMessage(e));
+      setShelves((old) => ({ ...old, [of]: { total: have?.rows.length ?? 0, rows: have?.rows ?? [], loading: false } }));
+    }
+  };
   useEffect(() => { void fetchItems("live", "", ""); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const browse = (of: Kind, within: string, q = "") => {
-    setKind(of); setCategory(within); setTyped(q); setAsked(q); setItems([]); setShow(null);
+    setKind(of); setCategory(within); setTyped(q); setAsked(q); setItems([]); setDetail(null); setRandom(false); setProblem(""); setShift(0);
+    if (of !== "live" && !within && !q) {  // the front page; the list call still runs once, quietly, for the categories and totals
+      latest.current += 1; setBusy(false);
+      void fetchShelves(of);
+      if (!categories[of]) void list.mutateAsync({ data: { ...source, kind: of, limit: 1 } }).then((found) => {
+        setCategories((old) => ({ ...old, [of]: found.categories })); setTotals((old) => ({ ...old, [of]: found.total }));
+      }).catch(() => undefined);
+      return;
+    }
     void fetchItems(of, within, q);
   };
-  const search = (e: FormEvent) => { e.preventDefault(); const q = typed.trim().slice(0, 80); setAsked(q); setShow(null); void fetchItems(kind, category, q); };
+  const search = (e: FormEvent) => { e.preventDefault(); browse(kind, category, typed.trim().slice(0, 80)); };
 
   const test = async (target: Current) => {
     setOutcomes((old) => ({ ...old, [key(target)]: "running" }));
@@ -177,8 +264,8 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
     }
   };
   // Playing tests the stream first, so a broken one shows its reason instead of an empty screen.
-  const watch = async (target: Current) => {
-    setCurrent(target); setPlaying(null); setWaiting(true);
+  const watch = async (target: Current, among: Current[] = []) => {
+    setCurrent(target); setPlaying(null); setWaiting(true); setDetail(null); setQueue(among);
     setOutcomes((old) => ({ ...old, [key(target)]: "running" }));
     if (target.kind === "live") void fetchGuide([target.item.id]);
     try {
@@ -191,39 +278,47 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
       setWaiting(false);
     }
   };
-  // A show opens onto its seasons; a playlist file lists episodes one by one, so those just play.
-  const openShow = async (item: StreamTestItem) => {
-    if (opened.mode !== "xtream") { void watch({ kind: "series", item }); return; }
-    setShow({ item, info: null, season: "" });
+  // A film or show opens onto its own page first: what it is about, then Play, or its seasons and episodes.
+  const open = async (of: Vod, item: StreamTestItem) => {
+    if (!rich) { void watch({ kind: of, item }); return; }  // a playlist file has nothing more to say about a title
+    setDetail({ kind: of, item, info: null, season: "" });
     try {
-      const info = await seriesInfo.mutateAsync({ data: { ...source, id: item.id } });
-      if (!info.seasons.length) { setShow(null); void watch({ kind: "series", item }); return; }
-      setShow({ item, info, season: info.seasons[0].season });
+      const info = await (of === "movie" ? movieInfo : seriesInfo).mutateAsync({ data: { ...source, id: item.id } });
+      setDetail({ kind: of, item, info, season: seasons(info)[0]?.season ?? "" });
     } catch (e) {
-      setShow({ item, info: null, season: "", problem: errorMessage(e) });
+      setDetail({ kind: of, item, info: null, season: "", problem: errorMessage(e) });
     }
   };
   // Tests run one after another: each one uses a connection on the line for a few seconds.
   const testThese = async (these: Current[]) => { setBusy(true); try { for (const target of these) await test(target); } finally { setBusy(false); } };
-  const testRandom = async () => { const of = kind; setShow(null); const these = await fetchItems(of, category, "", false, true); setTyped(""); setAsked(""); if (these.length) await testThese(these.map((item) => ({ kind: of, item }))); };
+  const testRandom = async () => {
+    const of = kind; setDetail(null);
+    const these = await fetchItems(of, category, "", false, true);
+    setTyped(""); setAsked("");
+    if (these.length) await testThese(these.map((item) => ({ kind: of, item })));
+  };
 
-  const season = show?.info?.seasons.find((s) => s.season === show.season);
-  const shown: Current[] = show?.info ? (season?.episodes ?? []).map((episode) => ({ kind: "series" as Kind, item: show.item, episode, season: season!.season })) : kind === "series" ? [] : items.map((item) => ({ kind, item }));
-  // Previous and next walk the list the current title came from: its season, or the channels and movies on screen.
-  const queue: Current[] = current?.episode ? shown.filter((t) => t.episode) : current && current.kind !== "series" && current.kind === kind ? shown : [];
+  const season = seasons(detail?.info ?? null).find((s) => s.season === detail?.season);
+  const episodes: Current[] = detail && season ? season.episodes.map((episode) => ({ kind: "series" as Kind, item: detail.item, episode, season: season.season })) : [];
+  const listed: Current[] = items.map((item) => ({ kind, item }));
+  const home = kind !== "live" && !category && !asked && !random;
+  const board = kind !== "live" ? shelves[kind] : undefined;
+  // Previous and next walk the list the current title came from: its season, or the channels on screen.
   const at = current ? queue.findIndex((t) => key(t) === key(current)) : -1;
-  const step = (by: number) => (at >= 0 && queue[at + by] ? () => void watch(queue[at + by]) : undefined);
+  const step = (by: number) => (at >= 0 && queue[at + by] ? () => void watch(queue[at + by], queue) : undefined);
 
-  const tested = show?.info ? shown : items.map((item) => ({ kind, item }));
+  const tested = detail ? episodes : listed;
   const done = tested.filter((t) => { const o = outcomes[key(t)]; return o && o !== "running"; });
   const passed = done.filter((t) => { const o = outcomes[key(t)]; return o && o !== "running" && "ok" in o && o.ok; }).length;
   const known = categories[kind];
   const total = totals[kind] ?? opened.counts[section.count];
   const noun = kind === "live" ? "channels" : kind === "movie" ? "movies" : "shows";
-  const pill = (on: boolean) => cn("flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-[15px] transition-colors", on ? "bg-white font-semibold text-[#001a57] shadow-lg" : "text-white/85 hover:bg-white/10");
+  const live = kind === "live";
+  const pill = (on: boolean) => cn("flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-[15px] transition-colors",
+    on ? (live ? "bg-white font-semibold text-[#001a57] shadow-lg" : "bg-white font-semibold text-black shadow-lg") : "text-white/85 hover:bg-white/10");
 
   const programmes = current?.kind === "live" ? onNow(guide[current.item.id], now) : [];
-  const title = current ? (current.episode ? `${current.item.name} · S${current.season}E${current.episode.episode}` : playing?.name || current.item.name) : `${section.title} on ${opened.host}`;
+  const title = current ? (current.episode ? `${current.item.name} · S${current.season}E${current.episode.episode}` : playing?.name || current.item.name) : `${section.title} on ${where}`;
   const sub = current
     ? (current.episode ? plainTitle(current.episode) : programmes[0] ? `${programmes[0].title} · ${hour(programmes[0].start)}–${hour(programmes[0].end)}` : current.item.category)
     : `${total >= 0 ? total.toLocaleString() : "…"} ${noun} · choose one to play it`;
@@ -232,15 +327,21 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
       <Progress programme={programmes[0]} now={now} />
       {programmes[0].description && <p className="line-clamp-3 text-sm text-white/70">{programmes[0].description}</p>}
       <ul className="space-y-1 text-sm">
-        {programmes.slice(1, 6).map((p) => <li key={p.start} className="flex gap-3"><span className="num shrink-0 text-white/50">{hour(p.start)}</span><span className="truncate text-white/85">{p.title}</span></li>)}
+        {programmes.slice(1, 6).map((p) => <li key={p.start} className="flex gap-3"><span className="num w-16 shrink-0 text-white/50">{hour(p.start)}</span><span className="truncate text-white/85">{p.title}</span></li>)}
       </ul>
     </div>
   ) : current?.episode?.plot ? <p className="mt-3 line-clamp-4 text-sm text-white/70">{current.episode.plot}</p> : null;
 
+  // The guide's two hours, ruled in half hours from the last one to strike.
+  const from = Math.floor(now / SLOT) * SLOT + shift * SLOT;
+  const span = SLOT * SLOTS;
+  const lead = home ? hero[kind as Vod] : undefined;
+
   return (
-    <div className={cn("relative flex flex-col overflow-hidden text-white [color-scheme:dark]", full ? "h-[100dvh]" : "rounded-2xl lg:h-[calc(100vh-9rem)] lg:min-h-[680px]")} style={{ background: SKY }} data-testid="stream-guide">
+    <div className={cn("relative flex flex-col overflow-hidden text-white transition-[background] [color-scheme:dark]", full ? "h-[100dvh]" : "rounded-2xl lg:h-[calc(100vh-9rem)] lg:min-h-[680px]")}
+      style={{ background: live ? SKY : CINEMA }} data-testid="stream-guide">
       <div className="h-[3px] shrink-0" style={{ background: SPECTRUM }} />
-      <div className="min-h-0 grow lg:grid lg:grid-cols-[76px_260px_minmax(0,1fr)]">
+      <div className="min-h-0 grow lg:grid lg:grid-cols-[76px_250px_minmax(0,1fr)]">
         <nav className="flex items-center gap-1 bg-black/25 p-2 lg:flex-col lg:justify-center lg:gap-2" aria-label="Sections">
           {onExit && <button type="button" title="Back to the admin" aria-label="Back to the admin" onClick={onExit} className="grid h-11 w-11 place-items-center rounded-xl text-white/60 hover:bg-white/10 hover:text-white lg:absolute lg:top-4" data-testid="button-exit-full"><ArrowLeft className="h-5 w-5" /></button>}
           <button type="button" title="Search" aria-label="Search" onClick={() => searchBox.current?.focus()} className="grid h-11 w-11 place-items-center rounded-xl text-white/60 hover:bg-white/10 hover:text-white"><Search className="h-5 w-5" /></button>
@@ -255,162 +356,247 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
 
         <aside className="hidden min-h-0 flex-col border-r border-white/10 lg:flex">
           <div className="px-4 pb-2 pt-4">
-            <div className="truncate text-[15px] font-semibold">{opened.host}</div>
-            <div className="text-xs text-white/55" data-testid={`text-count-${kind}`}>{section.title}{total >= 0 ? ` · ${total.toLocaleString()}` : ""}</div>
+            <div className="truncate text-[15px] font-semibold">{section.title}</div>
+            <div className="text-xs text-white/55" data-testid={`text-count-${kind}`}>{total >= 0 ? `${total.toLocaleString()} ${noun}` : " "}</div>
           </div>
           <div className="min-h-0 grow space-y-0.5 overflow-y-auto px-2 pb-3">
             <button type="button" className={pill(!category)} onClick={() => browse(kind, "")} data-testid="button-category-all">{section.all}</button>
             {known?.map((c) => (
               <button key={c.name} type="button" className={pill(category === c.name)} onClick={() => browse(kind, c.name)}>
-                <span className="truncate">{c.name}</span><span className={cn("num shrink-0 text-xs", category === c.name ? "text-[#001a57]/60" : "text-white/40")}>{c.count.toLocaleString()}</span>
+                <span className="truncate">{c.name}</span><span className={cn("num shrink-0 text-xs", category === c.name ? "opacity-60" : "text-white/40")}>{c.count.toLocaleString()}</span>
               </button>
             ))}
-            {!known && busy && <p className="flex items-center gap-2 px-3 py-2 text-sm text-white/55"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>}
+            {!known && <p className="flex items-center gap-2 px-3 py-2 text-sm text-white/55"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>}
           </div>
         </aside>
 
-        <div className="flex min-h-0 min-w-0 flex-col p-4">
-          <NowShowing playing={playing} waiting={waiting} onStop={() => { setPlaying(null); setCurrent(null); }} onPrev={step(-1)} onNext={step(1)}
-            title={title} sub={sub} about={about} outcome={current ? outcomes[key(current)] : undefined} />
+        <div className="relative flex min-h-0 min-w-0 flex-col p-4">
+          {(live || current) && (
+            <NowShowing playing={playing} waiting={waiting} onStop={() => { setPlaying(null); setCurrent(null); setQueue([]); }} onPrev={step(-1)} onNext={step(1)}
+              title={title} sub={sub} about={about} outcome={current ? outcomes[key(current)] : undefined} />
+          )}
 
-          <div className="mt-4 flex shrink-0 flex-wrap items-center gap-2 border-b border-white/15 pb-3">
-            <select value={category} onChange={(e) => browse(kind, e.target.value)} aria-label="Category" className="h-9 min-w-0 max-w-full rounded-full border border-white/20 bg-[#001a57] px-3 text-sm text-white lg:hidden" data-testid={`select-category-${kind}`}>
+          <div className={cn("flex shrink-0 flex-wrap items-center gap-2 border-b border-white/15 pb-3", (live || current) && "mt-4")}>
+            <select value={category} onChange={(e) => browse(kind, e.target.value)} aria-label="Category" className="h-9 min-w-0 max-w-full rounded-full border border-white/20 bg-black/40 px-3 text-sm text-white lg:hidden" data-testid={`select-category-${kind}`}>
               <option value="">{section.all}</option>
               {known?.map((c) => <option key={c.name} value={c.name}>{c.name} ({c.count.toLocaleString()})</option>)}
             </select>
             <div className="mr-auto min-w-0 text-sm">
-              {show ? (
-                <button type="button" className="inline-flex items-center gap-1 font-semibold text-white hover:underline" onClick={() => setShow(null)} data-testid="button-back-shows"><ChevronLeft className="h-4 w-4" /> {category || section.all}</button>
-              ) : <span className="font-semibold text-white">{category || section.all}</span>}
-              <span className="text-white/55"> · {show ? show.item.name : random ? `${items.length} picked at random` : `${matched.toLocaleString()} ${asked ? (matched === 1 ? "match" : "matches") : matched === 1 ? noun.slice(0, -1) : noun}`}{done.length > 0 && ` · ${passed} of ${done.length} played`}</span>
+              {!home && !live ? (
+                <button type="button" className="inline-flex items-center gap-1 font-semibold text-white hover:underline" onClick={() => browse(kind, "")} data-testid="button-back-home"><ChevronLeft className="h-4 w-4" /> {category || (asked ? `Search: ${asked}` : "Picked at random")}</button>
+              ) : <span className="font-semibold text-white">{live ? category || section.all : section.title}</span>}
+              <span className="text-white/55"> · {home ? `${(board?.total ?? 0).toLocaleString()} categories` : random ? `${items.length} picked at random` : `${matched.toLocaleString()} ${asked ? (matched === 1 ? "match" : "matches") : matched === 1 ? noun.slice(0, -1) : noun}`}{done.length > 0 && ` · ${passed} of ${done.length} played`}</span>
             </div>
             <form onSubmit={search} className="relative">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-white/50" />
               <input ref={searchBox} value={typed} onChange={(e) => setTyped(e.target.value)} maxLength={80} placeholder={section.hint} aria-label={section.hint}
-                className="h-9 w-52 rounded-full border border-white/20 bg-white/10 pl-9 pr-3 text-sm text-white outline-none placeholder:text-white/45 focus:border-white" data-testid={`input-search-${kind}`} />
+                className="h-9 w-44 rounded-full border border-white/20 bg-white/10 pl-9 pr-3 text-sm text-white outline-none placeholder:text-white/45 focus:border-white" data-testid={`input-search-${kind}`} />
             </form>
             <button type="button" className={ghost} disabled={busy} onClick={() => void testRandom()} data-testid={`button-random-${kind}`}><Shuffle className="h-3.5 w-3.5" /> Test 5 at random</button>
-            <button type="button" className={ghost} disabled={busy || !tested.length} onClick={() => void testThese(tested)} data-testid={`button-test-all-${kind}`}><FlaskConical className="h-3.5 w-3.5" /> Test all shown</button>
+            {!home && <button type="button" className={ghost} disabled={busy || !listed.length} onClick={() => void testThese(listed)} data-testid={`button-test-all-${kind}`}><FlaskConical className="h-3.5 w-3.5" /> Test all shown</button>}
           </div>
 
-          <div className="min-h-[320px] grow overflow-y-auto pt-2 lg:min-h-0">
+          <div className="min-h-[320px] grow overflow-y-auto overflow-x-hidden pt-2 lg:min-h-0">
             {problem && <p className="py-4 text-sm text-[#ff9a8f]" role="alert">{problem}</p>}
             {busy && !items.length && !problem && <p className="flex items-center gap-2 py-4 text-sm text-white/60"><Loader2 className="h-4 w-4 animate-spin" /> Reading the list from the server…</p>}
-            {!busy && !items.length && !problem && !show && <p className="py-4 text-sm text-white/60">Nothing found.</p>}
+            {!busy && !home && !items.length && !problem && <p className="py-4 text-sm text-white/60">Nothing found.</p>}
 
-            {show ? (
-              <div data-testid="show-page">
-                {show.problem && <p className="py-4 text-sm text-[#ff9a8f]" role="alert">{show.problem}</p>}
-                {!show.info && !show.problem && <p className="flex items-center gap-2 py-4 text-sm text-white/60"><Loader2 className="h-4 w-4 animate-spin" /> Opening {show.item.name}…</p>}
-                {show.info && (
-                  <>
-                    <div className="flex gap-4">
-                      <Picture src={show.info.image || show.item.image} name={show.item.name} className="hidden aspect-[2/3] w-28 shrink-0 rounded-lg sm:block" />
+            {live ? (
+              <div data-testid="tv-guide">
+                {items.length > 0 && (
+                  <div className="sticky top-0 z-10 flex items-center gap-1 bg-[#001a57]/95 py-1.5 text-xs backdrop-blur">
+                    <div className="flex w-[19rem] shrink-0 items-center gap-2 pl-2 font-semibold text-white/90">
+                      {shift === 0 ? "Today · on now" : "Today"}
+                      <span className="ml-auto flex gap-1 pr-1">
+                        <button type="button" aria-label="Earlier" disabled={shift <= 0} onClick={() => setShift(shift - 1)} className="grid h-6 w-6 place-items-center rounded-full bg-white/10 hover:bg-white/25 disabled:opacity-30"><ChevronLeft className="h-4 w-4" /></button>
+                        <button type="button" aria-label="Later" disabled={shift >= 8} onClick={() => setShift(shift + 1)} className="grid h-6 w-6 place-items-center rounded-full bg-white/10 hover:bg-white/25 disabled:opacity-30" data-testid="button-guide-later"><ChevronRight className="h-4 w-4" /></button>
+                      </span>
+                    </div>
+                    <div className="hidden grow md:grid" style={{ gridTemplateColumns: `repeat(${SLOTS}, minmax(0, 1fr))` }}>
+                      {Array.from({ length: SLOTS }, (_, slot) => <span key={slot} className="num border-l border-white/20 pl-2 text-white/75">{hour(from + slot * SLOT)}</span>)}
+                    </div>
+                  </div>
+                )}
+                <ul className="space-y-1">
+                  {listed.map((target, index) => {
+                    const item = target.item;
+                    const on = current?.kind === "live" && current.item.id === item.id;
+                    const outcome = outcomes[key(target)];
+                    const what = onNow(guide[item.id], now);
+                    const cells = (guide[item.id] ?? []).filter((p) => p.end > from && p.start < from + span);
+                    return (
+                      <li key={item.id} className="group flex h-14 items-stretch gap-1">
+                        <button type="button" onClick={() => void watch(target, listed)} disabled={waiting} data-testid={`button-play-live-${item.id}`}
+                          className={cn("flex w-full shrink-0 items-center gap-2 rounded-md px-2 text-left md:w-[19rem]", on ? "bg-white text-[#001a57]" : "bg-white/10 hover:bg-white/20")}>
+                          <span className={cn("num w-8 shrink-0 text-right text-sm", on ? "text-[#001a57]/70" : "text-white/55")}>{String(index + 1).padStart(3, "0")}</span>
+                          <Picture src={item.image} name={item.name} contain className="h-9 w-14 shrink-0 rounded" />
+                          <span className="min-w-0 grow">
+                            <span className="block truncate text-sm font-semibold">{item.name}</span>
+                            <span className={cn("block truncate text-[11px] md:hidden", on ? "text-[#001a57]/70" : "text-white/55")}>{what[0]?.title}</span>
+                            <span className="hidden md:block"><Verdict outcome={outcome} dot /></span>
+                          </span>
+                          {on && <Play className="h-3.5 w-3.5 shrink-0 fill-current" />}
+                        </button>
+                        <div className="relative hidden min-w-0 grow md:block">
+                          {cells.length === 0 && <div className="absolute inset-0 flex items-center rounded-md bg-white/5 px-3 text-xs text-white/35">{guide[item.id] ? "No programme information" : ""}</div>}
+                          {cells.map((p) => {
+                            const left = Math.max(0, (p.start - from) / span) * 100;
+                            const width = Math.min(100, ((Math.min(p.end, from + span) - from) / span) * 100) - left;
+                            const airing = p.start <= now && now < p.end;
+                            return (
+                              <button key={p.start} type="button" onClick={() => void watch(target, listed)} disabled={waiting} title={`${p.title} · ${hour(p.start)}–${hour(p.end)}${p.description ? `\n${p.description}` : ""}`}
+                                style={{ left: `${left}%`, width: `calc(${width}% - 4px)` }} data-testid={airing ? "epg-row" : undefined}
+                                className={cn("absolute inset-y-0 overflow-hidden rounded-md px-3 text-left transition-colors", on && airing ? "bg-white text-[#001a57]" : airing ? "bg-white/25 hover:bg-white/35" : "bg-white/10 hover:bg-white/20")}>
+                                <span className="block truncate text-sm font-medium">{p.title}</span>
+                                <span className={cn("num block truncate text-[11px]", on && airing ? "text-[#001a57]/65" : "text-white/50")}>{hour(p.start)}–{hour(p.end)}</span>
+                              </button>
+                            );
+                          })}
+                          {now > from && now < from + span && <span className="pointer-events-none absolute inset-y-0 z-[1] w-0.5 bg-[#ff0d55]" style={{ left: `${((now - from) / span) * 100}%` }} />}
+                        </div>
+                        <button type="button" onClick={() => void test(target)} disabled={busy || outcome === "running"} title="Test without playing"
+                          className={cn(ghost, "shrink-0 self-center lg:w-0 lg:overflow-hidden lg:border-0 lg:px-0 lg:opacity-0 lg:focus:w-auto lg:focus:border lg:focus:px-3 lg:focus:opacity-100 lg:group-hover:w-auto lg:group-hover:border lg:group-hover:px-3 lg:group-hover:opacity-100")} data-testid={`button-test-live-${item.id}`}>Test</button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ) : home ? (
+              <div data-testid="vod-home">
+                {lead && (
+                  <div className="relative flex min-h-[300px] items-end overflow-hidden rounded-xl bg-black" data-testid="hero">
+                    <Picture src={lead.about?.backdrop || lead.item.image} name={lead.item.name} className={cn("absolute inset-0 h-full w-full", !lead.about?.backdrop && "scale-110 opacity-60 blur-2xl")} />
+                    <div className="absolute inset-0 bg-gradient-to-r from-black via-black/60 to-transparent" />
+                    <div className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-[#141414] to-transparent" />
+                    <div className="relative flex max-w-2xl items-end gap-5 p-6">
+                      {!lead.about?.backdrop && <Picture src={lead.item.image} name={lead.item.name} className="hidden aspect-[2/3] w-32 shrink-0 rounded-md shadow-2xl sm:block" />}
                       <div className="min-w-0">
-                        <h3 className="text-xl font-semibold">{show.info.name}</h3>
-                        <p className="mt-1 flex flex-wrap items-center gap-x-3 text-sm text-white/65">
-                          {show.info.year && <span>{show.info.year}</span>}{show.info.genre && <span>{show.info.genre}</span>}
-                          {show.info.rating && Number(show.info.rating) > 0 && <span className="inline-flex items-center gap-1"><Star className="h-3.5 w-3.5 fill-[#ffb800] text-[#ffb800]" />{show.info.rating}</span>}
-                          <span>{show.info.seasons.length} {show.info.seasons.length === 1 ? "season" : "seasons"}</span>
+                        <h3 className="text-3xl font-bold leading-tight tracking-tight drop-shadow-lg md:text-4xl">{lead.item.name}</h3>
+                        <p className="mt-2 flex flex-wrap items-center gap-x-3 text-sm text-white/75">
+                          {lead.about?.rating && Number(lead.about.rating) > 0 && <span className="inline-flex items-center gap-1 font-semibold text-[#46d369]"><Star className="h-3.5 w-3.5 fill-current" />{lead.about.rating}</span>}
+                          {lead.about?.year && <span>{lead.about.year}</span>}{lead.about?.genre && <span>{lead.about.genre}</span>}
                         </p>
-                        {show.info.plot && <p className="mt-2 line-clamp-3 max-w-3xl text-sm text-white/75">{show.info.plot}</p>}
+                        {lead.about?.plot && <p className="mt-2 line-clamp-3 text-sm text-white/85 drop-shadow">{lead.about.plot}</p>}
+                        <div className="mt-4 flex flex-wrap gap-2">
+                          <button type="button" disabled={waiting} onClick={() => (kind === "movie" ? void watch({ kind, item: lead.item }) : void open(kind as Vod, lead.item))} className="inline-flex items-center gap-2 rounded-md bg-white px-5 py-2 text-sm font-bold text-black hover:bg-white/85" data-testid="button-hero-play"><Play className="h-4 w-4 fill-current" /> Play</button>
+                          <button type="button" onClick={() => void open(kind as Vod, lead.item)} className="inline-flex items-center gap-2 rounded-md bg-white/25 px-5 py-2 text-sm font-semibold text-white hover:bg-white/35" data-testid="button-hero-info"><Info className="h-4 w-4" /> More info</button>
+                        </div>
                       </div>
                     </div>
-                    <div className="mt-4 flex flex-wrap gap-2" role="tablist" aria-label="Seasons">
-                      {show.info.seasons.map((s) => (
-                        <button key={s.season} type="button" role="tab" aria-selected={s.season === show.season} onClick={() => setShow({ ...show, season: s.season })} data-testid={`tab-season-${s.season}`}
-                          className={cn("rounded-full px-4 py-1.5 text-sm font-medium", s.season === show.season ? "bg-white text-[#001a57] shadow-lg" : "bg-white/10 text-white/85 hover:bg-white/20")}>
-                          Season {s.season} <span className={s.season === show.season ? "text-[#001a57]/55" : "text-white/45"}>· {s.episodes.length}</span>
-                        </button>
-                      ))}
-                    </div>
-                    <ul className="mt-3 space-y-1">
-                      {shown.map((target) => {
-                        const episode = target.episode!;
-                        const on = current?.episode?.id === episode.id;
-                        const outcome = outcomes[key(target)];
-                        return (
-                          <li key={episode.id} className={cn("group flex items-center gap-1 rounded-xl", on ? "bg-white/20" : "hover:bg-white/10")}>
-                            <button type="button" disabled={waiting} onClick={() => void watch(target)} className="flex min-w-0 grow items-center gap-3 p-2 text-left" data-testid={`button-play-episode-${episode.id}`}>
-                              <Picture src={episode.image} name={`E ${episode.episode}`} className="aspect-video w-28 shrink-0 rounded-md" />
-                              <span className="min-w-0 grow">
-                                <span className="block truncate text-[15px] font-medium">{episode.episode}. {plainTitle(episode)}</span>
-                                {episode.plot && <span className="line-clamp-2 text-xs text-white/60">{episode.plot}</span>}
-                                <Verdict outcome={outcome} />
-                              </span>
-                              {on && <Play className="h-4 w-4 shrink-0 fill-white" />}
-                            </button>
-                            <button type="button" onClick={() => void test(target)} disabled={busy || outcome === "running"} title="Test without playing" className={cn(ghost, "mr-2 shrink-0 lg:opacity-0 lg:focus:opacity-100 lg:group-hover:opacity-100")}>Test</button>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </>
+                  </div>
+                )}
+                {board?.rows.map((shelf) => (
+                  <Shelf key={shelf.name} shelf={shelf} onAll={shelf.name ? () => browse(kind, shelf.name) : undefined}>
+                    {shelf.items.map((item) => (
+                      <Poster key={item.id} item={item} className="w-[136px] shrink-0" on={current?.kind === kind && current.item.id === item.id && !current.episode} outcome={outcomes[key({ kind, item })]} disabled={waiting}
+                        onOpen={() => void open(kind as Vod, item)} onTest={() => void test({ kind, item })} testId={`button-play-${kind}-${item.id}`} />
+                    ))}
+                  </Shelf>
+                ))}
+                {board?.loading && <p className="flex items-center gap-2 py-6 text-sm text-white/60"><Loader2 className="h-4 w-4 animate-spin" /> Loading titles…</p>}
+                {board && !board.loading && board.rows.length < board.total && (
+                  <button type="button" className={cn(ghost, "my-6")} onClick={() => void fetchShelves(kind as Vod)} data-testid="button-more-shelves">Show more categories ({(board.total - board.rows.length).toLocaleString()} left)</button>
                 )}
               </div>
-            ) : kind === "live" ? (
-              <ul>
-                {items.map((item, index) => {
-                  const target = { kind, item };
-                  const on = current?.kind === "live" && current.item.id === item.id;
-                  const outcome = outcomes[key(target)];
-                  const what = onNow(guide[item.id], now);
-                  return (
-                    <li key={item.id} className={cn("group flex items-center gap-1 rounded-xl", on ? "bg-white/20" : "hover:bg-white/10")}>
-                      <button type="button" onClick={() => void watch(target)} disabled={waiting} className="flex min-w-0 grow items-center gap-3 px-2 py-2 text-left" data-testid={`button-play-live-${item.id}`}>
-                        <span className="num w-9 shrink-0 text-right text-sm text-white/55">{index + 1}</span>
-                        <Picture src={item.image} name={item.name} contain className="h-10 w-16 shrink-0 rounded-md" />
-                        <span className="w-[32%] min-w-0 shrink-0">
-                          <span className="block truncate text-[15px] font-medium">{item.name}</span>
-                          {item.category && !category && <span className="block truncate text-[11px] uppercase tracking-wide text-white/45">{item.category}</span>}
-                        </span>
-                        <span className="hidden min-w-0 grow md:block" data-testid={what[0] ? "epg-row" : undefined}>
-                          {what[0] ? (
-                            <>
-                              <span className="flex items-baseline gap-2"><span className="truncate text-sm text-white/90">{what[0].title}</span><span className="num shrink-0 text-[11px] text-white/45">{hour(what[0].start)}–{hour(what[0].end)}</span></span>
-                              <Progress programme={what[0]} now={now} className="mt-1 max-w-[220px]" />
-                              {what[1] && <span className="mt-0.5 block truncate text-[11px] text-white/45">Next · {hour(what[1].start)} {what[1].title}</span>}
-                            </>
-                          ) : null}
-                        </span>
-                        {on && <Play className="h-4 w-4 shrink-0 fill-white" />}
-                        <span className="hidden max-w-[24%] shrink-0 truncate sm:block"><Verdict outcome={outcome} /></span>
-                      </button>
-                      <button type="button" onClick={() => void test(target)} disabled={busy || outcome === "running"} title="Test without playing"
-                        className={cn(ghost, "mr-2 shrink-0 lg:opacity-0 lg:focus:opacity-100 lg:group-hover:opacity-100")} data-testid={`button-test-live-${item.id}`}>Test</button>
-                    </li>
-                  );
-                })}
-              </ul>
             ) : (
-              <ul className="grid grid-cols-[repeat(auto-fill,minmax(128px,1fr))] gap-x-3 gap-y-4" data-testid="poster-wall">
-                {items.map((item) => {
-                  const target = { kind, item };
-                  const on = current?.kind === kind && current.item.id === item.id;
-                  const outcome = outcomes[key(target)];
-                  return (
-                    <li key={item.id} className="group relative">
-                      <button type="button" disabled={waiting} onClick={() => (kind === "series" ? void openShow(item) : void watch(target))} className="block w-full text-left" data-testid={`button-play-${kind}-${item.id}`}>
-                        <span className={cn("relative block overflow-hidden rounded-xl ring-2 transition-transform group-hover:scale-[1.03]", on ? "ring-white" : "ring-transparent group-hover:ring-white/70")}>
-                          <Picture src={item.image} name={item.name} className="aspect-[2/3] w-full" />
-                          <span className="absolute inset-0 grid place-items-center bg-black/35 opacity-0 transition-opacity group-hover:opacity-100"><span className="grid h-11 w-11 place-items-center rounded-full bg-white text-[#001a57]"><Play className="h-5 w-5 fill-current" /></span></span>
-                          {outcome && <span className="absolute left-1.5 top-1.5"><Verdict outcome={outcome} dot /></span>}
-                        </span>
-                        <span className="mt-1.5 line-clamp-2 text-[13px] font-medium leading-tight text-white/90">{item.name}</span>
-                      </button>
-                      <button type="button" onClick={() => void test(target)} disabled={busy || outcome === "running"} title="Test without playing"
-                        className="absolute right-1.5 top-1.5 grid h-7 w-7 place-items-center rounded-full bg-black/65 text-white opacity-0 hover:bg-black focus:opacity-100 group-hover:opacity-100" data-testid={`button-test-${kind}-${item.id}`}><FlaskConical className="h-3.5 w-3.5" /></button>
-                    </li>
-                  );
-                })}
+              <ul className="grid grid-cols-[repeat(auto-fill,minmax(128px,1fr))] gap-x-3 gap-y-4 px-1 pt-2" data-testid="poster-wall">
+                {listed.map((target) => (
+                  <Poster key={target.item.id} item={target.item} on={current?.kind === kind && current.item.id === target.item.id && !current.episode} outcome={outcomes[key(target)]} disabled={waiting}
+                    onOpen={() => void open(kind as Vod, target.item)} onTest={() => void test(target)} testId={`button-play-${kind}-${target.item.id}`} />
+                ))}
               </ul>
             )}
-            {!show && !random && items.length > 0 && items.length < matched && (
+            {!home && !random && items.length > 0 && items.length < matched && (
               <button type="button" className={cn(ghost, "my-4")} disabled={busy} onClick={() => void fetchItems(kind, category, asked, true)} data-testid="button-more">
                 {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null} Show {Math.min(PAGE, matched - items.length)} more
               </button>
             )}
           </div>
+
+          {detail && (
+            <div className="absolute inset-0 z-30 overflow-y-auto bg-black/70 p-4 backdrop-blur-sm md:p-8" onClick={(e) => { if (e.target === e.currentTarget) setDetail(null); }} data-testid="title-page">
+              <div className="relative mx-auto max-w-4xl overflow-hidden rounded-xl bg-[#181818] shadow-2xl">
+                <button type="button" aria-label="Close" onClick={() => setDetail(null)} className="absolute right-3 top-3 z-10 grid h-9 w-9 place-items-center rounded-full bg-black/70 text-white hover:bg-black" data-testid="button-close-title"><X className="h-5 w-5" /></button>
+                <div className="relative flex min-h-[240px] items-end bg-black">
+                  <Picture src={detail.info?.backdrop || detail.info?.image || detail.item.image} name={detail.item.name} className={cn("absolute inset-0 h-full w-full", !detail.info?.backdrop && "scale-110 opacity-50 blur-2xl")} />
+                  <div className="absolute inset-0 bg-gradient-to-t from-[#181818] via-[#181818]/40 to-transparent" />
+                  <div className="relative flex items-end gap-5 p-6">
+                    <Picture src={detail.info?.image || detail.item.image} name={detail.item.name} className="hidden aspect-[2/3] w-28 shrink-0 rounded-md shadow-2xl sm:block" />
+                    <div className="min-w-0">
+                      <h3 className="text-3xl font-bold leading-tight">{detail.info?.name || detail.item.name}</h3>
+                      {detail.kind === "movie" && (
+                        <div className="mt-3 flex flex-wrap items-center gap-2">
+                          <button type="button" disabled={waiting} onClick={() => void watch({ kind: "movie", item: detail.item })} className="inline-flex items-center gap-2 rounded-md bg-white px-5 py-2 text-sm font-bold text-black hover:bg-white/85" data-testid="button-title-play"><Play className="h-4 w-4 fill-current" /> Play</button>
+                          <button type="button" className={ghost} disabled={outcomes[key({ kind: "movie", item: detail.item })] === "running"} onClick={() => void test({ kind: "movie", item: detail.item })}><FlaskConical className="h-3.5 w-3.5" /> Test</button>
+                          <Verdict outcome={outcomes[key({ kind: "movie", item: detail.item })]} />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+                <div className="p-6 pt-3">
+                  {detail.problem && <p className="py-2 text-sm text-[#ff9a8f]" role="alert">{detail.problem}</p>}
+                  {!detail.info && !detail.problem && <p className="flex items-center gap-2 py-2 text-sm text-white/60"><Loader2 className="h-4 w-4 animate-spin" /> Opening {detail.item.name}…</p>}
+                  {detail.info && (
+                    <>
+                      <p className="flex flex-wrap items-center gap-x-3 text-sm text-white/70">
+                        {detail.info.rating && Number(detail.info.rating) > 0 && <span className="inline-flex items-center gap-1 font-semibold text-[#46d369]"><Star className="h-3.5 w-3.5 fill-current" />{detail.info.rating}</span>}
+                        {detail.info.year && <span>{detail.info.year}</span>}
+                        {detail.info.duration && detail.info.duration !== "00:00:00" && <span>{detail.info.duration}</span>}
+                        {detail.kind === "series" && <span>{seasons(detail.info).length} {seasons(detail.info).length === 1 ? "season" : "seasons"}</span>}
+                        {detail.info.genre && <span>{detail.info.genre}</span>}
+                      </p>
+                      {detail.info.plot && <p className="mt-3 max-w-3xl text-sm leading-relaxed text-white/85">{detail.info.plot}</p>}
+                      {(detail.info.cast || detail.info.director) && (
+                        <p className="mt-3 text-xs text-white/50">
+                          {detail.info.cast && <><span className="text-white/35">Cast: </span>{detail.info.cast}</>}
+                          {detail.info.cast && detail.info.director && " · "}
+                          {detail.info.director && <><span className="text-white/35">Director: </span>{detail.info.director}</>}
+                        </p>
+                      )}
+                      {detail.kind === "series" && seasons(detail.info).length === 0 && <p className="mt-4 text-sm text-white/60">The server lists no episodes for this show.</p>}
+                      {detail.kind === "series" && seasons(detail.info).length > 0 && (
+                        <>
+                          <div className="mt-5 flex flex-wrap items-center gap-2" role="tablist" aria-label="Seasons">
+                            {seasons(detail.info).map((s) => (
+                              <button key={s.season} type="button" role="tab" aria-selected={s.season === detail.season} onClick={() => setDetail({ ...detail, season: s.season })} data-testid={`tab-season-${s.season}`}
+                                className={cn("rounded-full px-4 py-1.5 text-sm font-medium", s.season === detail.season ? "bg-white text-black" : "bg-white/10 text-white/85 hover:bg-white/20")}>
+                                Season {s.season} <span className="opacity-55">· {s.episodes.length}</span>
+                              </button>
+                            ))}
+                            <button type="button" className={cn(ghost, "ml-auto")} disabled={busy} onClick={() => void testThese(episodes)}><FlaskConical className="h-3.5 w-3.5" /> Test this season</button>
+                          </div>
+                          <ul className="mt-3 divide-y divide-white/10">
+                            {episodes.map((target) => {
+                              const episode = target.episode!;
+                              const outcome = outcomes[key(target)];
+                              return (
+                                <li key={episode.id} className={cn("group flex items-center gap-1 rounded-lg", current?.episode?.id === episode.id ? "bg-white/15" : "hover:bg-white/10")}>
+                                  <button type="button" disabled={waiting} onClick={() => void watch(target, episodes)} className="flex min-w-0 grow items-center gap-4 p-3 text-left" data-testid={`button-play-episode-${episode.id}`}>
+                                    <span className="num w-6 shrink-0 text-center text-xl text-white/50">{episode.episode}</span>
+                                    <span className="relative shrink-0">
+                                      <Picture src={episode.image} name={`E ${episode.episode}`} className="aspect-video w-32 rounded-md" />
+                                      <span className="absolute inset-0 grid place-items-center opacity-0 transition-opacity group-hover:opacity-100"><span className="grid h-9 w-9 place-items-center rounded-full border border-white bg-black/60"><Play className="h-4 w-4 fill-white" /></span></span>
+                                    </span>
+                                    <span className="min-w-0 grow">
+                                      <span className="flex items-baseline justify-between gap-3"><span className="truncate text-[15px] font-semibold">{plainTitle(episode)}</span>{episode.duration && episode.duration !== "00:00:00" && <span className="num shrink-0 text-xs text-white/50">{episode.duration}</span>}</span>
+                                      {episode.plot && <span className="mt-0.5 line-clamp-2 text-xs text-white/60">{episode.plot}</span>}
+                                      <Verdict outcome={outcome} />
+                                    </span>
+                                  </button>
+                                  <button type="button" onClick={() => void test(target)} disabled={busy || outcome === "running"} title="Test without playing" className={cn(ghost, "mr-2 shrink-0 lg:opacity-0 lg:focus:opacity-100 lg:group-hover:opacity-100")}>Test</button>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </>
+                      )}
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

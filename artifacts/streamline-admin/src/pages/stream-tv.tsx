@@ -28,8 +28,8 @@ export default function StreamTvPage() {
       {open.isError || line ? (
         <div className="max-w-sm text-center">
           <p className="text-lg font-semibold">No line to show</p>
-          <p className="mt-2 text-sm text-white/70">{open.isError ? errorMessage(open.error) : "A single stream link has no guide."} Open a line in the stream tester and save it, and it will open here by itself.</p>
-          <Button className="mt-4" variant="secondary" onClick={back} data-testid="button-back-tester">Back to the stream tester</Button>
+          <p className="mt-2 text-sm text-white/70">{open.isError ? errorMessage(open.error) : "A single stream link has no guide."} Open a line in the stream player and save it, and it will open here by itself.</p>
+          <Button className="mt-4" variant="secondary" onClick={back} data-testid="button-back-tester">Back to the stream player</Button>
         </div>
       ) : <p className="flex items-center gap-2 text-sm text-white/80"><Loader2 className="h-5 w-5 animate-spin" /> Opening your saved line…</p>}
     </div>

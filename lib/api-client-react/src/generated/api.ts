@@ -94,7 +94,10 @@ import type {
   StreamTestSaved,
   StreamTestSeries,
   StreamTestSeriesInput,
+  StreamTestShelves,
+  StreamTestShelvesInput,
   StreamTestSource,
+  StreamTestTitle,
   SubscriptionAddInput,
   SubscriptionAddResult,
   SubscriptionDeleteInput,
@@ -4094,6 +4097,238 @@ export const useGetStreamTestSeries = <
 > => {
   return useMutation(
     getGetStreamTestSeriesMutationOptions(options),
+    queryClient,
+  );
+};
+
+export const getGetStreamTestMovieUrl = () => {
+  return `/api/admin/stream-test/movie`;
+};
+
+export const getStreamTestMovie = async (
+  streamTestSeriesInput: StreamTestSeriesInput,
+  options?: Parameters<typeof customFetch>[1],
+): Promise<StreamTestTitle> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<
+      string | readonly string[] | undefined
+    >(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return customFetch<StreamTestTitle>(getGetStreamTestMovieUrl(), {
+    ...options,
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...getHeaders(options?.headers),
+    },
+    body: JSON.stringify(streamTestSeriesInput),
+  });
+};
+
+export const getGetStreamTestMovieMutationKey = () =>
+  ["getStreamTestMovie"] as const;
+
+export const getGetStreamTestMovieMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof getStreamTestMovie>>,
+    TError,
+    GetStreamTestMovieMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof getStreamTestMovie>>,
+  TError,
+  GetStreamTestMovieMutationVariables,
+  TContext
+> => {
+  const mutationKey = getGetStreamTestMovieMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof getStreamTestMovie>>,
+    GetStreamTestMovieMutationVariables
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return getStreamTestMovie(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type GetStreamTestMovieMutationResult = NonNullable<
+  Awaited<ReturnType<typeof getStreamTestMovie>>
+>;
+export type GetStreamTestMovieMutationBody = BodyType<StreamTestSeriesInput>;
+export type GetStreamTestMovieMutationError = ErrorType<unknown>;
+export type GetStreamTestMovieMutationVariables = {
+  data: BodyType<StreamTestSeriesInput>;
+};
+
+export const useGetStreamTestMovie = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof getStreamTestMovie>>,
+      TError,
+      GetStreamTestMovieMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof getStreamTestMovie>>,
+  TError,
+  GetStreamTestMovieMutationVariables,
+  TContext
+> => {
+  return useMutation(
+    getGetStreamTestMovieMutationOptions(options),
+    queryClient,
+  );
+};
+
+export const getGetStreamTestShelvesUrl = () => {
+  return `/api/admin/stream-test/shelves`;
+};
+
+export const getStreamTestShelves = async (
+  streamTestShelvesInput: StreamTestShelvesInput,
+  options?: Parameters<typeof customFetch>[1],
+): Promise<StreamTestShelves> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit["headers"]>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(
+          h as Iterable<Iterable<string>>,
+          (entry) => Array.from(entry) as [string, string],
+        ),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<
+      string | readonly string[] | undefined
+    >(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+  return customFetch<StreamTestShelves>(getGetStreamTestShelvesUrl(), {
+    ...options,
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...getHeaders(options?.headers),
+    },
+    body: JSON.stringify(streamTestShelvesInput),
+  });
+};
+
+export const getGetStreamTestShelvesMutationKey = () =>
+  ["getStreamTestShelves"] as const;
+
+export const getGetStreamTestShelvesMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof getStreamTestShelves>>,
+    TError,
+    GetStreamTestShelvesMutationVariables,
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof getStreamTestShelves>>,
+  TError,
+  GetStreamTestShelvesMutationVariables,
+  TContext
+> => {
+  const mutationKey = getGetStreamTestShelvesMutationKey();
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof getStreamTestShelves>>,
+    GetStreamTestShelvesMutationVariables
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return getStreamTestShelves(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type GetStreamTestShelvesMutationResult = NonNullable<
+  Awaited<ReturnType<typeof getStreamTestShelves>>
+>;
+export type GetStreamTestShelvesMutationBody = BodyType<StreamTestShelvesInput>;
+export type GetStreamTestShelvesMutationError = ErrorType<unknown>;
+export type GetStreamTestShelvesMutationVariables = {
+  data: BodyType<StreamTestShelvesInput>;
+};
+
+export const useGetStreamTestShelves = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(
+  options?: {
+    mutation?: UseMutationOptions<
+      Awaited<ReturnType<typeof getStreamTestShelves>>,
+      TError,
+      GetStreamTestShelvesMutationVariables,
+      TContext
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+  queryClient?: QueryClient,
+): UseMutationResult<
+  Awaited<ReturnType<typeof getStreamTestShelves>>,
+  TError,
+  GetStreamTestShelvesMutationVariables,
+  TContext
+> => {
+  return useMutation(
+    getGetStreamTestShelvesMutationOptions(options),
     queryClient,
   );
 };
