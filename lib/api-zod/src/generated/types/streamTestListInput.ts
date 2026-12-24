@@ -6,6 +6,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { StreamTestListInputKind } from "./streamTestListInputKind";
+import type { StreamTestListInputShow } from "./streamTestListInputShow";
 
 export interface StreamTestListInput {
   /**
@@ -31,6 +32,8 @@ export interface StreamTestListInput {
   category?: string;
   /** Pick at random instead of the first in order */
   shuffle?: boolean;
+  /** Films and shows only: the best rated first, the newest first, only those not watched, or only those being watched */
+  show?: StreamTestListInputShow;
   /**
    * @minimum 1
    * @maximum 100

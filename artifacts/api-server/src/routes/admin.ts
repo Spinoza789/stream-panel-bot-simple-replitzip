@@ -76,9 +76,10 @@ router.get("/stream-test/watch/:ticket", async (req, res) => {
     if (!found.ok || typeof data.url !== "string") {
       res.status(404).json({ error: typeof data.error === "string" ? data.error : "This player link has expired. Press Play again." }); return;
     }
-    // ?convert=live|film|sound: the browser cannot decode this one, so it is converted on the way through.
+    // ?convert=live|film|sound|dub: the browser cannot decode this one, so it is converted on the way through.
     const convert = req.query.convert;
-    if (convert === "live" || convert === "film" || convert === "sound") await relayConverted(data.url, convert, res);
+    const from = typeof req.query.from === "string" && /^\d{1,5}$/.test(req.query.from) ? Number(req.query.from) : 0;
+    if (convert === "live" || convert === "film" || convert === "sound" || convert === "dub") await relayConverted(data.url, convert, res, undefined, from);
     else {
       // ?paced=<seconds>: a recording this long, sent at the speed it plays and not all at once.
       const paced = typeof req.query.paced === "string" && /^\d{1,6}$/.test(req.query.paced) ? Number(req.query.paced) : 0;

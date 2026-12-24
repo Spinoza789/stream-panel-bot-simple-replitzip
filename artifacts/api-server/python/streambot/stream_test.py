@@ -175,6 +175,16 @@ def _rating(value):
     except (TypeError, ValueError): return 0.0
 
 
+def _liked(value):
+    """A rating as a measure of popularity. The server gives no count of votes, but an average of many votes comes
+    with three decimals ("8.123") and one of a handful comes round ("10", "8.5"), so the round ones are marked down,
+    and a perfect ten, which no widely watched title keeps, further still."""
+    text = str(value or '').strip()
+    decimals = len(text.partition('.')[2].rstrip('0'))
+    rating = _rating(value)
+    return max(0.0, rating - (3 - min(3, decimals)) - (3 if rating >= 10 else 0))
+
+
 def _stem(name):
     """A title without its year, number or part: "Short Circuit 2 (1988)" and "Short Circuit" share one."""
     plain = re.sub(r'\s*[(\-–]\s*(?:19|20)\d{2}\)?\s*$', '', str(name).casefold())
@@ -207,9 +217,14 @@ class _Listed:
         item = self.items.get(number)
         return item[:2] if item else None
 
-    def pick(self, find, category, limit, shuffle, offset=0):
+    def pick(self, find, category, limit, shuffle, offset=0, only=None, without=(), order=None):
+        """The entries asked for. `only` names the ones wanted, in their order; `without` leaves some out; `order` ranks the rest, highest first."""
         hits = [(number, name, group, image) for number, (name, _, group, image) in self.items.items()
-                if (category is None or group == category) and (not find or find in name.casefold())]
+                if (category is None or group == category) and (not find or find in name.casefold()) and number not in without and (only is None or number in only)]
+        if only is not None: hits.sort(key=lambda hit: only.index(hit[0]))
+        elif order: hits.sort(key=lambda hit: order(hit[0]), reverse=True)  # the server's own order settles ties
+        if order and only is None:  # the same title is often listed twice, once per quality: ranked lists show it once
+            seen = set(); hits = [hit for hit in hits if hit[1].casefold() not in seen and not seen.add(hit[1].casefold())]
         return len(hits), random.sample(hits, min(limit, len(hits))) if shuffle else hits[offset:offset + limit]
 
 
@@ -411,6 +426,11 @@ class StreamTester:
         except ValueError: kept = {}
         if not isinstance(kept, dict): kept = {}
         now = time.time()
+        for shelf in ('favourites', 'history'):  # entries saved before the player remembered where a title was left
+            for e in kept.get(shelf, []) if isinstance(kept.get(shelf), list) else []:
+                if isinstance(e, dict):
+                    e.setdefault('position', 0); e.setdefault('length', 0); e.setdefault('episode', '')
+                    if not isinstance(e.get('positions'), dict): e['positions'] = {}
         return dict(favourites=[e for e in kept.get('favourites', []) if isinstance(e, dict)], history=[e for e in kept.get('history', []) if isinstance(e, dict)],
                     reminders=[e for e in kept.get('reminders', []) if isinstance(e, dict) and _number(e.get('end')) > now])
 
@@ -423,7 +443,7 @@ class StreamTester:
         self.service.accounts.admin(actor)
         if not isinstance(data, dict): raise CheckoutError('Invalid request.')
         action = data.get('action')
-        if action not in ('favourite', 'unfavourite', 'watched', 'forget', 'clear', 'remind', 'unremind'): raise CheckoutError('Invalid request.')
+        if action not in ('favourite', 'unfavourite', 'watched', 'forget', 'clear', 'remind', 'unremind', 'progress'): raise CheckoutError('Invalid request.')
         with self._lock:
             kept = self._library()
             if action == 'clear':
@@ -443,15 +463,30 @@ class StreamTester:
                 if kind not in ('live', 'movie', 'series') or not number: raise CheckoutError('Invalid request.')
                 shelf = 'favourites' if action in ('favourite', 'unfavourite') else 'history'
                 old = next((e for e in kept[shelf] if e.get('kind') == kind and e.get('id') == number), None)
+                if action == 'progress':  # how far into a film or episode the viewer has got, so it can be picked up there
+                    position, length, episode = data.get('position'), data.get('length', 0), _text(data.get('episode'), 40)
+                    if type(position) is not int or type(length) is not int or not 0 <= position <= 86400 or not 0 <= length <= 86400 or kind == 'live': raise CheckoutError('Invalid request.')
+                    if not old: return kept  # forgotten while it played
+                    if length and position >= max(length - 90, length * 0.95): position = 0  # the credits: next time it starts afresh
+                    old.update(position=position, length=length, episode=episode)
+                    if kind == 'series' and episode:
+                        places = {key: value for key, value in old['positions'].items() if key != episode and type(value) is int}
+                        if position: places[episode] = position
+                        old['positions'] = dict(list(places.items())[-WATCHED_EPISODES:])
+                    self.service.store.metadata(LIBRARY_KEY, json.dumps(kept, separators=(',', ':')))
+                    return kept
                 kept[shelf] = [e for e in kept[shelf] if e is not old]
                 if action in ('favourite', 'watched'):
                     name = _cut(data.get('name'), 200)
                     if not name: raise CheckoutError('Invalid request.')
-                    entry = dict(kind=kind, id=number, name=name, image=_picture(data.get('image')), category=_cut(data.get('category'), 120), at=int(time.time()), episodes=[])
+                    entry = dict(kind=kind, id=number, name=name, image=_picture(data.get('image')), category=_cut(data.get('category'), 120), at=int(time.time()), episodes=[],
+                                 position=0, length=0, episode='', positions={})
+                    if action == 'watched' and old: entry.update({key: old[key] for key in ('position', 'length', 'episode', 'positions')})
                     if action == 'watched' and kind == 'series':
                         episodes = [e for e in (old or {}).get('episodes', []) if isinstance(e, str)]
                         episode = _text(data.get('episode'), 40)
                         if episode and episode not in episodes: episodes.append(episode)
+                        if episode: entry['episode'] = episode  # the one to carry on with
                         entry['episodes'] = episodes[-WATCHED_EPISODES:]
                     kept[shelf] = ([entry] + kept[shelf])[:LIBRARY]
             self.service.store.metadata(LIBRARY_KEY, json.dumps(kept, separators=(',', ':')))
@@ -624,10 +659,10 @@ class StreamTester:
             if kind == 'live':
                 if str(row.get('tv_archive')) == '1' and _number(row.get('tv_archive_duration')) > 0: more[number] = min(60, _number(row.get('tv_archive_duration')))
             elif kind == 'movie':
-                more[number] = _rating(row.get('rating'))
+                more[number] = (_rating(row.get('rating')), _number(row.get('added')), _liked(row.get('rating')))
             else:
                 more[number] = (_tags(row.get('genre')), _people(row.get('cast')), str(row.get('director') or '').strip().casefold()[:80],
-                                _year(row.get('releaseDate'), row.get('release_date'), row.get('name')), _rating(row.get('rating')))
+                                _year(row.get('releaseDate'), row.get('release_date'), row.get('name')), _rating(row.get('rating')), _number(row.get('last_modified')), _liked(row.get('rating')))
             extension = re.sub('[^a-z0-9]', '', str(row.get('container_extension') or '').lower())[:5]
             ref = ('series', number) if kind == 'series' else ('movie', number, extension or 'mp4') if kind == 'movie' else ('live', number)
             items[number] = (str(row.get('name') or number).strip()[:200], ref, groups.get(str(row.get('category_id') or ''), ''),
@@ -646,8 +681,20 @@ class StreamTester:
         category = _text(data.get('category'), 200) or None
         shuffle = data.get('shuffle', False)
         if type(shuffle) is not bool: raise CheckoutError('Invalid request.')
+        show = data.get('show') or ''
+        if show not in ('', 'popular', 'latest', 'unwatched', 'watching') or (show and kind == 'live'): raise CheckoutError('Invalid request.')
         entries = self._catalog(src, kind)
-        matched, shown = entries.pick(find, category, limit, shuffle, offset)
+        more = {}
+        if show and isinstance(entries, _Listed):  # a playlist file says nothing about ratings or dates, and is shown as it comes
+            facts = entries.more
+            if show == 'popular': more = dict(order=lambda number: (facts.get(number) or (0,) * 3)[2] if kind == 'movie' else (facts.get(number) or (0,) * 7)[6])
+            elif show == 'latest': more = dict(order=lambda number: (facts.get(number) or (0,) * 3)[1] if kind == 'movie' else (facts.get(number) or (0,) * 7)[5])
+            else:
+                seen = [e for e in self._library()['history'] if e.get('kind') == kind]
+                if show == 'unwatched': more = dict(without={e.get('id') for e in seen})
+                # Being watched: a film left part-way, or a show that has been started; the one watched last comes first.
+                else: more = dict(only=[e.get('id') for e in seen if kind == 'series' or e.get('position')])
+        matched, shown = entries.pick(find, category, limit, shuffle, offset, **more)
         return dict(total=len(entries), matched=matched,
                     categories=[dict(name=name, count=count) for name, count in entries.categories],
                     items=[dict(id=entry[0], name=entry[1], category=entry[2], image=entry[3] if len(entry) > 3 else '') for entry in shown])
@@ -837,7 +884,7 @@ class StreamTester:
             for each, entry in others:
                 if _world(entry[2]) != _world(item[2]): continue
                 theirs = entries.more.get(each)
-                score = (_alike(mine, theirs) if mine and theirs else 0) + (2 if related(entry[0]) else 0)
+                score = (_alike(mine[:5], theirs[:5]) if mine and theirs else 0) + (2 if related(entry[0]) else 0)
                 if score > 0: scored.append((score, each, entry))
         else:
             mine = self._film(src, item[1][1]) or (frozenset(), frozenset(), '', 0)
@@ -846,6 +893,7 @@ class StreamTester:
                 mine = mine[:3] + (year, 0)
                 wanted, world, plain = mine[0], _world(item[2]), not _other_script(name)
                 sizes = dict(entries.categories)
+                rated = lambda each: (entries.more.get(each) or (0, 0))[0]
                 shelves = {shelf: (_world(shelf), _shelf(shelf)) for shelf in sizes}
                 likely = []
                 for each, entry in others:
@@ -856,7 +904,7 @@ class StreamTester:
                     if not world and not their_tags & wanted and not (not wanted and entry[2] == item[2]): continue
                     their_year = _year(entry[0])
                     # A smaller category says more about a film than a huge one; then films of about the same age, and well liked.
-                    likely.append(((1 if entry[2] == item[2] else 0) + math.log(max(2, len(entries)) / max(1, sizes.get(entry[2], 1))) - (min(30, abs(year - their_year)) / 10 if year and their_year else 1.5) + entries.more.get(each, 0) / 10, each, entry))
+                    likely.append(((1 if entry[2] == item[2] else 0) + math.log(max(2, len(entries)) / max(1, sizes.get(entry[2], 1))) - (min(30, abs(year - their_year)) / 10 if year and their_year else 1.5) + rated(each) / 10, each, entry))
                 likely = sorted(likely, key=lambda found: -found[0])[:ALIKE_LOOKED_AT]
                 pool = ThreadPoolExecutor(max_workers=ALIKE_AT_ONCE)
                 jobs = {pool.submit(self._film, src, entry[1][1]): (each, entry) for _, each, entry in likely}
@@ -865,7 +913,7 @@ class StreamTester:
                 for job in done:
                     each, entry = jobs[job]
                     theirs = job.result()
-                    score = (_alike(mine, theirs[:3] + (theirs[3] or _year(entry[0]), entries.more.get(each, 0))) if theirs else 0) + (2 if related(entry[0]) else 0)
+                    score = (_alike(mine, theirs[:3] + (theirs[3] or _year(entry[0]), rated(each))) if theirs else 0) + (2 if related(entry[0]) else 0)
                     if score > 0: scored.append((score, each, entry))
                 # A film the server says little about still gets company: its own shelves, about its own age.
                 scored += [(found[0] - 200, found[1], found[2]) for found in likely if found[0] < 99]
@@ -1015,7 +1063,7 @@ class StreamTester:
         to load from an https page, so the gateway fetches the stream and passes it on. The ticket
         names one address this tester has just opened successfully; nothing else can be relayed.
         """
-        result = self._tested(actor, data, quick=True)  # a viewer is waiting: the stream is opened, recognised and handed over
+        result = self._at_once(actor, data) or self._tested(actor, data, quick=True)  # a viewer is waiting: the stream is opened, recognised and handed over
         address = result.pop('address', '')
         ticket = ''
         if result['ok'] and address:
@@ -1026,6 +1074,20 @@ class StreamTester:
                 while len(self._tickets) >= TICKETS: del self._tickets[min(self._tickets, key=lambda key: self._tickets[key][0])]
                 self._tickets[ticket] = (now, address)
         return self._veil(self.source(data), dict(result, ticket=ticket, link=address if result['ok'] else ''))
+
+    def _at_once(self, actor, data):
+        """A live channel on a line, handed to the player without being opened here first.
+
+        Opening it here and then again for the player made every change of channel wait twice, and a channel
+        that is off the air held the viewer until the wait ran out. The player finds out for itself what the
+        channel carries and whether it is there at all.
+        """
+        if data.get('instant') is not True or data.get('kind') != 'live' or data.get('catchup') is not None: return None
+        self.service.accounts.admin(actor)
+        src = self.source(data)
+        name, urls, failed = self._addresses(src, 'live', data)
+        if failed or not urls or not urls[0].endswith('.ts'): return None  # a playlist file's own address is checked the usual way
+        return self._veil(src, dict(self._result(name, True, 'Plays', format='MPEG-TS'), address=urls[0]))
 
     def ticket(self, actor, ticket):
         self.service.accounts.admin(actor)

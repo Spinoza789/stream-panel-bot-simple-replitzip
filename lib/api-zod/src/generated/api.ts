@@ -869,6 +869,12 @@ export const ListStreamTestBody = zod.object({
     .boolean()
     .optional()
     .describe("Pick at random instead of the first in order"),
+  show: zod
+    .enum(["popular", "latest", "unwatched", "watching"])
+    .optional()
+    .describe(
+      "Films and shows only: the best rated first, the newest first, only those not watched, or only those being watched",
+    ),
   limit: zod.number().int().min(1).max(listStreamTestBodyLimitMax).optional(),
   offset: zod
     .number()
@@ -910,6 +916,9 @@ export const probeStreamTestBodyIdMax = 40;
 
 export const probeStreamTestBodyEpisodeMax = 40;
 
+export const probeStreamTestBodySkipMin = 0;
+export const probeStreamTestBodySkipMax = 1440;
+
 export const ProbeStreamTestBody = zod.object({
   link: zod
     .string()
@@ -937,6 +946,17 @@ export const ProbeStreamTestBody = zod.object({
     .describe(
       "Replay the programme that started at this Unix time on the channel named by id",
     ),
+  skip: zod
+    .number()
+    .int()
+    .min(probeStreamTestBodySkipMin)
+    .max(probeStreamTestBodySkipMax)
+    .optional()
+    .describe("Minutes into that programme to start from"),
+  instant: zod
+    .boolean()
+    .optional()
+    .describe("Hand a live channel to the player without opening it first"),
 });
 
 export const ProbeStreamTestResponse = zod.object({
@@ -970,6 +990,9 @@ export const playStreamTestBodyIdMax = 40;
 
 export const playStreamTestBodyEpisodeMax = 40;
 
+export const playStreamTestBodySkipMin = 0;
+export const playStreamTestBodySkipMax = 1440;
+
 export const PlayStreamTestBody = zod.object({
   link: zod
     .string()
@@ -997,6 +1020,17 @@ export const PlayStreamTestBody = zod.object({
     .describe(
       "Replay the programme that started at this Unix time on the channel named by id",
     ),
+  skip: zod
+    .number()
+    .int()
+    .min(playStreamTestBodySkipMin)
+    .max(playStreamTestBodySkipMax)
+    .optional()
+    .describe("Minutes into that programme to start from"),
+  instant: zod
+    .boolean()
+    .optional()
+    .describe("Hand a live channel to the player without opening it first"),
 });
 
 export const PlayStreamTestResponse = zod.object({
@@ -1363,6 +1397,12 @@ export const GetStreamLibraryResponse = zod.object({
   ),
   favourites: zod.array(
     zod.object({
+      position: zod.number().int().describe("Seconds into the film"),
+      length: zod.number().int().describe("How long that film or episode is"),
+      episode: zod.string().describe("The episode last watched"),
+      positions: zod
+        .record(zod.string(), zod.number().int())
+        .describe("Seconds into each unfinished episode"),
       kind: zod.enum(["live", "movie", "series"]),
       id: zod.string(),
       name: zod.string(),
@@ -1376,6 +1416,12 @@ export const GetStreamLibraryResponse = zod.object({
   ),
   history: zod.array(
     zod.object({
+      position: zod.number().int().describe("Seconds into the film"),
+      length: zod.number().int().describe("How long that film or episode is"),
+      episode: zod.string().describe("The episode last watched"),
+      positions: zod
+        .record(zod.string(), zod.number().int())
+        .describe("Seconds into each unfinished episode"),
       kind: zod.enum(["live", "movie", "series"]),
       id: zod.string(),
       name: zod.string(),
@@ -1388,6 +1434,12 @@ export const GetStreamLibraryResponse = zod.object({
     }),
   ),
 });
+
+export const changeStreamLibraryBodyPositionMin = 0;
+export const changeStreamLibraryBodyPositionMax = 86400;
+
+export const changeStreamLibraryBodyLengthMin = 0;
+export const changeStreamLibraryBodyLengthMax = 86400;
 
 export const changeStreamLibraryBodyTitleMax = 300;
 
@@ -1410,7 +1462,20 @@ export const ChangeStreamLibraryBody = zod.object({
     "clear",
     "remind",
     "unremind",
+    "progress",
   ]),
+  position: zod
+    .number()
+    .int()
+    .min(changeStreamLibraryBodyPositionMin)
+    .max(changeStreamLibraryBodyPositionMax)
+    .optional(),
+  length: zod
+    .number()
+    .int()
+    .min(changeStreamLibraryBodyLengthMin)
+    .max(changeStreamLibraryBodyLengthMax)
+    .optional(),
   title: zod
     .string()
     .max(changeStreamLibraryBodyTitleMax)
@@ -1440,6 +1505,12 @@ export const ChangeStreamLibraryResponse = zod.object({
   ),
   favourites: zod.array(
     zod.object({
+      position: zod.number().int().describe("Seconds into the film"),
+      length: zod.number().int().describe("How long that film or episode is"),
+      episode: zod.string().describe("The episode last watched"),
+      positions: zod
+        .record(zod.string(), zod.number().int())
+        .describe("Seconds into each unfinished episode"),
       kind: zod.enum(["live", "movie", "series"]),
       id: zod.string(),
       name: zod.string(),
@@ -1453,6 +1524,12 @@ export const ChangeStreamLibraryResponse = zod.object({
   ),
   history: zod.array(
     zod.object({
+      position: zod.number().int().describe("Seconds into the film"),
+      length: zod.number().int().describe("How long that film or episode is"),
+      episode: zod.string().describe("The episode last watched"),
+      positions: zod
+        .record(zod.string(), zod.number().int())
+        .describe("Seconds into each unfinished episode"),
       kind: zod.enum(["live", "movie", "series"]),
       id: zod.string(),
       name: zod.string(),

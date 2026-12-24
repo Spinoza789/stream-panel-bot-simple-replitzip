@@ -31,4 +31,12 @@ export interface StreamTestProbeInput {
   episode?: string;
   /** Replay the programme that started at this Unix time on the channel named by id */
   catchup?: number;
+  /**
+   * Minutes into that programme to start from
+   * @minimum 0
+   * @maximum 1440
+   */
+  skip?: number;
+  /** Hand a live channel to the player without opening it first */
+  instant?: boolean;
 }

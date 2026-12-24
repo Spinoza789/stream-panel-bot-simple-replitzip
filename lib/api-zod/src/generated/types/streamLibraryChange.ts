@@ -11,6 +11,16 @@ import type { StreamLibraryChangeKind } from "./streamLibraryChangeKind";
 export interface StreamLibraryChange {
   action: StreamLibraryChangeAction;
   /**
+   * @minimum 0
+   * @maximum 86400
+   */
+  position?: number;
+  /**
+   * @minimum 0
+   * @maximum 86400
+   */
+  length?: number;
+  /**
    * The programme to be reminded of
    * @maxLength 300
    */

@@ -6,8 +6,17 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { StreamLibraryEntryKind } from "./streamLibraryEntryKind";
+import type { StreamLibraryEntryPositions } from "./streamLibraryEntryPositions";
 
 export interface StreamLibraryEntry {
+  /** Seconds into the film */
+  position: number;
+  /** How long that film or episode is */
+  length: number;
+  /** The episode last watched */
+  episode: string;
+  /** Seconds into each unfinished episode */
+  positions: StreamLibraryEntryPositions;
   kind: StreamLibraryEntryKind;
   id: string;
   name: string;

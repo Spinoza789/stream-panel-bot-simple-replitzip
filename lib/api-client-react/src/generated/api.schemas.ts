@@ -1094,6 +1094,19 @@ export const StreamTestListInputKind = {
   series: "series",
 } as const;
 
+/**
+ * Films and shows only: the best rated first, the newest first, only those not watched, or only those being watched
+ */
+export type StreamTestListInputShow =
+  (typeof StreamTestListInputShow)[keyof typeof StreamTestListInputShow];
+
+export const StreamTestListInputShow = {
+  popular: "popular",
+  latest: "latest",
+  unwatched: "unwatched",
+  watching: "watching",
+} as const;
+
 export interface StreamTestListInput {
   /**
    * An M3U link or a single stream link
@@ -1118,6 +1131,8 @@ export interface StreamTestListInput {
   category?: string;
   /** Pick at random instead of the first in order */
   shuffle?: boolean;
+  /** Films and shows only: the best rated first, the newest first, only those not watched, or only those being watched */
+  show?: StreamTestListInputShow;
   /**
    * @minimum 1
    * @maximum 100
@@ -1165,6 +1180,14 @@ export interface StreamTestProbeInput {
   episode?: string;
   /** Replay the programme that started at this Unix time on the channel named by id */
   catchup?: number;
+  /**
+   * Minutes into that programme to start from
+   * @minimum 0
+   * @maximum 1440
+   */
+  skip?: number;
+  /** Hand a live channel to the player without opening it first */
+  instant?: boolean;
 }
 
 export type StreamTestSimilarInputKind =
@@ -1378,6 +1401,11 @@ export interface StreamTestCounts {
   series: number;
 }
 
+/**
+ * Seconds into each unfinished episode
+ */
+export type StreamLibraryEntryPositions = { [key: string]: number };
+
 export type StreamLibraryEntryKind =
   (typeof StreamLibraryEntryKind)[keyof typeof StreamLibraryEntryKind];
 
@@ -1388,6 +1416,14 @@ export const StreamLibraryEntryKind = {
 } as const;
 
 export interface StreamLibraryEntry {
+  /** Seconds into the film */
+  position: number;
+  /** How long that film or episode is */
+  length: number;
+  /** The episode last watched */
+  episode: string;
+  /** Seconds into each unfinished episode */
+  positions: StreamLibraryEntryPositions;
   kind: StreamLibraryEntryKind;
   id: string;
   name: string;
@@ -1430,6 +1466,7 @@ export const StreamLibraryChangeAction = {
   clear: "clear",
   remind: "remind",
   unremind: "unremind",
+  progress: "progress",
 } as const;
 
 export type StreamLibraryChangeKind =
@@ -1443,6 +1480,16 @@ export const StreamLibraryChangeKind = {
 
 export interface StreamLibraryChange {
   action: StreamLibraryChangeAction;
+  /**
+   * @minimum 0
+   * @maximum 86400
+   */
+  position?: number;
+  /**
+   * @minimum 0
+   * @maximum 86400
+   */
+  length?: number;
   /**
    * The programme to be reminded of
    * @maxLength 300

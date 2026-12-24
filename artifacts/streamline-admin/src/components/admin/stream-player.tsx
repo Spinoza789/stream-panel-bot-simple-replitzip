@@ -3,7 +3,10 @@ import type { StreamTestPlay } from "@workspace/api-client-react";
 import { AlertTriangle, Loader2, Maximize, Minimize, MonitorPlay, Pause, PictureInPicture2, Play, RotateCcw, RotateCw, SkipBack, SkipForward, Volume1, Volume2, VolumeX } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-export type NowPlaying = StreamTestPlay & { live: boolean; paced?: number }; // paced: a recording this many seconds long, sent at the speed it plays
+// paced: a recording this many seconds long, sent at the speed it plays. runtime: how long a film or episode is, when the server says.
+// startAt: where the viewer left off, in seconds.
+export type NowPlaying = StreamTestPlay & { live: boolean; paced?: number; runtime?: number; startAt?: number };
+type Mode = "" | "live" | "film" | "sound" | "dub";
 
 // mpegts.js (Apache-2.0) turns a live MPEG-TS stream into something a browser's <video> can play.
 // It is only needed while the player is open, so it is loaded on demand from this site's own files.
@@ -12,7 +15,7 @@ type TsLibrary = {
   isSupported(): boolean;
   getFeatureList(): { mseLivePlayback: boolean };
   createPlayer(source: { type: string; isLive: boolean; url: string }, config?: Record<string, unknown>): TsPlayer;
-  Events: { ERROR: string };
+  Events: { ERROR: string; MEDIA_INFO: string };
 };
 let library: Promise<TsLibrary> | null = null;
 function loadTsLibrary(): Promise<TsLibrary> {
@@ -34,12 +37,14 @@ const hardSound = (playing: StreamTestPlay) => ["E-AC-3", "AC-3", "DTS"].find((n
 
 /**
  * What the server has to convert for a browser to play this: HEVC pictures become H.264 ("live", or "film" for a
- * file); a live channel whose only problem is its sound keeps its picture and has the sound re-encoded ("sound").
+ * file); a stream whose only problem is its sound keeps its picture and has the sound re-encoded ("sound" for a
+ * live channel, "dub" for a film or episode).
  */
-export function conversion(playing: StreamTestPlay & { live?: boolean }): "" | "live" | "film" | "sound" {
+export function conversion(playing: StreamTestPlay & { live?: boolean; paced?: number }): Mode {
   if (playing.tracks.includes("HEVC video") && !browserPlays("HEVC")) return playing.live ? "live" : "film";
   const sound = hardSound(playing);
-  return playing.live && sound && !browserPlays(sound) ? "sound" : "";
+  if (!sound || browserPlays(sound)) return "";
+  return playing.live ? "sound" : playing.paced ? "" : "dub";
 }
 
 // What this browser says it can decode. A stream it can play is always played as it is: conversion costs
@@ -67,14 +72,9 @@ async function converterTrouble() {
 }
 
 export function browserTrouble(playing: StreamTestPlay & { live?: boolean }) {
-  const sound = hardSound(playing);
-  const notes: string[] = [];
+  // Only what changes the picture is worth a line: sound converted for the browser plays like any other.
   const mode = conversion(playing);
-  if (mode === "sound") return [`The sound is ${sound}, so it is being converted on the server for this browser. The picture is untouched.`];
-  if (mode) return [`The picture is HEVC, so it is being converted on the server for this browser: up to 720p${playing.live ? "" : ", and without seeking"}.`];
-  if (sound && !browserPlays(sound)) notes.push(`The sound is ${sound}, which most browsers cannot play, so it may be silent here.`);
-  if (["MKV", "AVI", "FLV"].includes(playing.format)) notes.push(`${playing.format} files are not made for browsers and may not start.`);
-  return notes;
+  return mode === "live" || mode === "film" ? ["The picture is HEVC, which this browser cannot show, so it is being converted on the server: up to 720p."] : [];
 }
 
 
@@ -104,19 +104,35 @@ const control = "grid h-9 w-9 shrink-0 place-items-center rounded-full text-whit
  * The screen of the stream tester: plays whatever it is handed, in place, with its own controls.
  * Keys while it has focus: space play/pause, ←/→ skip 10 seconds, ↑/↓ volume, M mute, F full screen, N/P next and previous.
  */
-export function StreamScreen({ playing, waiting, title, sub, onPrev, onNext, idle, className, overlay, onKey }: {
+export function StreamScreen({ playing, waiting, title, sub, onPrev, onNext, idle, className, overlay, onKey, onProblem, onProgress, bare }: {
   playing: NowPlaying | null; waiting?: boolean; title?: string; sub?: string; onPrev?: () => void; onNext?: () => void; idle?: ReactNode; className?: string;
   /** Drawn over the picture, inside the frame, so it is still there in full screen: `whole` is full screen, `bar` is whether the controls are showing. */
   overlay?: (state: { whole: boolean; bar: boolean }) => ReactNode;
   /** Keys the page wants first, such as changing channel; true means the key was used. */
   onKey?: (key: string, whole: boolean) => boolean;
+  /** Told when the stream turns out not to play, so the page can mark it. */
+  onProblem?: (message: string) => void;
+  /** Told every so often how far into a film or episode the picture is, and how long it is, in seconds. */
+  onProgress?: (at: number, length: number) => void;
+  /** No title over the picture: the page draws its own. */
+  bare?: boolean;
 }) {
   // The effect waits for the video element itself, wherever the screen is mounted.
   const [el, setEl] = useState<HTMLVideoElement | null>(null);
   const [problem, setProblem] = useState("");
   const [started, setStarted] = useState(false);
   const ticket = playing?.ticket ?? "";
-  const [second, setSecond] = useState<{ ticket: string; mode: "" | "live" | "film" | "sound" } | null>(null);
+  const [second, setSecond] = useState<{ ticket: string; mode: Mode } | null>(null);
+  // A converted film or episode: how far in the server was asked to start. It begins where the viewer left off.
+  const [sought, setSought] = useState<{ ticket: string; from: number } | null>(null);
+  const from = sought?.ticket === ticket ? sought.from : Math.max(0, Math.floor(playing?.startAt ?? 0));
+  const setFrom = (to: number) => setSought({ ticket, from: to });
+  const [reach, setReach] = useState<number | null>(null); // the seek bar while it is being dragged
+  const told = useRef(onProblem); told.current = onProblem;
+  const mode: Mode = playing ? (second?.ticket === ticket ? second.mode : conversion(playing)) : "";
+  // A converted film cannot be wound: it is asked for again from the new place, and the clock carries on from there.
+  const rewound = Boolean(playing) && !playing!.live && !playing!.paced && (mode === "film" || mode === "dub");
+  useEffect(() => { setReach(null); }, [ticket]);
 
   useEffect(() => {
     setProblem(""); setStarted(false);
@@ -127,18 +143,19 @@ export function StreamScreen({ playing, waiting, title, sub, onPrev, onNext, idl
     const first = conversion(playing);
     const convert = again ? second.mode : first;
     const whole = playing.live ? "live" as const : "film" as const;
-    const address = new URL(`/api/admin/stream-test/watch/${ticket}${convert ? `?convert=${convert}` : playing.paced ? `?paced=${Math.round(playing.paced)}` : ""}`, window.location.href).href;
+    const address = new URL(`/api/admin/stream-test/watch/${ticket}${convert ? `?convert=${convert}${from ? `&from=${Math.floor(from)}` : ""}` : playing.paced ? `?paced=${Math.round(playing.paced)}` : ""}`, window.location.href).href;
     let closed = false;
     let ts: TsPlayer | null = null;
+    let arrived = false; // the stream has been read far enough to know what it carries
     const fail = (message: string, decoding = false, server = false) => {
       if (closed) return;
       if (!again && (decoding || server)) {
         if (convert === whole) { setSecond({ ticket, mode: "" }); return; }
         if (decoding) { setSecond({ ticket, mode: whole }); return; }
       }
-      const told = again && (first || convert) ? "This browser could not play the stream itself, and the server could not convert it for it." : message;
-      setProblem(told);
-      if (first || convert) void converterTrouble().then((why) => { if (why && !closed) setProblem(`${told} ${why}`); });
+      const said = again && (first || convert) ? "This browser could not play the stream itself, and the server could not convert it for it." : message;
+      setProblem(said); told.current?.(said);
+      if (first || convert) void converterTrouble().then((why) => { if (why && !closed) setProblem(`${said} ${why}`); });
       // Stop pulling a stream that cannot be shown, once the library has finished reporting the error.
       const broken = ts; ts = null;
       window.setTimeout(() => { try { broken?.destroy(); } catch { /* already torn down */ } }, 0);
@@ -148,13 +165,30 @@ export function StreamScreen({ playing, waiting, title, sub, onPrev, onNext, idl
     el.addEventListener("playing", onPlaying);
     // Nothing on screen after a while almost always means a format the browser cannot decode.
     const patience = window.setTimeout(() => { if (!closed && (el.readyState < 2 || (!el.paused && el.currentTime < 1))) fail("Nothing has started playing. This browser probably cannot decode this stream.", true); }, convert ? 40_000 : 15_000);
+    // A channel that sends nothing is off the air: said after a few seconds, without trying to convert what is not there.
+    const silence = window.setTimeout(() => { if (!closed && !convert && playing.live && !arrived) fail("No picture is coming from this channel."); }, 6000);
     if (convert || playing.format === "MPEG-TS") {
       loadTsLibrary().then((mpegts) => {
         if (closed) return;
         if (!mpegts.isSupported() || !mpegts.getFeatureList().mseLivePlayback) { fail("This browser cannot play live streams in the page."); return; }
-        ts = mpegts.createPlayer({ type: "mpegts", isLive: playing.live || Boolean(convert) || Boolean(playing.paced), url: address }, { enableWorker: false, lazyLoad: false, stashInitialSize: 128 * 1024 });
+        ts = mpegts.createPlayer({ type: "mpegts", isLive: playing.live || Boolean(convert) || Boolean(playing.paced), url: address }, {
+          enableWorker: false, lazyLoad: false, stashInitialSize: 128 * 1024,
+          // What has been watched is let go of as it goes; kept, an evening of television fills the browser's memory and playback starts to judder.
+          autoCleanupSourceBuffer: true, autoCleanupMaxBackwardDuration: 90, autoCleanupMinBackwardDuration: 45,
+        });
+        // The stream says what it carries as soon as it starts arriving. A channel is handed over without being opened
+        // first, so this is where one the browser cannot decode is sent for conversion: at once, not after a failure.
+        ts.on(mpegts.Events.MEDIA_INFO, (info) => {
+          arrived = true;
+          if (closed || again || convert) return;
+          const carried = info as { videoCodec?: string; audioCodec?: string };
+          const picture = /^(hvc1|hev1)/.test(carried.videoCodec ?? "") && !browserPlays("HEVC");
+          const sound = ({ "ac-3": "AC-3", "ec-3": "E-AC-3" } as Record<string, string>)[carried.audioCodec ?? ""];
+          if (picture) setSecond({ ticket, mode: whole });
+          else if (sound && !browserPlays(sound) && playing.live) setSecond({ ticket, mode: "sound" });
+        });
         ts.on(mpegts.Events.ERROR, (kind, detail) => fail(
-          kind === "NetworkError" ? (convert ? "The server could not convert this stream for this browser." : "The stream stopped arriving.")
+          kind === "NetworkError" ? (convert ? "The server could not convert this stream for this browser." : playing.live && !arrived ? "No picture is coming from this channel." : "The stream stopped arriving.")
             : `This browser could not play the stream${typeof detail === "string" ? ` (${detail})` : ""}.`, kind === "MediaError", kind === "NetworkError" && Boolean(convert)));
         ts.attachMediaElement(el);
         ts.load();
@@ -162,18 +196,21 @@ export function StreamScreen({ playing, waiting, title, sub, onPrev, onNext, idl
       }).catch(() => fail("The in-page player could not be loaded."));
     } else {
       el.addEventListener("error", onError);
+      // Picked up where it was left: the browser is asked to move there once it knows the file.
+      const resume = playing.startAt && !playing.live ? () => { try { el.currentTime = playing.startAt!; } catch { /* not seekable */ } } : null;
+      if (resume) el.addEventListener("loadedmetadata", resume, { once: true });
       el.src = address;
       void el.play().catch(() => { /* autoplay refused, or the format failed and the error event says so */ });
     }
     return () => {
       closed = true;
-      window.clearTimeout(patience);
+      window.clearTimeout(patience); window.clearTimeout(silence);
       el.removeEventListener("playing", onPlaying);
       el.removeEventListener("error", onError);
       try { ts?.destroy(); } catch { /* already torn down */ }
       el.pause(); el.removeAttribute("src"); el.load(); // stops the relay pulling from the server
     };
-  }, [ticket, el, second]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ticket, el, second, from]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const frame = useRef<HTMLDivElement>(null);
   const hide = useRef(0);
@@ -186,7 +223,11 @@ export function StreamScreen({ playing, waiting, title, sub, onPrev, onNext, idl
   const [whole, setWhole] = useState(false);
   const [shown, setShown] = useState(true);
   const [stalled, setStalled] = useState(false);
-  const live = Boolean(playing?.live) || !Number.isFinite(length) || length <= 0;
+  const runtime = rewound && playing?.runtime && playing.runtime > 60 ? playing.runtime : 0;
+  const live = !runtime && (Boolean(playing?.live) || !Number.isFinite(length) || length <= 0);
+  const at = runtime ? from + time : time;            // where the picture is, in the film's own time
+  const span = runtime || length;
+  const wind = (to: number) => { if (!el) return; if (runtime) setFrom(Math.max(0, Math.min(runtime - 5, Math.floor(to)))); else el.currentTime = Math.max(0, Math.min(el.duration - 1, to)); };
 
   useEffect(() => {
     if (!el) return;
@@ -224,7 +265,18 @@ export function StreamScreen({ playing, waiting, title, sub, onPrev, onNext, idl
   useEffect(() => () => window.clearTimeout(hide.current), []);
 
   const toggle = () => { if (!el || !playing) return; if (el.paused) void el.play().catch(() => undefined); else el.pause(); };
-  const skip = (by: number) => { if (el && !live) el.currentTime = Math.max(0, Math.min(el.duration - 1, el.currentTime + by)); };
+  // How far in, reported for the library: every so often while it plays, and when it is paused or left.
+  const where = useRef({ at: 0, span: 0, on: false });
+  where.current = { at, span: Number.isFinite(span) ? span : 0, on: Boolean(playing) && !playing!.live && !playing!.paced && started && !problem };
+  const report = useRef(onProgress); report.current = onProgress;
+  useEffect(() => {
+    const tell = () => { const now = where.current; if (now.on && now.at > 5) report.current?.(Math.floor(now.at), Math.floor(now.span)); };
+    const timer = window.setInterval(() => { if (el && !el.paused) tell(); }, 20_000);
+    el?.addEventListener("pause", tell);
+    return () => { window.clearInterval(timer); el?.removeEventListener("pause", tell); tell(); };
+  }, [ticket, el]);
+
+  const skip = (by: number) => { if (el && !live) wind(at + (runtime ? by * 3 : by)); }; // a converted film starts again from the new place, so it moves in bigger steps
   const loud = (value: number) => {
     if (!el) return;
     const next = Math.max(0, Math.min(1, value));
@@ -273,7 +325,7 @@ export function StreamScreen({ playing, waiting, title, sub, onPrev, onNext, idl
       {overlay?.({ whole, bar })}
       {playing && (
         <>
-          <div className={cn("pointer-events-none absolute inset-x-0 top-0 bg-gradient-to-b from-black/75 to-transparent px-4 pb-8 pt-3 transition-opacity duration-300", bar && !(whole && overlay) ? "opacity-100" : "opacity-0")}>
+          <div className={cn("pointer-events-none absolute inset-x-0 top-0 bg-gradient-to-b from-black/75 to-transparent px-4 pb-8 pt-3 transition-opacity duration-300", bar && !bare && !(whole && overlay) ? "opacity-100" : "opacity-0")}>
             <div className="truncate text-sm font-semibold text-white">{title || playing.name}</div>
             {sub && <div className="truncate text-xs text-white/70">{sub}</div>}
           </div>
@@ -287,11 +339,12 @@ export function StreamScreen({ playing, waiting, title, sub, onPrev, onNext, idl
             {!live && (
               <div className="group/seek relative mx-1 mb-1 h-4">
                 <div className="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 overflow-hidden rounded-full bg-white/25 group-hover/seek:h-1.5">
-                  <div className="absolute inset-y-0 left-0 bg-white/30" style={{ width: `${Math.min(100, (loaded / length) * 100)}%` }} />
-                  <div className="absolute inset-y-0 left-0" style={{ width: `${Math.min(100, (time / length) * 100)}%`, background: SPECTRUM }} />
+                  <div className="absolute inset-y-0 left-0 bg-white/30" style={{ width: `${Math.min(100, (((runtime ? from : 0) + loaded) / span) * 100)}%` }} />
+                  <div className="absolute inset-y-0 left-0" style={{ width: `${Math.min(100, ((reach ?? at) / span) * 100)}%`, background: SPECTRUM }} />
                 </div>
-                <input type="range" min={0} max={Math.floor(length)} step={1} value={Math.floor(time)} aria-label="Seek" onChange={(e) => { if (el) el.currentTime = Number(e.target.value); }}
-                  className="absolute inset-0 h-full w-full cursor-pointer opacity-0" data-testid="player-seek" />
+                <input type="range" min={0} max={Math.floor(span)} step={1} value={Math.floor(reach ?? at)} aria-label="Seek" data-testid="player-seek" className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                  onChange={(e) => { const to = Number(e.target.value); if (runtime) setReach(to); else wind(to); }}
+                  onPointerUp={() => { if (reach !== null) { wind(reach); setReach(null); } }} onKeyUp={() => { if (reach !== null) { wind(reach); setReach(null); } }} onBlur={() => { if (reach !== null) { wind(reach); setReach(null); } }} />
               </div>
             )}
             <div className="flex items-center gap-0.5">
@@ -302,8 +355,8 @@ export function StreamScreen({ playing, waiting, title, sub, onPrev, onNext, idl
               {onNext && <button type="button" className={control} onClick={onNext} title="Next (N)" aria-label="Next" data-testid="player-next"><SkipForward className="h-4 w-4 fill-current" /></button>}
               {!live && (
                 <>
-                  <button type="button" className={control} onClick={() => skip(-10)} title="Back 10 seconds (←)" aria-label="Back 10 seconds"><RotateCcw className="h-4 w-4" /></button>
-                  <button type="button" className={control} onClick={() => skip(10)} title="Forward 10 seconds (→)" aria-label="Forward 10 seconds"><RotateCw className="h-4 w-4" /></button>
+                  <button type="button" className={control} onClick={() => skip(-10)} title={runtime ? "Back 30 seconds (←)" : "Back 10 seconds (←)"} aria-label="Back"><RotateCcw className="h-4 w-4" /></button>
+                  <button type="button" className={control} onClick={() => skip(10)} title={runtime ? "Forward 30 seconds (→)" : "Forward 10 seconds (→)"} aria-label="Forward"><RotateCw className="h-4 w-4" /></button>
                 </>
               )}
               <span className="group/volume flex items-center">
@@ -316,8 +369,8 @@ export function StreamScreen({ playing, waiting, title, sub, onPrev, onNext, idl
               {live
                 ? (playing.live
                   ? <span className="ml-2 flex items-center gap-1.5 rounded bg-[#e4002b] px-1.5 py-0.5 text-[11px] font-bold tracking-wide text-white"><span className="h-1.5 w-1.5 rounded-full bg-white" /> LIVE</span>
-                  : <span className="num ml-2 whitespace-nowrap text-xs text-white/85">{clock(time)}{(second?.ticket === ticket ? second.mode : conversion(playing)) ? " · converted" : ""}</span>)
-                : <span className="num ml-2 whitespace-nowrap text-xs text-white/85" data-testid="player-time">{clock(time)} / {clock(length)}</span>}
+                  : <span className="num ml-2 whitespace-nowrap text-xs text-white/85">{clock(time)}</span>)
+                : <span className="num ml-2 whitespace-nowrap text-xs text-white/85" data-testid="player-time">{clock(reach ?? at)} / {clock(span)}</span>}
               <span className="grow" />
               {"pictureInPictureEnabled" in document && <button type="button" className={control} onClick={small} title="Picture in picture" aria-label="Picture in picture"><PictureInPicture2 className="h-4 w-4" /></button>}
               <button type="button" className={control} onClick={fullScreen} title="Full screen (F)" aria-label="Full screen" data-testid="player-fullscreen">{whole ? <Minimize className="h-4 w-4" /> : <Maximize className="h-4 w-4" />}</button>

@@ -191,7 +191,7 @@ def run_server(service,config,resources):
     runtime.start()
     host=os.getenv('HOST','127.0.0.1');port=int(os.getenv('PORT','8090'))
     log.info('Checkout listening at http://%s:%s — %s mode',host,port,config['mode'])
-    try: serve(create_app(service,ready=runtime.ready),host=host,port=port,threads=8)
+    try: serve(create_app(service,ready=runtime.ready),host=host,port=port,threads=16)
     finally: runtime.close()
 
 

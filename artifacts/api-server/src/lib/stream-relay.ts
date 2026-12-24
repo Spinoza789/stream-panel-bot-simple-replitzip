@@ -90,7 +90,8 @@ export async function relayStream(start: string, req: Request, res: Response, al
       const value = upstream.headers.get(name);
       if (value) res.setHeader(name, value);
     }
-    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("Cache-Control", "no-store, no-transform");
+    res.setHeader("X-Accel-Buffering", "no"); // nothing in between should hold video back to send it in lumps
     const body = Readable.fromWeb(upstream.body as Parameters<typeof Readable.fromWeb>[0]);
     body.on("error", () => res.destroy());
     const size = Number(upstream.headers.get("content-length") || 0);
@@ -212,9 +213,11 @@ async function openUpstream(start: string, signal: AbortSignal, allowed: (hostna
 
 /**
  * Sends the stream as H.264 + AAC in MPEG-TS. "live" and "film" re-encode the picture (at most 720p), a film
- * paced at its own speed; "sound" keeps the picture as it is and only re-encodes sound the browser cannot play.
+ * paced at its own speed; "sound" keeps the picture as it is and only re-encodes sound the browser cannot play,
+ * and "dub" does the same for a film or episode. A film or episode can be started `from` so many seconds in.
  */
-export async function relayConverted(start: string, mode: "live" | "film" | "sound", res: Response, allowed: (hostname: string) => Promise<boolean> = publicHost) {
+export async function relayConverted(start: string, mode: "live" | "film" | "sound" | "dub", res: Response, allowed: (hostname: string) => Promise<boolean> = publicHost, from = 0) {
+  const file = mode === "film" || mode === "dub";
   converting?.stop();
   const abort = new AbortController();
   let ffmpeg: ChildProcess | null = null;
@@ -229,7 +232,7 @@ export async function relayConverted(start: string, mode: "live" | "film" | "sou
   // A channel's opening is looked at first, so sound that would stall the conversion is dropped or re-clocked.
   const opening: Buffer[] = [];
   let held = 0;
-  if (mode !== "film") {
+  if (!file) {
     await new Promise<void>((done) => {
       const take = (chunk: Buffer) => { opening.push(chunk); held += chunk.length; if (held >= OPENING) finish(); };
       const finish = () => { clearTimeout(timer); source.off("data", take); source.off("end", finish); source.off("error", finish); source.pause(); done(); };
@@ -242,9 +245,11 @@ export async function relayConverted(start: string, mode: "live" | "film" | "sou
   if (abort.signal.aborted) return;
   ffmpeg = spawn(FFMPEG, [
     "-hide_banner", "-loglevel", "error", "-nostdin", "-protocol_whitelist", "pipe,fd", "-fflags", "+genpts+discardcorrupt",
-    ...(mode === "film" ? ["-re"] : []), "-i", "pipe:0",
+    // A file is sent at the speed it plays. To start part-way in, everything before that point is read through at
+    // full speed and dropped: the file comes down a pipe, so there is no jumping ahead in it.
+    ...(file ? ["-readrate", "1", "-readrate_initial_burst", "8", ...(from > 0 ? ["-ss", String(from)] : [])] : []), "-i", "pipe:0",
     "-map", "0:v:0", ...(sound === "absent" ? ["-an"] : ["-map", "0:a:0?"]), "-sn", "-dn",
-    ...(mode === "sound" ? ["-c:v", "copy"] : [
+    ...(mode === "sound" || mode === "dub" ? ["-c:v", "copy"] : [
       // The lightest settings that still look right: a small server has to decode HEVC and encode this in real time.
       "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-crf", "26", "-maxrate", "3000k", "-bufsize", "6000k",
       "-vf", "scale=-2:'min(720,ih)'", "-pix_fmt", "yuv420p", "-g", "50"]),
@@ -271,7 +276,8 @@ export async function relayConverted(start: string, mode: "live" | "film" | "sou
     sent = true;
     res.status(200);
     res.setHeader("Content-Type", "video/mp2t");
-    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("Cache-Control", "no-store, no-transform");
+    res.setHeader("X-Accel-Buffering", "no");
     res.write(first);
     ffmpeg!.stdout!.pipe(res);
   });

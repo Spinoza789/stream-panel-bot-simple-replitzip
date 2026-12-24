@@ -213,6 +213,7 @@ class StreamTesterTests(unittest.TestCase):
         self.tester.library_change(ADMIN, dict(dune, action='watched'))
         kept = self.tester.library_change(ADMIN, dict(show, action='watched', episode='901'))
         self.assertEqual([(e['id'], e['episodes']) for e in kept['history']], [('31', ['900', '901']), ('21', [])])  # latest first, episodes kept
+        self.assertEqual(kept['history'][0]['episode'], '901')  # the one to carry on with
         self.assertEqual(self.tester.library(ADMIN), kept)
         self.assertEqual(self.tester.library_change(ADMIN, dict(dune, action='unfavourite'))['favourites'], [])
         self.assertEqual([e['id'] for e in self.tester.library_change(ADMIN, dict(kind='series', id='31', action='forget'))['history']], ['21'])
@@ -222,6 +223,67 @@ class StreamTesterTests(unittest.TestCase):
         with self.assertRaises(CheckoutError): self.tester.library_change(4242, dict(dune, action='favourite'))
         self.service.config['stream_server_url'] = ''
         with self.assertRaises(CheckoutError): self.tester.open(ADMIN, dict(username='alice', password='s3cret'))
+
+    def test_a_film_or_episode_is_picked_up_where_it_was_left(self):
+        dune = dict(kind='movie', id='21', name='Dune', category='Sci-Fi')
+        show = dict(kind='series', id='31', name='Dark', category='Drama')
+        self.assertEqual(self.tester.library_change(ADMIN, dict(dune, action='progress', position=600, length=7200))['history'], [])  # not something being watched
+        self.tester.library_change(ADMIN, dict(dune, action='watched'))
+        kept = self.tester.library_change(ADMIN, dict(dune, action='progress', position=600, length=7200))
+        self.assertEqual([(e['position'], e['length'], e['positions']) for e in kept['history']], [(600, 7200, {})])
+        self.tester.library_change(ADMIN, dict(show, action='watched', episode='900'))
+        self.tester.library_change(ADMIN, dict(show, action='progress', episode='900', position=300, length=3000))
+        self.tester.library_change(ADMIN, dict(show, action='watched', episode='901'))  # the next episode: the first one's place is kept
+        kept = self.tester.library_change(ADMIN, dict(show, action='progress', episode='901', position=45, length=3000))
+        self.assertEqual([(e['id'], e['episode'], e['position'], e['positions']) for e in kept['history']], [('31', '901', 45, {'900': 300, '901': 45}), ('21', '', 600, {})])  # and the order is what was watched last
+        kept = self.tester.library_change(ADMIN, dict(show, action='progress', episode='901', position=2950, length=3000))  # the credits: finished
+        self.assertEqual((kept['history'][0]['position'], kept['history'][0]['positions']), (0, {'900': 300}))
+        self.assertEqual(self.tester.library_change(ADMIN, dict(dune, action='watched'))['history'][0]['position'], 600)  # watching again does not lose the place
+        self.assertEqual([e['id'] for e in self.tester.library_change(ADMIN, dict(dune, action='forget'))['history']], ['31'])  # taken off Watch it again
+        for bad in (dict(dune, action='progress', position=-1), dict(dune, action='progress', position='x'), dict(dune, action='progress', position=5, length=10 ** 6), dict(dune, kind='live', action='progress', position=5)):
+            with self.assertRaises(CheckoutError): self.tester.library_change(ADMIN, bad)
+        # Entries saved before places were kept still read.
+        self.service.store.metadata(stream_test.LIBRARY_KEY, json.dumps(dict(history=[dict(kind='movie', id='21', name='Dune', image='', category='', at=1, episodes=[])])))
+        self.assertEqual({key: self.tester.library(ADMIN)['history'][0][key] for key in ('position', 'length', 'episode', 'positions')}, dict(position=0, length=0, episode='', positions={}))
+
+    def test_a_live_channel_is_handed_over_without_being_opened_first(self):
+        self.tester.list(ADMIN, dict(self.link, kind='live'))
+        asked = len(self.server.asked)
+        played = self.tester.play(ADMIN, dict(self.link, kind='live', id='12', instant=True))
+        self.assertEqual(len(self.server.asked), asked)  # nothing is fetched: the player opens it and finds out what it is
+        self.assertEqual((played['ok'], played['name'], played['format'], played['tracks']), (True, 'BBC One', 'MPEG-TS', ''))
+        self.assertEqual(self.tester.ticket(ADMIN, played['ticket'])['url'], BASE + '/live/alice/s3cret/12.ts')
+        self.assertFalse(self.tester.play(ADMIN, dict(self.link, kind='movie', id='21', instant=True))['ok'])  # a film is still looked at first: there is none at this address
+        with self.assertRaises(CheckoutError): self.tester.play(ADMIN, dict(self.link, kind='live', id='999', instant=True))
+        with self.assertRaises(CheckoutError): self.tester.play(4242, dict(self.link, kind='live', id='12', instant=True))
+
+    def test_films_and_shows_by_popularity_newest_and_what_has_been_watched(self):
+        api = BASE + '/player_api.php?' + LOGIN
+        film = lambda number, name, rating, added, category='7': dict(stream_id=number, name=name, container_extension='mp4', category_id=category, rating=rating, added=added)
+        self.put(api + '&action=get_vod_categories', [dict(category_id='7', category_name='SCI-FI'), dict(category_id='8', category_name='DRAMA')])
+        self.put(api + '&action=get_vod_streams', [film(1, 'Old Good', '8.123', '100'), film(2, 'New Poor', '3.456', '900'), film(3, 'Mid', '6.512', '500', '8'), film(4, 'Unrated', '', ''), film(5, 'Three Votes', '10', '10')])
+        self.put(api + '&action=get_series', [dict(series_id=31, name='The Bear', rating='8.111', last_modified='50'), dict(series_id=32, name='Dark', rating='8.912', last_modified='70'), dict(series_id=33, name='Lost', rating='7.345', last_modified='90')])
+        names = lambda **ask: [each['name'] for each in self.tester.list(ADMIN, dict(self.link, **ask))['items']]
+        self.assertEqual(names(kind='movie'), ['Old Good', 'New Poor', 'Mid', 'Unrated', 'Three Votes'])
+        self.assertEqual(names(kind='movie', show='popular'), ['Old Good', 'Mid', 'Three Votes', 'New Poor', 'Unrated'])  # a perfect score from a handful of votes does not lead
+        self.assertEqual(names(kind='movie', show='latest'), ['New Poor', 'Mid', 'Old Good', 'Three Votes', 'Unrated'])
+        self.assertEqual(names(kind='movie', show='latest', category='SCI-FI', limit=2), ['New Poor', 'Old Good'])  # within a genre, a page at a time
+        self.assertEqual(names(kind='movie', show='latest', category='SCI-FI', limit=2, offset=2), ['Three Votes', 'Unrated'])
+        self.assertEqual(names(kind='series', show='popular'), ['Dark', 'The Bear', 'Lost'])
+        self.assertEqual(names(kind='series', show='latest'), ['Lost', 'Dark', 'The Bear'])
+        self.assertEqual(names(kind='movie', show='watching'), [])
+        for number, name in (('1', 'Old Good'), ('3', 'Mid'), ('2', 'New Poor')): self.tester.library_change(ADMIN, dict(kind='movie', id=number, name=name, action='watched'))
+        self.tester.library_change(ADMIN, dict(kind='movie', id='1', action='progress', position=600, length=7200))
+        self.tester.library_change(ADMIN, dict(kind='movie', id='3', action='progress', position=900, length=7200))
+        self.tester.library_change(ADMIN, dict(kind='series', id='32', name='Dark', action='watched', episode='9'))
+        found = self.tester.list(ADMIN, dict(self.link, kind='movie', show='unwatched'))
+        self.assertEqual(([each['name'] for each in found['items']], found['matched'], found['total']), (['Unrated', 'Three Votes'], 2, 5))
+        self.assertEqual(names(kind='movie', show='watching'), ['Mid', 'Old Good'])  # left part-way, the latest first; one watched to the end is not among them
+        self.assertEqual(names(kind='movie', show='watching', category='DRAMA'), ['Mid'])
+        self.assertEqual(names(kind='series', show='watching'), ['Dark'])
+        self.assertEqual(names(kind='series', show='unwatched'), ['The Bear', 'Lost'])
+        for bad in (dict(kind='movie', show='oldest'), dict(kind='live', show='popular')):
+            with self.assertRaises(CheckoutError): self.tester.list(ADMIN, dict(self.link, **bad))
 
     def test_reminders_are_kept_until_the_programme_is_over(self):
         now = int(stream_test.time.time())
