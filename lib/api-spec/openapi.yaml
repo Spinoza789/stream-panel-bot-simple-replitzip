@@ -1636,7 +1636,7 @@ components:
       properties:
         orderId: { type: string }
         outcome: { type: string, enum: [confirmed, confirm] }
-        verdict: { type: string, enum: [short, match, over] }
+        verdict: { type: string, enum: [short, match, over, other, unverified] }
         received: { type: string, description: Amount received with its coin symbol }
         message: { type: string }
         receivedUnits: { type: string }

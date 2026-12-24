@@ -57,11 +57,48 @@ class PaymentConfirmTests(unittest.TestCase):
         oid, _ = self.credits()
         for failure in (PaymentRejected('No positive payment to the configured recipient'), PaymentPending(), ChainUnavailable()):
             self.service.verifier.verify.side_effect = failure
-            with self.assertRaisesRegex(CheckoutError, 'Nothing was changed'): self.confirm.confirm(ACTOR, oid, TX)
-        for bad in ('https://etherscan.io/tx/', 'short', None):
+            offer = self.confirm.confirm(ACTOR, oid, TX)  # shown, never applied on the first step
+            self.assertEqual((offer['outcome'], offer['verdict'], offer['receivedUnits']), ('confirm', 'unverified', 'unverified'))
+        for bad in ('', 'ab', None):
             with self.assertRaises(CheckoutError): self.confirm.confirm(ACTOR, oid, bad)
         with self.assertRaises(CheckoutError): self.confirm.confirm('nobody', oid, TX)
         self.assertEqual((self.store.get(oid)['status'], self.finance.member(42)['balance']), ('pending', 0))
+
+    def test_owner_may_confirm_without_a_chain_match_but_never_twice(self):
+        oid, _ = self.credits()
+        self.service.verifier.verify.side_effect = PaymentRejected('No positive payment to the configured recipient')
+        self.assertEqual(self.confirm.confirm(ACTOR, oid, TX, accept_units='unverified')['outcome'], 'confirmed')
+        self.assertEqual(self.finance.member(42)['balance'], 34)
+        other, _ = self.credits(43, 'second')
+        with self.assertRaisesRegex(CheckoutError, 'already paid'): self.confirm.confirm(ACTOR, other, TX, accept_units='unverified')
+
+    def only_eth(self, asset, txid, *window):
+        if asset['symbol'] != 'ETH': raise PaymentRejected('No positive payment to the configured recipient')
+        return dict(network='ethereum', txid=txid, amount_units=8 * 10 ** 16, block_time=int(time.time()), confirmations=40)
+
+    def test_wrong_coin_alerts_the_owner_once_and_can_be_confirmed(self):
+        oid, _ = self.credits()
+        self.service.verifier.verify.side_effect = self.only_eth
+        self.service.config['support_admin_id'] = 7
+        self.service.admin_bot = bot = Mock()
+        for _ in range(2):
+            self.store.submit_tx(oid, TX.lower())
+            self.service.verify_order(order_id=oid)
+        order = self.store.get(oid)
+        self.assertEqual((order['status'], order['txid']), ('pending', None))
+        self.assertIn('sent in ETH', order['message'])
+        bot.send.assert_called_once()
+        self.assertIn('0.08 ETH', bot.send.call_args[0][0])
+        bot.failed_txid.assert_not_called()
+        offer = self.confirm.confirm(ACTOR, oid, TX)
+        self.assertEqual((offer['verdict'], offer['received']), ('other', '0.08 ETH'))
+        self.assertEqual(self.confirm.confirm(ACTOR, oid, TX, accept_units=offer['receivedUnits'])['outcome'], 'confirmed')
+        # The same transaction on another order raises no alert.
+        other, _ = self.credits(43, 'second')
+        self.store.submit_tx(other, TX.lower())
+        self.service.verify_order(order_id=other)
+        bot.send.assert_called_once()
+        self.assertEqual(self.store.get(other)['status'], 'pending')
 
     def test_short_payment_needs_an_explicit_second_yes(self):
         oid, quoted = self.credits()

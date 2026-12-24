@@ -200,6 +200,15 @@ class CheckoutService:
         if order['status'] != 'pending': return self.public(order)
         found=self.extract_txid(txid,order['asset'].get('network'))
         if not found:
+            # A hash from another network may still be a real payment to one of the owner's wallets.
+            from . import wrong_coin
+            for network in self.TXID_SHAPES:
+                other=self.extract_txid(txid,network) if network!=order['asset'].get('network') else None
+                if not other:continue
+                self.store.submit_tx(order['id'],other)
+                if wrong_coin.flag(self,order,other,other_networks_only=True):return self.public(self.store.get(order['id']))
+                self.store.update_pending_verification(order['id'],other,message='',txid=None)
+                break
             # Keep what was sent so the owner can see the attempt; it is not a usable transaction ID.
             if isinstance(txid,str) and txid.strip():
                 self.remember_failed_txid(order['id'],txid.strip()[:120],'Not a transaction ID for '+str(order['asset'].get('network'))+' (as typed by the customer)')
@@ -265,6 +274,7 @@ class CheckoutService:
         if not order or order['status']!='pending' or not order['txid']: return
         asset = dict(order['asset'])
         asset['rpc_url'] = self.config['assets'][asset['id']].get('rpc_url','')
+        proof = None
         try:
             # The same customer's other unpaid orders for this coin from the last day: the payment may belong to one of them.
             siblings=[o for o in self.store.sibling_orders(order['id'],order['created_at']-86400) if o['asset'].get('id')==asset['id']]
@@ -273,6 +283,9 @@ class CheckoutService:
             self.health['Payments']=('Connected',int(time.time()))
             if proof['network'] != asset['network']: raise PaymentRejected('Wrong payment network.')
             used=self.store.payment_owner(proof['network'],proof['txid'])
+            if not used:
+                from .payment_confirm import PaymentConfirm
+                with self.store.connection() as db:used=PaymentConfirm(self).used(db,order['id'],proof['network'],proof['txid'])
             if used:
                 if used==order['id']:return
                 raise PaymentRejected('This transaction has already been used for order '+used[:8]+'. Each payment can only pay for one order.')
@@ -288,6 +301,9 @@ class CheckoutService:
             seen=(self.store.metadata(self.TXID_SEEN+order['id']) or '').rpartition('|')
             progress=getattr(exc,'confirmations',None)
             stuck=progress is None or (progress==0 and asset['network']!='bitcoin')  # an unconfirmed Bitcoin payment can take hours
+            if progress is None:
+                from . import wrong_coin
+                if wrong_coin.flag(self,order,order['txid'],other_networks_only=True):return
             if stuck and seen[0]==order['txid'] and seen[2].isdigit() and time.time()-int(seen[2])>self.NOT_FOUND_AFTER:
                 # Never seen on this chain: usually paid on a different network, or a mistyped hash. Free the order for the right TXID.
                 reason=('We could not find this transaction on '+self.NETWORK_LABELS.get(asset['network'],'this network')+
@@ -301,6 +317,8 @@ class CheckoutService:
                     note(self.store,order['id'],'seen','Transaction found on the blockchain; waiting for confirmations',order['txid'])
                 self.store.update_pending_verification(order['id'],order['txid'],message=self.pending_message(exc,asset))
         except PaymentRejected as exc:
+            from . import wrong_coin
+            if proof is None and wrong_coin.flag(self,order,order['txid']):return  # nothing arrived in the order's own coin
             self.remember_failed_txid(order['id'],order['txid'],str(exc))
             self.store.update_pending_verification(order['id'],order['txid'],message=str(exc),txid=None)
         except ChainUnavailable:
@@ -366,14 +384,14 @@ class CheckoutService:
 
     FAILED_TXIDS='txid_failed:'
 
-    def remember_failed_txid(self,order_id,txid,reason):
+    def remember_failed_txid(self,order_id,txid,reason,alert=True):
         """A rejected transaction ID is cleared from the order so the customer can submit another; keep it for the owner."""
         try:
             kept=[item for item in self.failed_txids(order_id) if item['txid'].lower()!=txid.lower()]
             kept.append(dict(txid=txid,reason=reason[:300],at=int(time.time())))
             self.store.metadata(self.FAILED_TXIDS+order_id,self.store.seal(kept[-10:]))
             admin_bot=getattr(self,'admin_bot',None)
-            if admin_bot is not None:admin_bot.failed_txid(order_id,txid,reason)
+            if alert and admin_bot is not None:admin_bot.failed_txid(order_id,txid,reason)
         except Exception as exc:  # a note for the dashboard must never stop payment checking
             log.warning('Could not record a rejected transaction ID (%s).',type(exc).__name__)
 

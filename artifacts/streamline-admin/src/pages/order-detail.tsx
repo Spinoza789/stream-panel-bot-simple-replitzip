@@ -458,7 +458,7 @@ function ConfirmPaymentDialog({ open, onOpenChange, order, onDone }: { open: boo
   const [short, setShort] = useState<PaymentConfirmResult | null>(null);
   const reset = confirm.reset;
   const clean = txid.trim();
-  const valid = clean.length >= 32 && clean.length <= 300;
+  const valid = clean.length >= 3 && clean.length <= 300;
 
   useEffect(() => { if (open) { setTxid(""); setShort(null); reset(); } }, [open, reset]);
 
@@ -490,7 +490,7 @@ function ConfirmPaymentDialog({ open, onOpenChange, order, onDone }: { open: boo
           <DialogDescription>{order.plan} · <span className="font-mono">{order.amount}</span> {order.symbol} on {order.network}</DialogDescription>
         </DialogHeader>
         <div className="space-y-3 text-sm">
-          <p className="text-muted-foreground">Paste the transaction ID (or explorer link) the customer paid with. It is checked on the blockchain: it must be a confirmed {order.symbol} payment to your wallet that has not paid for another order. You are shown the amount received before anything is confirmed.</p>
+          <p className="text-muted-foreground">Paste the transaction ID (or explorer link) the customer paid with. It is checked on the blockchain and you are shown what was found before anything is confirmed. You can still confirm a different coin or an unverified payment. A transaction that already paid for another order is refused.</p>
           <textarea value={txid} onChange={(e) => { setTxid(e.target.value); setShort(null); }} rows={2} spellCheck={false} placeholder="Transaction ID"
             aria-label="Transaction ID" disabled={confirm.isPending}
             className="w-full resize-none rounded-md border border-input bg-background px-3 py-2 font-mono text-xs break-all outline-none focus-visible:ring-2 focus-visible:ring-ring" data-testid="input-confirm-txid" />
@@ -502,7 +502,7 @@ function ConfirmPaymentDialog({ open, onOpenChange, order, onDone }: { open: boo
           )}
           {short && short.verdict !== "match" && (
             <div className="rounded-lg border border-[#e8b86b] bg-[#fff5e4] p-3 text-[#5e4200]" data-testid="text-payment-short">
-              <div className="mb-1 flex items-center gap-2 font-semibold"><AlertTriangle className="h-4 w-4" /> Received {short.received}: {short.verdict === "short" ? "less than the order asks" : "more than the order asks"}</div>
+              <div className="mb-1 flex items-center gap-2 font-semibold"><AlertTriangle className="h-4 w-4" /> {short.verdict === "unverified" ? "Not verified" : `Received ${short.received}: ${short.verdict === "short" ? "less than the order asks" : short.verdict === "over" ? "more than the order asks" : "different coin"}`}</div>
               <p>{short.message}</p>
             </div>
           )}
@@ -511,7 +511,7 @@ function ConfirmPaymentDialog({ open, onOpenChange, order, onDone }: { open: boo
         <DialogFooter className="gap-2">
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={confirm.isPending} data-testid="button-cancel-confirm-payment">Cancel</Button>
           <Button onClick={submit} disabled={!valid || confirm.isPending} data-testid="button-submit-confirm-payment">
-            {confirm.isPending ? "Checking the blockchain…" : short ? (short.verdict === "short" ? "Accept the smaller amount" : "Confirm payment") : <><FileSearch className="mr-1.5 h-4 w-4" /> Check payment</>}
+            {confirm.isPending ? "Checking the blockchain…" : short ? (short.verdict === "short" ? "Accept the smaller amount" : short.verdict === "unverified" ? "Confirm anyway" : "Confirm payment") : <><FileSearch className="mr-1.5 h-4 w-4" /> Check payment</>}
           </Button>
         </DialogFooter>
       </DialogContent>

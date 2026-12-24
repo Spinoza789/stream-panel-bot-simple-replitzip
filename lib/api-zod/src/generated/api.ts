@@ -660,7 +660,7 @@ export const ConfirmOrderPaymentBody = zod.object({
 export const ConfirmOrderPaymentResponse = zod.object({
   orderId: zod.string(),
   outcome: zod.enum(["confirmed", "confirm"]),
-  verdict: zod.enum(["short", "match", "over"]),
+  verdict: zod.enum(["short", "match", "over", "other", "unverified"]),
   received: zod.string().describe("Amount received with its coin symbol"),
   message: zod.string(),
   receivedUnits: zod.string(),

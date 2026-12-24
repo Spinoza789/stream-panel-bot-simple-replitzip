@@ -13,4 +13,6 @@ export const PaymentConfirmResultVerdict = {
   short: "short",
   match: "match",
   over: "over",
+  other: "other",
+  unverified: "unverified",
 } as const;
