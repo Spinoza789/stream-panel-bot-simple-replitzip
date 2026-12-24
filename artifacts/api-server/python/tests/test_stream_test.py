@@ -1,5 +1,6 @@
 """Owner's stream tester: reading a line's lists and checking that streams really play."""
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -277,17 +278,23 @@ class StreamTesterTests(unittest.TestCase):
         api = BASE + '/player_api.php?' + LOGIN
         film = lambda number, name, category, rating='6': dict(stream_id=number, name=name, container_extension='mp4', category_id=category, rating=rating)
         self.put(api + '&action=get_vod_categories', [dict(category_id='1', category_name='JUST RELEASED'), dict(category_id='2', category_name='ANIMATION'),
-                                                      dict(category_id='3', category_name='HORROR'), dict(category_id='4', category_name='FAMILY')])
+                                                      dict(category_id='3', category_name='HORROR'), dict(category_id='4', category_name='FAMILY'),
+                                                      dict(category_id='5', category_name='BOLLYWOOD'), dict(category_id='6', category_name='JUST RELEASED BOLLYWOOD')])
         self.put(api + '&action=get_vod_streams', [film(1, 'The Cat in the Hat (2026)', '1'), film(2, 'Scary Night (2026)', '1'), film(3, 'Toy Robots (2024)', '2'), film(4, 'Paint Dry - 1990', '2', '2'),
-                                                   film(5, 'Dog Days (2025)', '4'), film(6, 'Chainsaw (2025)', '3'), film(7, 'The Cat in the Hat - 2003', '4'), film(8, 'Toy Robots (2024)', '4')])
+                                                   film(5, 'Dog Days (2025)', '4'), film(6, 'Chainsaw (2025)', '3'), film(7, 'The Cat in the Hat - 2003', '4'), film(8, 'Toy Robots (2024)', '4'),
+                                                   film(9, 'Dil Family (2025)', '5'), film(10, 'Pyaar Comedy (2024)', '6'), film(11, 'Quiet One (2023)', '5'), film(12, 'Кот (2025)', '4')])
         about = {1: ('Animation, Family, Comedy', 'Bill Hader', 'A'), 3: ('Animation, Family, Comedy', 'Someone', 'B'), 4: ('Animation', '', ''), 5: ('Family, Comedy', 'Bill Hader', 'C'),
-                 7: ('Family, Comedy, Fantasy', 'Mike Myers', 'D'), 8: ('Animation, Family, Comedy', 'Someone', 'B')}
+                 7: ('Family, Comedy, Fantasy', 'Mike Myers', 'D'), 8: ('Animation, Family, Comedy', 'Someone', 'B'),
+                 9: ('Family, Comedy', '', ''), 10: ('Family, Comedy', '', ''), 11: ('', '', ''), 12: ('Animation, Family, Comedy', '', '')}
         for number, (genre, cast, director) in about.items():
             self.put(api + '&action=get_vod_info&vod_id=%d' % number, dict(info=dict(genre=genre, cast=cast, director=director)))
         found = self.tester.similar(ADMIN, dict(self.link, kind='movie', id='1'))['items']
         self.assertEqual([each['name'] for each in found], ['Toy Robots (2024)', 'The Cat in the Hat - 2003', 'Dog Days (2025)', 'Paint Dry - 1990'])  # the same kind of film, then the same story; never the horror shelved beside it
-        self.assertEqual(found[0], dict(id='3', name='Toy Robots (2024)', category='ANIMATION', image=''))  # listed twice, offered once
-        self.assertFalse([url for url in self.server.asked if 'vod_id=2' in url or 'vod_id=6' in url])
+        self.assertIn(found[0], [dict(id=number, name='Toy Robots (2024)', category=shelf, image='') for number, shelf in (('3', 'ANIMATION'), ('8', 'FAMILY'))])  # listed twice, offered once
+        self.assertFalse([url for url in self.server.asked if re.search('vod_id=(2|6|9|10|11|12)$', url)])  # nor films from elsewhere, or titled in another alphabet
+        # A Bollywood film is only likened to Bollywood films, whichever of their shelves they sit on; one with no details still comes after.
+        self.assertEqual([each['name'] for each in self.tester.similar(ADMIN, dict(self.link, kind='movie', id='9'))['items']], ['Pyaar Comedy (2024)', 'Quiet One (2023)'])
+        self.assertEqual([each['name'] for each in self.tester.similar(ADMIN, dict(self.link, kind='movie', id='11'))['items']], ['Dil Family (2025)', 'Pyaar Comedy (2024)'])
         asked = len(self.server.asked)
         self.assertEqual(self.tester.similar(ADMIN, dict(self.link, kind='movie', id='1'))['items'], found)
         self.assertEqual(len(self.server.asked), asked)  # remembered

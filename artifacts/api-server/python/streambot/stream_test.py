@@ -77,7 +77,13 @@ REMIND_AHEAD = 14 * 86400
 ARCHIVE_SECONDS = 300    # how long a channel's list of past programmes is kept
 ARCHIVE_ROWS = 500
 ALIKE = 12               # titles offered as "more like this"
-ALIKE_LOOKED_AT = 40     # films whose details are read to find them
+ALIKE_LOOKED_AT = 20     # films whose details are read to find them
+ALIKE_AT_ONCE = 8
+# Shelves named for where films come from. A film from one is only ever likened to others from the same place.
+WORLDS = (('bollywood', 'bollywood|hindi|indian'), ('punjabi', 'punjabi'), ('pakistani', 'pakistani|urdu'), ('bangla', 'bangla|bengali'),
+          ('south', 'south dubbed|south indian|tamil|telugu|malayalam|kannada'), ('arabic', 'arabic'), ('turkish', 'turkish'), ('korean', 'korean'),
+          ('japanese', 'japanese|anime'), ('chinese', 'chinese'), ('french', 'french'), ('german', 'german'), ('spanish', 'spanish|latino'),
+          ('italian', 'italian'), ('polish', 'polish'), ('portuguese', 'portuguese|brazilian'), ('russian', 'russian'), ('greek', 'greek'), ('dutch', 'dutch'))
 ALIKE_WAIT = 12
 
 
@@ -133,6 +139,23 @@ def _tags(value):
     """Genres as plain words, however the server punctuates them: "Sci-Fi & Fantasy" and "Science Fiction, Fantasy" agree."""
     parts = re.split('[,/|&]', str(value or '').casefold().replace('science fiction', 'scifi').replace('sci-fi', 'scifi'))
     return frozenset(filter(None, (re.sub('[^a-z]', '', part) for part in parts)))
+
+
+def _world(category):
+    name = str(category or '').casefold()
+    return next((world for world, words in WORLDS if re.search(r'\b(?:%s)\b' % words, name)), '')
+
+
+def _shelf(category):
+    """The genres a shelf's name stands for: "DOCUMENTARIES" is documentary, "MUSICAL" is what the details call music."""
+    tags = _tags(category)
+    tags |= {re.sub('ies$', 'y', tag) for tag in tags} | {re.sub('s$', '', tag) for tag in tags}
+    return tags | ({'music'} if 'musical' in tags else set()) | ({'kids'} if tags & {'family', 'animation'} else set())
+
+
+def _other_script(name):
+    """Whether a title is written in something other than the Latin alphabet."""
+    return any(letter.isalpha() and ord(letter) > 0x24F for letter in str(name))
 
 
 def _people(value):
@@ -805,31 +828,37 @@ class StreamTester:
             kept = self._likes.get(key)
             if kept and time.time() - kept[0] <= KEEP_SECONDS: return kept[1]
         name, stem = item[0], _stem(item[0])
-        related = lambda other: len(stem) >= 5 and len(_stem(other)) >= 5 and (_stem(other).startswith(stem) or stem.startswith(_stem(other)))
+        # Titles of one story begin alike; the quick look at the first letters spares working out forty thousand stems.
+        related = lambda other: len(stem) >= 5 and other[:5].casefold() == stem[:5] and len(_stem(other)) >= 5 and (_stem(other).startswith(stem) or stem.startswith(_stem(other)))
         others = [(each, entry) for each, entry in entries.items.items() if each != number and entry[0].casefold() != name.casefold()]
         scored = []
         if kind == 'series':
             mine = entries.more.get(number)
             for each, entry in others:
+                if _world(entry[2]) != _world(item[2]): continue
                 theirs = entries.more.get(each)
                 score = (_alike(mine, theirs) if mine and theirs else 0) + (2 if related(entry[0]) else 0)
                 if score > 0: scored.append((score, each, entry))
         else:
-            mine = self._film(src, item[1][1])
-            if mine:
+            mine = self._film(src, item[1][1]) or (frozenset(), frozenset(), '', 0)
+            if True:
                 year = mine[3] or _year(name)
                 mine = mine[:3] + (year, 0)
-                wanted = mine[0] | ({'kids'} if mine[0] & {'family', 'animation'} else set())
+                wanted, world, plain = mine[0], _world(item[2]), not _other_script(name)
                 sizes = dict(entries.categories)
+                shelves = {shelf: (_world(shelf), _shelf(shelf)) for shelf in sizes}
                 likely = []
                 for each, entry in others:
                     if related(entry[0]): likely.append((99, each, entry)); continue
-                    if not _tags(entry[2]) & wanted and not (not mine[0] and entry[2] == item[2]): continue
+                    their_world, their_tags = shelves.get(entry[2]) or ('', frozenset())
+                    if their_world != world or (plain and _other_script(entry[0])): continue
+                    # From elsewhere in the world, any film off its own shelves; otherwise the shelves named after this film's genres.
+                    if not world and not their_tags & wanted and not (not wanted and entry[2] == item[2]): continue
                     their_year = _year(entry[0])
                     # A smaller category says more about a film than a huge one; then films of about the same age, and well liked.
-                    likely.append((math.log(max(2, len(entries)) / max(1, sizes.get(entry[2], 1))) - (min(30, abs(year - their_year)) / 10 if year and their_year else 1.5) + entries.more.get(each, 0) / 10, each, entry))
+                    likely.append(((1 if entry[2] == item[2] else 0) + math.log(max(2, len(entries)) / max(1, sizes.get(entry[2], 1))) - (min(30, abs(year - their_year)) / 10 if year and their_year else 1.5) + entries.more.get(each, 0) / 10, each, entry))
                 likely = sorted(likely, key=lambda found: -found[0])[:ALIKE_LOOKED_AT]
-                pool = ThreadPoolExecutor(max_workers=4)
+                pool = ThreadPoolExecutor(max_workers=ALIKE_AT_ONCE)
                 jobs = {pool.submit(self._film, src, entry[1][1]): (each, entry) for _, each, entry in likely}
                 done, _ = wait(jobs, timeout=ALIKE_WAIT)
                 pool.shutdown(wait=False, cancel_futures=True)
@@ -838,6 +867,8 @@ class StreamTester:
                     theirs = job.result()
                     score = (_alike(mine, theirs[:3] + (theirs[3] or _year(entry[0]), entries.more.get(each, 0))) if theirs else 0) + (2 if related(entry[0]) else 0)
                     if score > 0: scored.append((score, each, entry))
+                # A film the server says little about still gets company: its own shelves, about its own age.
+                scored += [(found[0] - 200, found[1], found[2]) for found in likely if found[0] < 99]
         seen, items = set(), []
         for _, each, entry in sorted(scored, key=lambda found: -found[0]):
             if entry[0].casefold() in seen: continue  # the same title is often listed twice

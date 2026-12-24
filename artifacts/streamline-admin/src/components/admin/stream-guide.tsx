@@ -195,6 +195,7 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
   const [programme, setProgramme] = useState<{ item: StreamTestItem; on: StreamTestProgramme } | null>(null); // a programme looked at in the guide
   const [picking, setPicking] = useState(false);                         // full screen: choosing a group in the channel list
   const [bell, setBell] = useState(false);
+  const [folded, setFolded] = useState<Record<string, boolean>>({});      // the drawer: countries opened or closed by hand
   const [kind, setKind] = useState<Kind>("live");
   const [category, setCategory] = useState("");
   const [typed, setTyped] = useState("");
@@ -603,10 +604,18 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
   );
   const chip = (on: boolean) => cn("shrink-0 whitespace-nowrap rounded-full border px-4 py-1.5 text-sm font-semibold transition-colors",
     on ? "border-white bg-white text-[#001a57] shadow-lg" : "border-white/45 bg-[#0a2f8f] text-white hover:border-white hover:bg-[#1546c4]");
-  const group = (on: boolean) => cn("relative flex w-full items-center gap-2.5 rounded-lg py-2.5 pl-4 pr-3 text-left text-sm transition-colors", on ? "bg-white/15 font-semibold text-white" : "font-medium text-white/70 hover:bg-white/10 hover:text-white");
-  const mark = (on: boolean) => on && <span className="absolute inset-y-2 left-0 w-1 rounded-full" style={{ background: "linear-gradient(180deg,#ff9e00,#ff0d55,#9d00d9,#0072ff)" }} />;
-  const tally = (on: boolean) => cn("num shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold", on ? "bg-white text-[#001a57]" : "bg-white/10 text-white/55");
+  // The drawer: a chosen row is a solid white tab; the rest are quiet until pointed at.
+  const group = (on: boolean) => cn("group/row relative flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-[13px] transition-colors",
+    on ? cn("bg-white font-bold shadow-lg shadow-black/30", live ? "text-[#001a57]" : "text-black") : "font-medium text-white/75 hover:bg-white/10 hover:text-white");
+  const tally = (on: boolean) => cn("num shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums", on ? (live ? "bg-[#001a57]/10 text-[#001a57]" : "bg-black/10 text-black") : "bg-white/[0.07] text-white/50 group-hover/row:text-white/80");
+  const emblem = (on: boolean) => cn("grid h-8 w-8 shrink-0 place-items-center rounded-lg", on ? (live ? "bg-[#001a57]/10" : "bg-black/10") : "bg-white/10");
+  // Channel groups come named "UK | SPORTS": they are gathered under the country, which is then left off each row.
+  const named = (name: string) => { const cut = live ? /^([A-Z]{2,3}) \| (.+)$/.exec(name) : null; return cut ? { region: cut[1], label: cut[2] } : { region: "", label: name.replace(/ \| SERIES$/i, "") }; };
   const shown = known?.filter((c) => c.name.toLowerCase().includes(sift.trim().toLowerCase()));
+  const regions: { region: string; rows: StreamTestCategory[] }[] = [];
+  for (const c of shown ?? []) { const at = regions.find((r) => r.region === named(c.name).region); if (at) at.rows.push(c); else regions.push({ region: named(c.name).region, rows: [c] }); }
+  const sectioned = live && !sift.trim() && regions.length > 1;
+  const unfolded = (region: string, index: number) => (region in folded ? !folded[region] : index === 0 || (Boolean(category) && named(category).region === region));
   // The guide is asked for only where the list is being looked at: a long list of channels would otherwise keep the server busy.
   const scroller = useRef<HTMLDivElement>(null);
   const settle = useRef(0);
@@ -746,34 +755,63 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
         aria-label={live ? "Channel groups" : "Genres"} aria-hidden={!drawer} data-testid="groups-drawer">
         <div className={cn("flex h-full w-72 flex-col border-r border-white/10", live ? "bg-gradient-to-b from-[#00072a] to-[#001245]" : "bg-[#0c0c0c]")}>
           <div className="shrink-0 px-4 pb-3 pt-4">
-            <div className="flex items-baseline gap-2">
-              <span className="grow text-base font-bold tracking-tight text-white">{live ? "Channel groups" : "Genres"}</span>
-              <span className="num text-xs text-white/45">{known ? known.length.toLocaleString() : ""}</span>
+            <div className="flex items-center gap-2">
+              <span className="grow text-[15px] font-bold tracking-tight text-white">{live ? "Channel groups" : "Genres"}</span>
+              <span className="num rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-semibold text-white/60">{known ? known.length.toLocaleString() : ""}</span>
             </div>
+            <div className="mt-2 h-[2px] w-10 rounded-full" style={{ background: SPECTRUM }} />
             <div className="relative mt-3">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/45" />
               <input value={sift} onChange={(e) => setSift(e.target.value)} tabIndex={drawer ? 0 : -1} placeholder={live ? "Find a group" : "Find a genre"} aria-label={live ? "Find a group" : "Find a genre"} maxLength={60}
-                className="h-9 w-full rounded-full border border-white/15 bg-white/10 pl-9 pr-3 text-sm text-white outline-none placeholder:text-white/40 focus:border-white/70 focus:bg-white/15" />
+                className="h-9 w-full rounded-xl border border-white/10 bg-black/25 pl-9 pr-3 text-sm text-white outline-none placeholder:text-white/40 focus:border-white/60 focus:bg-black/40" />
             </div>
           </div>
-          <div className="min-h-0 grow space-y-0.5 overflow-y-auto px-2 pb-4 [scrollbar-color:rgba(255,255,255,.25)_transparent] [scrollbar-width:thin]">
+          <div className="min-h-0 grow overflow-y-auto px-3 pb-4 [scrollbar-color:rgba(255,255,255,.25)_transparent] [scrollbar-width:thin]">
             {!sift.trim() && (
-              <>
-                <button type="button" tabIndex={drawer ? 0 : -1} className={group(!category && !asked)} onClick={() => choose("")}>{mark(!category && !asked)}{live ? <Tv className="h-4 w-4 shrink-0" /> : <Home className="h-4 w-4 shrink-0" />}<span className="grow truncate">{section.all}</span></button>
+              <div className="space-y-1 rounded-2xl bg-white/[0.04] p-1.5">
+                <button type="button" tabIndex={drawer ? 0 : -1} className={group(!category && !asked)} onClick={() => choose("")}>
+                  <span className={emblem(!category && !asked)}>{live ? <Tv className="h-4 w-4" /> : <Home className="h-4 w-4" />}</span><span className="grow truncate">{section.all}</span>
+                  {total >= 0 && <span className={tally(!category && !asked)}>{total.toLocaleString()}</span>}
+                </button>
                 {live && lists.map((name) => (
                   <button key={name} type="button" tabIndex={drawer ? 0 : -1} className={group(category === name)} onClick={() => choose(name)}>
-                    {mark(category === name)}{name === FAVOURITES ? <Star className="h-4 w-4 shrink-0 fill-[#ffc400] text-[#ffc400]" /> : <History className="h-4 w-4 shrink-0" />}
+                    <span className={emblem(category === name)}>{name === FAVOURITES ? <Star className="h-4 w-4 fill-[#ffc400] text-[#ffc400]" /> : <History className="h-4 w-4" />}</span>
                     <span className="grow truncate">{name === FAVOURITES ? "Favourites" : name}</span><span className={tally(category === name)}>{name === FAVOURITES ? favouriteChannels : Math.min(60, recentChannels)}</span>
                   </button>
                 ))}
-                <div className="mx-2 !my-2 border-t border-white/10" />
-              </>
+              </div>
             )}
-            {shown?.map((c) => (
-              <button key={c.name} type="button" tabIndex={drawer ? 0 : -1} className={group(category === c.name)} onClick={() => choose(c.name)} title={c.name}>
-                {mark(category === c.name)}<span className="grow truncate">{c.name}</span><span className={tally(category === c.name)}>{c.count.toLocaleString()}</span>
-              </button>
-            ))}
+            {sectioned ? regions.map((area, index) => {
+              const open = unfolded(area.region, index);
+              const holds = named(category).region === area.region && Boolean(category) && !lists.includes(category);
+              return (
+                <section key={area.region || "other"} className="mt-2" data-testid="group-region">
+                  <button type="button" tabIndex={drawer ? 0 : -1} aria-expanded={open} onClick={() => setFolded((old) => ({ ...old, [area.region]: open }))}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-2 py-2 text-left hover:bg-white/[0.06]">
+                    <span className={cn("num grid h-7 min-w-9 place-items-center rounded-lg px-1.5 text-[11px] font-bold tracking-wide", holds ? "text-white" : "bg-white/10 text-white/80")} style={holds ? { background: SPECTRUM } : undefined}>{area.region || "···"}</span>
+                    <span className="grow text-[11px] font-semibold uppercase tracking-[0.12em] text-white/45">{area.rows.length} {area.rows.length === 1 ? "group" : "groups"}</span>
+                    <ChevronDown className={cn("h-4 w-4 text-white/40 transition-transform", !open && "-rotate-90")} />
+                  </button>
+                  {open && (
+                    <div className="ml-[1.4rem] space-y-0.5 border-l border-white/10 pl-2">
+                      {area.rows.map((c) => (
+                        <button key={c.name} type="button" tabIndex={drawer ? 0 : -1} className={group(category === c.name)} onClick={() => choose(c.name)} title={c.name}>
+                          <span className="grow truncate">{named(c.name).label}</span><span className={tally(category === c.name)}>{c.count.toLocaleString()}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              );
+            }) : (
+              <div className="mt-2 space-y-0.5">
+                {shown?.map((c) => (
+                  <button key={c.name} type="button" tabIndex={drawer ? 0 : -1} className={group(category === c.name)} onClick={() => choose(c.name)} title={c.name}>
+                    <span className="grow truncate">{live ? c.name : named(c.name).label}</span><span className={tally(category === c.name)}>{c.count.toLocaleString()}</span>
+                  </button>
+                ))}
+              </div>
+            )}
             {!known && <p className="flex items-center gap-2 px-3 py-2 text-sm text-white/55"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>}
             {shown?.length === 0 && <p className="px-3 py-2 text-sm text-white/55">Nothing by that name.</p>}
           </div>
