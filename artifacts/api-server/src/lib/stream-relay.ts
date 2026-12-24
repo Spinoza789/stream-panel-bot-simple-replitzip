@@ -193,6 +193,8 @@ export async function relayConverted(start: string, mode: "live" | "film" | "sou
   const upstream = await openUpstream(start, abort.signal, allowed);
   if (typeof upstream === "string") { session.stop(); res.status(502).json({ error: upstream }); return; }
   const source = Readable.fromWeb(upstream.body as Parameters<typeof Readable.fromWeb>[0]);
+  // Listened for from the start: closing the player aborts this stream at any moment, and an unheard error stops the server.
+  source.on("error", () => ffmpeg?.stdin?.destroy());
   // A channel's opening is looked at first, so sound that would stall the conversion is dropped or re-clocked.
   const opening: Buffer[] = [];
   let held = 0;
@@ -231,7 +233,6 @@ export async function relayConverted(start: string, mode: "live" | "film" | "sou
     if (!sent) lastTrouble = said.replace(/https?:\/\/\S+/g, "[address]").replace(/\s+/g, " ").trim().slice(-300) || "ffmpeg stopped without producing any video.";
     else lastTrouble = "";
     session.stop(); if (!sent && !res.headersSent) res.status(502).json({ error: "This stream could not be converted." }); else res.end(); });
-  source.on("error", () => ffmpeg?.stdin?.destroy());
   ffmpeg.stdin?.on("error", () => source.destroy()); // ffmpeg stopped reading
   for (const chunk of opening) ffmpeg.stdin!.write(chunk);
   if (source.readableEnded || source.destroyed) ffmpeg.stdin!.end(); else source.pipe(ffmpeg.stdin!);
