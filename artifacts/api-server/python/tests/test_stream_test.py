@@ -152,16 +152,33 @@ class StreamTesterTests(unittest.TestCase):
             with self.assertRaises(CheckoutError): self.tester.shelves(ADMIN, dict(self.link, **bad))
         # The guide: titles arrive base64-encoded; programmes that have finished are left out.
         now = int(time.time()); code = lambda text: base64.b64encode(text.encode()).decode()
-        self.put(api + '&action=get_short_epg&stream_id=11&limit=6', dict(epg_listings=[]))
-        self.put(api + '&action=get_short_epg&stream_id=11&limit=10', dict(epg_listings=[
+        listings = dict(epg_listings=[
             dict(title=code('Old show'), description='', start_timestamp=now - 7200, stop_timestamp=now - 3600),
             dict(title=code('Grand Prix Live'), description=code('The race.'), start_timestamp=str(now - 600), stop_timestamp=str(now + 3000)),
-            dict(title='Plain title', description='', start_timestamp=now + 3000, stop_timestamp=now + 6000)]))
+            dict(title='Plain title', description='', start_timestamp=now + 3000, stop_timestamp=now + 6000),
+            dict(title='Tomorrow night', description='', start_timestamp=now + 20 * 3600, stop_timestamp=now + 21 * 3600),
+            dict(title='Next week', description='', start_timestamp=now + 90 * 3600, stop_timestamp=now + 91 * 3600)])
+        self.put(api + '&action=get_simple_data_table&stream_id=11', listings)
         guide = self.tester.epg(ADMIN, dict(self.link, ids=['11']))['guides']
-        self.assertEqual([(g['id'], [p['title'] for p in g['programmes']]) for g in guide], [('11', ['Grand Prix Live', 'Plain title'])])
+        self.assertEqual([(g['id'], [p['title'] for p in g['programmes']]) for g in guide], [('11', ['Grand Prix Live', 'Plain title'])])  # the hours ahead
         self.assertEqual(guide[0]['programmes'][0]['description'], 'The race.')
-        both = self.tester.epg(ADMIN, dict(self.link, ids=['11', '12', '21', 'nope']))['guides']  # 12 has no guide; 21 is not a channel
-        self.assertEqual(sorted((g['id'], len(g['programmes'])) for g in both), [('11', 2), ('12', 0)])
+        # The day's guide is saved: a fresh start reads it back without asking the server, and yesterday's is cleared.
+        day = time.strftime('%Y%m%d', time.gmtime())
+        with self.service.store.connection() as db: saved = [row[0] for row in db.execute("SELECT key FROM metadata WHERE key LIKE 'stream_epg:%'").fetchall()]
+        self.assertEqual(len(saved), 1); self.assertIn(':' + day + ':', saved[0]); self.assertTrue(saved[0].endswith(':11'))
+        self.assertEqual([p['title'] for p in json.loads(self.service.store.metadata(saved[0]))], ['Grand Prix Live', 'Plain title', 'Tomorrow night'])
+        self.service.store.metadata('stream_epg:20000101:abc:11', '[]')
+        del self.server.pages[api + '&action=get_simple_data_table&stream_id=11']
+        again = stream_test.StreamTester(self.service, session=self.server, public=lambda host: None)
+        self.assertEqual(len(again.epg(ADMIN, dict(self.link, ids=['11']))['guides'][0]['programmes']), 2)
+        # A server without the full table still gives its short guide.
+        self.put(api + '&action=get_simple_data_table&stream_id=12', dict(epg_listings=[]))
+        self.put(api + '&action=get_short_epg&stream_id=12&limit=10', dict(epg_listings=[dict(title='Short', description='', start_timestamp=now, stop_timestamp=now + 600)]))
+        self.assertEqual([p['title'] for p in again.epg(ADMIN, dict(self.link, ids=['12']))['guides'][0]['programmes']], ['Short'])
+        self.assertIsNone(self.service.store.metadata('stream_epg:20000101:abc:11'))
+        self.put(api + '&action=get_simple_data_table&stream_id=11', listings)
+        both = self.tester.epg(ADMIN, dict(self.link, ids=['11', '12', '21', 'nope']))['guides']  # 21 is not a channel
+        self.assertEqual(sorted((g['id'], len(g['programmes'])) for g in both), [('11', 2), ('12', 1)])
         for bad in ([], 'x', [1], ['1'] * 61):
             with self.assertRaises(CheckoutError): self.tester.epg(ADMIN, dict(self.link, ids=bad))
         with self.assertRaises(CheckoutError): self.tester.epg(42, dict(self.link, ids=['11']))

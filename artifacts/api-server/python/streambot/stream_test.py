@@ -60,7 +60,12 @@ LIBRARY = 300           # favourites kept, and titles remembered as watched
 WATCHED_EPISODES = 600  # episodes remembered for one show
 SHELF = 18
 ABOUT = ('plot', 'image', 'backdrop', 'genre', 'year', 'rating', 'cast', 'director', 'duration')
-EPG_SECONDS = 300
+EPG_KEY = 'stream_epg'
+EPG_AHEAD = 30 * 3600    # how far ahead a saved guide runs: a day, and enough to reach the next refresh
+EPG_ROWS = 120           # programmes saved for one channel
+EPG_BLURB = 300
+EPG_WINDOW = 8 * 3600    # how far ahead the page is given
+EPG_SHOWN = 30
 EPG_WAIT = 25
 
 
@@ -246,6 +251,7 @@ class StreamTester:
         self._kept = {}
         self._shows = {}
         self._guides = {}
+        self._guide_day = ''
         self._tickets = {}
         self._lock = threading.Lock()
 
@@ -643,31 +649,51 @@ class StreamTester:
 
     # ---- what is on: the programme guide ------------------------------------------------
 
-    def _programmes(self, src, number, count):
-        key = self._key(src, 'epg:' + number)
-        now = time.time()
-        with self._lock:
-            kept = self._guides.get(key)
-            if kept and now - kept[0] <= EPG_SECONDS and kept[1] >= count: return kept[2]
+    def _listings(self, src, action, **extra):
+        rows = self._api(src, action, **extra)
+        rows = rows.get('epg_listings') if isinstance(rows, dict) else None
         found = []
-        try:
-            rows = self._api(src, 'get_short_epg', stream_id=number, limit=count)
-            rows = rows.get('epg_listings') if isinstance(rows, dict) else None
-            for row in rows if isinstance(rows, list) else []:
-                if not isinstance(row, dict): continue
-                start, end = _number(row.get('start_timestamp')), _number(row.get('stop_timestamp'))
-                if not start or end <= start or end < now: continue
-                found.append(dict(title=_words(row.get('title'), 200), description=_words(row.get('description'), 600), start=start, end=end))
-        except (CheckoutError, requests.RequestException, ValueError, TypeError):
-            found = []
-        found.sort(key=lambda each: each['start'])
-        with self._lock:
-            if len(self._guides) >= 3000: self._guides.clear()
-            self._guides[key] = (now, count, found)
+        for row in rows if isinstance(rows, list) else []:
+            if not isinstance(row, dict): continue
+            start, end = _number(row.get('start_timestamp')), _number(row.get('stop_timestamp'))
+            if start and end > start: found.append(dict(title=_words(row.get('title'), 200), description=_words(row.get('description'), EPG_BLURB), start=start, end=end))
         return found
 
+    def _day_guide(self, src, number):
+        """A channel's programmes for the day ahead. Fetched once a day and saved in the site's own records,
+        so the guide opens at once and survives a restart; yesterday's saved guides are cleared as today's arrive."""
+        day = time.strftime('%Y%m%d', time.gmtime())
+        key = ':'.join((EPG_KEY, day, hashlib.sha256(src['base'].encode()).hexdigest()[:10], number))
+        with self._lock:
+            if key in self._guides: return self._guides[key]
+        store = self.service.store
+        found = None
+        try: found = json.loads(store.metadata(key) or 'null')
+        except ValueError: found = None
+        if not isinstance(found, list):
+            now = time.time()
+            try:
+                found = self._listings(src, 'get_simple_data_table', stream_id=number) or self._listings(src, 'get_short_epg', stream_id=number, limit=10)
+            except (CheckoutError, requests.RequestException, ValueError, TypeError):
+                return []  # nothing is saved, so the next look tries again
+            ahead = sorted((each for each in found if each['end'] > now and each['start'] < now + EPG_AHEAD), key=lambda each: each['start'])
+            found = list({each['start']: each for each in reversed(ahead)}.values())[::-1][:EPG_ROWS]  # servers often list a programme twice
+            with self._lock:
+                stale, self._guide_day = self._guide_day != day, day
+            if stale:
+                with store.connection() as db: db.execute('DELETE FROM metadata WHERE key LIKE ? AND key NOT LIKE ?', (EPG_KEY + ':%', EPG_KEY + ':' + day + ':%'))
+            store.metadata(key, json.dumps(found, separators=(',', ':')))
+        with self._lock:
+            if len(self._guides) >= 3000: self._guides.clear()
+            self._guides[key] = found
+        return found
+
+    def _programmes(self, src, number):
+        now = time.time()
+        return [each for each in self._day_guide(src, number) if each['end'] > now and each['start'] < now + EPG_WINDOW][:EPG_SHOWN]
+
     def epg(self, actor, data):
-        """Now and next for a handful of channels at once, or a longer run for one channel."""
+        """The next few hours of programmes for a screenful of channels, from the saved daily guide."""
         self.service.accounts.admin(actor)
         src = self.source(data)
         ids = data.get('ids')
@@ -675,9 +701,8 @@ class StreamTester:
         if src['mode'] != 'xtream' or self._recall(self._key(src, 'file-only')): return dict(guides=[])
         channels = self._catalog(src, 'live')
         wanted = [each for each in dict.fromkeys(ids) if (channels.get(each) or (None, ('',)))[1][0] == 'live']
-        count = 10 if len(wanted) == 1 else 6
         pool = ThreadPoolExecutor(max_workers=6)
-        jobs = {pool.submit(self._programmes, src, each, count): each for each in wanted}
+        jobs = {pool.submit(self._programmes, src, each): each for each in wanted}
         done, _ = wait(jobs, timeout=EPG_WAIT)
         pool.shutdown(wait=False, cancel_futures=True)
         return dict(guides=[dict(id=jobs[job], programmes=job.result()) for job in jobs if job in done])
