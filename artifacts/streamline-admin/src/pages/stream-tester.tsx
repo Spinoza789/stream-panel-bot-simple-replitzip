@@ -40,14 +40,14 @@ function LineSummary({ opened, children }: { opened: StreamTestOpened; children?
       </div>
       {!a.known && opened.mode === "playlist" && <p className="mt-3 text-sm text-muted-foreground">This server does not report the line's status, so the channels and VOD below come from the M3U file itself.</p>}
       {a.known && a.maxConnections > 0 && a.activeConnections >= a.maxConnections && (
-        <p className="mt-3 text-sm text-[#8a5a00]">Every connection on this line is in use right now. Tests may be refused, or may interrupt whoever is watching.</p>
+        <p className="mt-3 text-sm text-[#8a5a00]">Every connection on this line is in use right now. Playing here may be refused, or may interrupt whoever is watching.</p>
       )}
     </Panel>
   );
 }
 
 export default function StreamTesterPage() {
-  usePageMeta("Stream player", "Watch and test a line's channels, movies and TV shows.");
+  usePageMeta("Stream player", "Watch a line's channels, movies and TV shows.");
   const open = useOpenStreamTest();
   const probe = useProbeStreamTest();
   const player = usePlayStreamTest();
@@ -121,11 +121,11 @@ export default function StreamTesterPage() {
   // The form steps aside once a line is on screen, so the guide starts near the top of the page.
   const formShown = formOpen || (!session && !open.isPending && savedLine.isFetched && !savedLine.data?.saved);
   const removeSaved = () => { if (window.confirm("Remove the saved line from the stream player?")) forgetLine.mutate(undefined, { onSuccess: (value) => { setSaved(value); if (usingSaved) setSession(null); } }); };
-  const otherLine = <Button size="sm" variant="outline" onClick={() => setFormOpen(!formOpen)} data-testid="button-other-line">{formOpen ? "Hide the form" : "Test another line"}</Button>;
+  const otherLine = <Button size="sm" variant="outline" onClick={() => setFormOpen(!formOpen)} data-testid="button-other-line">{formOpen ? "Hide the form" : "Use another line"}</Button>;
 
   return (
     <AdminShell>
-      <PageHeader title="Stream player" description="Watch a line's live channels, movies and TV shows here, and test whether they really work." />
+      <PageHeader title="Stream player" description="Watch a line's live channels, movies and TV shows." />
 
       {savedLine.data?.saved && !usingSaved && (
         <Panel className="mb-4">

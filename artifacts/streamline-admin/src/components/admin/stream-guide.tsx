@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
-  useListStreamTest, useProbeStreamTest, usePlayStreamTest, useGetStreamTestSeries, useGetStreamTestEpg, useGetStreamTestMovie, useGetStreamTestShelves,
+  useListStreamTest, usePlayStreamTest, useGetStreamTestSeries, useGetStreamTestEpg, useGetStreamTestMovie, useGetStreamTestShelves,
+  useGetStreamLibrary, useChangeStreamLibrary, getGetStreamLibraryQueryKey, type StreamLibrary, type StreamLibraryEntry, type StreamLibraryChange,
   type StreamTestSource, type StreamTestOpened, type StreamTestItem, type StreamTestResult, type StreamTestListInputKind, type StreamTestCategory,
   type StreamTestSeries, type StreamTestTitle, type StreamTestEpisode, type StreamTestProgramme, type StreamTestShelf,
 } from "@workspace/api-client-react";
-import { ArrowLeft, Check, ChevronLeft, ChevronRight, Copy, Download, FlaskConical, Info, Loader2, Maximize2, Play, ListFilter, PanelLeftClose, Search, Square, Star, X } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Copy, Download, Heart, Info, List, ListFilter, Loader2, Maximize2, PanelLeftClose, Play, Plus, Search, Square, Star, X } from "lucide-react";
 import { StreamScreen, browserTrouble, saveForVlc, type NowPlaying } from "@/components/admin/stream-player";
 import { cn } from "@/lib/utils";
 import { errorMessage } from "@/lib/format";
@@ -21,6 +22,11 @@ const SECTIONS: { kind: Kind; title: string; all: string; count: "live" | "movie
   { kind: "series", title: "TV Shows", all: "Home", count: "series", hint: "Search shows" },
 ];
 const PAGE = 50;
+// Two lists of channels that come from the library and not from the server.
+const FAVOURITES = "\u2605 Favourites";
+const RECENT = "Recently watched";
+const EMPTY: StreamLibrary = { favourites: [], history: [] };
+const asItem = (entry: StreamLibraryEntry): StreamTestItem => ({ id: entry.id, name: entry.name, category: entry.category, image: entry.image });
 const SLOT = 1800;      // the guide is ruled in half hours
 const SLOTS = 4;        // and shows two hours at a time
 // Live TV wears a deep-blue television look; films and shows sit on near-black, like a streaming service.
@@ -72,6 +78,9 @@ function Progress({ programme, now, className }: { programme: StreamTestProgramm
 const plainTitle = (episode: StreamTestEpisode) => episode.title.replace(/^.*?\bS\d{1,3}\s?E\d{1,4}\b\s*[-–:.]?\s*/i, "").trim() || episode.title || `Episode ${episode.episode}`;
 const onNow = (programmes: StreamTestProgramme[] | undefined, now: number) => programmes?.filter((p) => p.end > now) ?? [];
 
+/** Why something would not play, in a few words; nothing when it did or is still starting. */
+const trouble = (outcome: Outcome | undefined) => (!outcome || outcome === "running" ? "" : "failed" in outcome ? outcome.failed.replace(/\.$/, "") : outcome.ok ? "" : outcome.verdict.replace(/\.$/, ""));
+
 /** The two ways to watch a stream outside this page. */
 function Elsewhere({ playing }: { playing: NowPlaying }) {
   const [copied, setCopied] = useState(false);
@@ -85,18 +94,20 @@ function Elsewhere({ playing }: { playing: NowPlaying }) {
 }
 
 /** The screen with what is on it beside it: name, test result, the guide or the blurb, and the ways to watch it elsewhere. */
-export function NowShowing({ playing, waiting, title, sub, outcome, onStop, onPrev, onNext, children, about, idle, compact }: {
+export function NowShowing({ playing, waiting, title, sub, outcome, onStop, onPrev, onNext, children, about, idle, compact, overlay, onKey }: {
   playing: NowPlaying | null; waiting: boolean; title: string; sub?: string; outcome?: Outcome; onStop: () => void; onPrev?: () => void; onNext?: () => void;
   children?: ReactNode; about?: ReactNode; idle?: ReactNode; compact?: boolean; // compact: a small screen above the guide, with only what is on
+  overlay?: Parameters<typeof StreamScreen>[0]["overlay"]; onKey?: Parameters<typeof StreamScreen>[0]["onKey"];
 }) {
   const notes = playing ? browserTrouble(playing) : [];
   return (
     <div className={cn("grid shrink-0 gap-4", compact ? "md:grid-cols-[minmax(0,24rem)_minmax(0,1fr)]" : "md:grid-cols-[minmax(0,11fr)_minmax(0,9fr)]")}>
-      <StreamScreen playing={playing} waiting={waiting} title={title} sub={sub} onPrev={onPrev} onNext={onNext} idle={idle} />
+      <StreamScreen playing={playing} waiting={waiting} title={title} sub={sub} onPrev={onPrev} onNext={onNext} idle={idle} overlay={overlay} onKey={onKey} />
       <div className={cn("min-h-0 min-w-0 md:overflow-y-auto", compact ? "md:max-h-[13.5rem]" : "md:max-h-[42vh]")}>
         <h2 className="line-clamp-2 text-2xl font-semibold leading-tight tracking-tight text-white" data-testid="text-player-title">{title}</h2>
         {sub && <p className="mt-1 truncate text-sm text-white/65">{sub}</p>}
-        {(!compact || outcome === "running" || (outcome && ("failed" in outcome || !outcome.ok))) && <div className="mt-2"><Verdict outcome={outcome} full /></div>}
+        {!compact && <div className="mt-2"><Verdict outcome={outcome} full /></div>}
+        {compact && trouble(outcome) && <p className="mt-2 text-sm text-[#ff9a8f]" role="alert" data-testid="text-unavailable">Not available right now: {trouble(outcome)}.</p>}
         {about}
         {notes.length > 0 && <ul className="mt-2 space-y-1 text-xs text-white/55">{notes.map((note) => <li key={note}>{note}</li>)}</ul>}
         {!compact && <div className="mt-3 flex flex-wrap gap-2">
@@ -110,28 +121,29 @@ export function NowShowing({ playing, waiting, title, sub, outcome, onStop, onPr
   );
 }
 
-/** One poster: click to open it, with a small button to test it without watching. */
-function Poster({ item, on, outcome, onOpen, onTest, disabled, testId, className }: {
-  item: StreamTestItem; on?: boolean; outcome?: Outcome; onOpen: () => void; onTest: () => void; disabled?: boolean; testId: string; className?: string;
+/** One poster: click to open it; the heart keeps it in My List, and a tick says it has been watched. */
+function Poster({ item, on, watched, loved, onOpen, onLove, disabled, testId, className }: {
+  item: StreamTestItem; on?: boolean; watched?: boolean; loved?: boolean; onOpen: () => void; onLove: () => void; disabled?: boolean; testId: string; className?: string;
 }) {
   return (
     <li className={cn("group relative", className)}>
       <button type="button" disabled={disabled} onClick={onOpen} className="block w-full text-left" data-testid={testId}>
         <span className={cn("relative block overflow-hidden rounded-md ring-2 transition-transform duration-200 group-hover:z-10 group-hover:scale-[1.06]", on ? "ring-white" : "ring-transparent group-hover:ring-white/80")}>
-          <Picture src={item.image} name={item.name} className="aspect-[2/3] w-full" />
+          <Picture src={item.image} name={item.name} className={cn("aspect-[2/3] w-full", watched && "opacity-60")} />
           <span className="absolute inset-0 grid place-items-center bg-black/40 opacity-0 transition-opacity group-hover:opacity-100"><span className="grid h-11 w-11 place-items-center rounded-full bg-white text-black"><Play className="h-5 w-5 fill-current" /></span></span>
-          {outcome && <span className="absolute left-1.5 top-1.5"><Verdict outcome={outcome} dot /></span>}
+          {watched && <span className="absolute left-1.5 top-1.5 inline-flex items-center gap-1 rounded bg-black/80 px-1.5 py-0.5 text-[10px] font-bold text-white" data-testid="tag-watched"><Check className="h-3 w-3" /> WATCHED</span>}
+          {watched && <span className="absolute inset-x-0 bottom-0 h-1 bg-[#e50914]" />}
         </span>
         <span className="mt-1.5 line-clamp-2 text-[13px] font-medium leading-tight text-white/85">{item.name}</span>
       </button>
-      <button type="button" onClick={onTest} disabled={outcome === "running"} title="Test without playing"
-        className="absolute right-1.5 top-1.5 z-10 grid h-7 w-7 place-items-center rounded-full bg-black/70 text-white opacity-0 hover:bg-black focus:opacity-100 group-hover:opacity-100"><FlaskConical className="h-3.5 w-3.5" /></button>
+      <button type="button" onClick={onLove} title={loved ? "Remove from My List" : "Add to My List"} aria-label={loved ? "Remove from My List" : "Add to My List"} aria-pressed={loved} data-testid="button-love"
+        className={cn("absolute right-1.5 top-1.5 z-10 grid h-7 w-7 place-items-center rounded-full bg-black/70 text-white hover:bg-black focus:opacity-100 group-hover:opacity-100", loved ? "opacity-100" : "opacity-0")}><Heart className={cn("h-3.5 w-3.5", loved && "fill-[#e50914] text-[#e50914]")} /></button>
     </li>
   );
 }
 
 /** One category as a row of posters that slides sideways. */
-function Shelf({ shelf, children, onAll }: { shelf: StreamTestShelf; children: ReactNode; onAll?: () => void }) {
+function Shelf({ shelf, children, onAll, plain }: { shelf: StreamTestShelf; children: ReactNode; onAll?: () => void; plain?: boolean }) {
   const row = useRef<HTMLUListElement>(null);
   const slide = (by: number) => row.current?.scrollBy({ left: by * row.current.clientWidth * 0.85, behavior: "smooth" });
   const arrow = "absolute top-0 z-20 hidden h-[calc(100%-2.6rem)] w-10 place-items-center bg-black/60 text-white opacity-0 transition-opacity hover:bg-black/80 group-hover/shelf:opacity-100 md:grid";
@@ -139,7 +151,7 @@ function Shelf({ shelf, children, onAll }: { shelf: StreamTestShelf; children: R
     <section className="mt-6" data-testid="shelf">
       <button type="button" onClick={onAll} disabled={!onAll} className="group/title mb-2 flex items-baseline gap-2 text-left">
         <h3 className="text-lg font-semibold text-white">{shelf.name || "All titles"}</h3>
-        <span className="text-xs text-white/45 group-hover/title:text-white">{shelf.count.toLocaleString()} · see all ›</span>
+        {!plain && <span className="text-xs text-white/45 group-hover/title:text-white">{shelf.count.toLocaleString()} · see all ›</span>}
       </button>
       <div className="group/shelf relative">
         <button type="button" aria-label="Earlier titles" className={cn(arrow, "left-0 rounded-l-md")} onClick={() => slide(-1)}><ChevronLeft className="h-6 w-6" /></button>
@@ -153,7 +165,15 @@ function Shelf({ shelf, children, onAll }: { shelf: StreamTestShelf; children: R
 /** The line laid out like a TV service: a programme guide under a small screen for live channels; rows of posters, title pages and a full-size screen for films and shows. */
 export function StreamGuide({ source, opened, full, onFull, onExit }: { source: StreamTestSource; opened: StreamTestOpened; full?: boolean; onFull?: () => void; onExit?: () => void }) {
   const list = useListStreamTest();
-  const probe = useProbeStreamTest();
+  const change = useChangeStreamLibrary();
+  const kept = useGetStreamLibrary({ query: { queryKey: getGetStreamLibraryQueryKey(), staleTime: Infinity, retry: false } });
+  const [library, setLibrary] = useState<StreamLibrary>(EMPTY);
+  const [picks, setPicks] = useState<Partial<Record<Vod, StreamTestShelf[]>>>({});
+  const [peek, setPeek] = useState<number | null>(null);   // full screen: the channel being looked at in the banner, before it is chosen
+  const [panel, setPanel] = useState(false);                // full screen: the channel list
+  const [digits, setDigits] = useState("");                 // full screen: a channel number being keyed in
+  const typing = useRef(0);
+  const peeking = useRef(0);
   const player = usePlayStreamTest();
   const seriesInfo = useGetStreamTestSeries();
   const movieInfo = useGetStreamTestMovie();
@@ -190,6 +210,43 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
   const key = (target: { kind: Kind; item: StreamTestItem; episode?: StreamTestEpisode }) => (target.episode ? `episode:${target.episode.id}` : `${target.kind}:${target.item.id}`);
 
   useEffect(() => { const timer = window.setInterval(() => setNow(Math.floor(Date.now() / 1000)), 30_000); return () => window.clearInterval(timer); }, []);
+  useEffect(() => { if (kept.data) setLibrary(kept.data); }, [kept.data]);
+
+  // Favourites and what has been watched live on the server, so they are the same on every device.
+  const alter = (body: StreamLibraryChange) => void change.mutateAsync({ data: body }).then(setLibrary).catch(() => undefined);
+  const about_ = (of: Kind, item: StreamTestItem) => ({ kind: of, id: item.id, name: item.name.slice(0, 200), image: (item.image ?? "").slice(0, 500), category: item.category.slice(0, 120) });
+  const loved = (of: Kind, id: string) => library.favourites.some((e) => e.kind === of && e.id === id);
+  const seen = (of: Kind, id: string) => library.history.find((e) => e.kind === of && e.id === id);
+  const love = (of: Kind, item: StreamTestItem) => {
+    const on = loved(of, item.id);
+    setLibrary((old) => ({ ...old, favourites: on ? old.favourites.filter((e) => !(e.kind === of && e.id === item.id)) : [{ ...about_(of, item), at: Math.floor(Date.now() / 1000), episodes: [] }, ...old.favourites] }));
+    alter({ action: on ? "unfavourite" : "favourite", ...about_(of, item) });
+  };
+  // Rows made for the viewer: more from the categories they watch and keep, or a mixed handful before there is anything to go on.
+  const fetchPicks = async (of: Vod) => {
+    if (picks[of]) return;
+    setPicks((old) => ({ ...old, [of]: [] }));
+    const watched = library.history.filter((e) => e.kind === of);
+    const mine = [...watched, ...library.favourites.filter((e) => e.kind === of)].filter((e) => e.category);
+    const skip = new Set(watched.map((e) => e.id));
+    const from = async (name: string, category: string) => {
+      const found = await list.mutateAsync({ data: { ...source, kind: of, limit: 24, shuffle: true, ...(category && { category }) } }).catch(() => null);
+      const items = (found?.items ?? []).filter((item) => !skip.has(item.id)).slice(0, 18);
+      return items.length >= 4 ? [{ name, count: items.length, items }] : [];
+    };
+    const rows: StreamTestShelf[] = [];
+    if (!mine.length) rows.push(...await from("Picked for you", ""));
+    else {
+      const tally = new Map<string, number>();
+      for (const e of mine) tally.set(e.category, (tally.get(e.category) ?? 0) + 1);
+      const top = [...tally].sort((a, b) => b[1] - a[1])[0][0];
+      rows.push(...await from("Top picks for you", top));
+      const because = watched.filter((e) => e.category && e.category !== top).filter((e, i, all) => all.findIndex((x) => x.category === e.category) === i).slice(0, 2);
+      if (!because.length && watched[0]?.category) because.push(watched[0]);
+      for (const e of because) rows.push(...await from(`Because you watched ${e.name}`, e.category));
+    }
+    setPicks((old) => ({ ...old, [of]: rows }));
+  };
 
   // What is on over the next few hours, asked for a screenful of channels at a time; a channel with no guide simply shows none.
   const fetchGuide = async (ids: string[]) => {
@@ -246,9 +303,14 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
   const browse = (of: Kind, within: string, q = "") => {
     if (of !== "live" && current?.kind === "live") stop(); // films and shows have no screen in the corner to keep a channel on
     setKind(of); setCategory(within); setTyped(q); setAsked(q); setItems([]); setDetail(null); setRandom(false); setProblem(""); setShift(0);
+    if (of === "live" && (within === FAVOURITES || within === RECENT)) {  // channels from the library: nothing to ask the server but their guide
+      latest.current += 1; setBusy(false);
+      void fetchGuide(library[within === FAVOURITES ? "favourites" : "history"].filter((e) => e.kind === "live").slice(0, 60).map((e) => e.id));
+      return;
+    }
     if (of !== "live" && !within && !q) {  // the front page; the list call still runs once, quietly, for the categories and totals
       latest.current += 1; setBusy(false);
-      void fetchShelves(of);
+      void fetchShelves(of); void fetchPicks(of);
       if (!categories[of]) void list.mutateAsync({ data: { ...source, kind: of, limit: 1 } }).then((found) => {
         setCategories((old) => ({ ...old, [of]: found.categories })); setTotals((old) => ({ ...old, [of]: found.total }));
       }).catch(() => undefined);
@@ -258,15 +320,6 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
   };
   const search = (e: FormEvent) => { e.preventDefault(); browse(kind, category, typed.trim().slice(0, 80)); };
 
-  const test = async (target: Current) => {
-    setOutcomes((old) => ({ ...old, [key(target)]: "running" }));
-    try {
-      const result = await probe.mutateAsync({ data: { ...source, kind: target.kind, id: target.item.id, ...(target.episode && { episode: target.episode.id }) } });
-      setOutcomes((old) => ({ ...old, [key(target)]: result }));
-    } catch (e) {
-      setOutcomes((old) => ({ ...old, [key(target)]: { failed: errorMessage(e) } }));
-    }
-  };
   // Playing tests the stream first, so a broken one shows its reason instead of an empty screen.
   const watch = async (target: Current, among: Current[] = []) => {
     setCurrent(target); setPlaying(null); setWaiting(true); setQueue(among);
@@ -276,7 +329,11 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
     try {
       const result = await player.mutateAsync({ data: { ...source, kind: target.kind, id: target.item.id, ...(target.episode && { episode: target.episode.id }) } });
       setOutcomes((old) => ({ ...old, [key(target)]: result }));
-      if (result.ok && result.ticket) setPlaying({ ...result, live: target.kind === "live" });
+      if (result.ok && result.ticket) {
+        setPlaying({ ...result, live: target.kind === "live" });
+        alter({ action: "watched", ...about_(target.kind, target.item), ...(target.episode && { episode: target.episode.id }) });
+        if (target.kind !== "live") setPicks((old) => ({ ...old, [target.kind]: undefined }));  // the rows made for the viewer are worked out again
+      }
     } catch (e) {
       setOutcomes((old) => ({ ...old, [key(target)]: { failed: errorMessage(e) } }));
     } finally {
@@ -294,25 +351,128 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
       setDetail({ kind: of, item, info: null, season: "", problem: errorMessage(e) });
     }
   };
-  // Tests run one after another: each one uses a connection on the line for a few seconds.
-  const testThese = async (these: Current[]) => { setBusy(true); try { for (const target of these) await test(target); } finally { setBusy(false); } };
 
   const season = seasons(detail?.info ?? null).find((s) => s.season === detail?.season);
   const episodes: Current[] = detail && season ? season.episodes.map((episode) => ({ kind: "series" as Kind, item: detail.item, episode, season: season.season })) : [];
-  const listed: Current[] = items.map((item) => ({ kind, item }));
+  const own = kind === "live" && (category === FAVOURITES || category === RECENT);
+  const channels = own ? library[category === FAVOURITES ? "favourites" : "history"].filter((e) => e.kind === "live").slice(0, 60).map(asItem) : items;
+  const listed: Current[] = channels.map((item) => ({ kind, item }));
+  const mine = (of: Vod, shelf: "favourites" | "history") => library[shelf].filter((e) => e.kind === of).map(asItem);
   const home = kind !== "live" && !category && !asked && !random;
   const board = kind !== "live" ? shelves[kind] : undefined;
   // Previous and next walk the list the current title came from: its season, or the channels on screen.
   const at = current ? queue.findIndex((t) => key(t) === key(current)) : -1;
   const step = (by: number) => (at >= 0 && queue[at + by] ? () => void watch(queue[at + by], queue) : undefined);
 
-  const tested = detail ? episodes : listed;
-  const done = tested.filter((t) => { const o = outcomes[key(t)]; return o && o !== "running"; });
-  const passed = done.filter((t) => { const o = outcomes[key(t)]; return o && o !== "running" && "ok" in o && o.ok; }).length;
   const known = categories[kind];
   const total = totals[kind] ?? opened.counts[section.count];
   const noun = kind === "live" ? "channels" : kind === "movie" ? "movies" : "shows";
   const live = kind === "live";
+  // ---- full screen, the way a set-top box does it: a banner with what is on, a channel list, and the remote's keys
+  const here = current?.kind === "live" ? listed.findIndex((t) => t.item.id === current.item.id) : -1;
+  const tune = (index: number) => { const target = listed[index]; setPeek(null); if (target && index !== here) void watch(target, listed); };
+  const look = (index: number) => {
+    const next = Math.max(0, Math.min(listed.length - 1, index));
+    setPeek(next);
+    if (listed[next] && !guide[listed[next].item.id]) void fetchGuide([listed[next].item.id]);
+    window.clearTimeout(peeking.current); peeking.current = window.setTimeout(() => setPeek(null), 9000);
+  };
+  const remote = (pressed: string, whole: boolean) => {
+    if (!whole || kind !== "live" || !listed.length) return false;
+    const base = peek ?? Math.max(0, here);
+    if (pressed === "arrowup") { look(base - 1); return true; }
+    if (pressed === "arrowdown") { look(base + 1); return true; }
+    if (pressed === "enter") { if (peek === null) return false; tune(peek); return true; }
+    if (pressed === "backspace") { setPeek(null); setPanel(false); return true; }
+    if (pressed === "pageup" || pressed === "+" || pressed === "=") { tune(Math.min(listed.length - 1, here + 1)); return true; }
+    if (pressed === "pagedown" || pressed === "-") { tune(Math.max(0, here - 1)); return true; }
+    if (pressed === "g") { setPanel((open) => !open); return true; }
+    if (pressed === "i") return true;  // shows the banner
+    if (/^[0-9]$/.test(pressed)) {
+      const typed = (digits + pressed).slice(-3);
+      setDigits(typed);
+      window.clearTimeout(typing.current);
+      typing.current = window.setTimeout(() => { setDigits(""); if (listed[Number(typed) - 1]) tune(Number(typed) - 1); }, 1500);
+      return true;
+    }
+    return false;
+  };
+  const round = "grid h-9 w-9 place-items-center rounded-full bg-white/15 text-white hover:bg-white/30";
+  const sky = ({ whole, bar }: { whole: boolean; bar: boolean }) => {
+    if (!whole || kind !== "live" || current?.kind !== "live") return null;
+    const index = peek ?? here;
+    const target = listed[index] ?? current;
+    const what = onNow(guide[target.item.id], now);
+    const other = peek !== null && peek !== here;
+    return (
+      <>
+        {digits && <div className="num absolute right-8 top-8 z-10 rounded-lg bg-[#00103f]/90 px-5 py-2 text-4xl font-bold text-white">{digits.padStart(3, "-")}</div>}
+        {panel && (
+          <div className="absolute inset-y-0 left-0 z-10 flex w-[27rem] max-w-[85%] flex-col bg-gradient-to-r from-[#000a2e] via-[#000a2e]/95 to-[#000a2e]/85 text-white backdrop-blur-sm" data-testid="sky-list">
+            <div className="h-[3px] shrink-0" style={{ background: SPECTRUM }} />
+            <div className="flex shrink-0 items-center gap-3 px-5 py-4">
+              <span className="grow truncate text-lg font-bold">{category || "All channels"}</span>
+              <button type="button" className={round} onClick={() => setPanel(false)} aria-label="Close the channel list"><X className="h-4 w-4" /></button>
+            </div>
+            <ul className="min-h-0 grow space-y-1 overflow-y-auto px-3 pb-20">
+              {listed.map((t, i) => (
+                <li key={t.item.id}>
+                  <button type="button" onClick={() => tune(i)} className={cn("flex w-full items-center gap-3 rounded-md px-3 py-2 text-left", i === here ? "bg-white text-[#001a57]" : i === peek ? "bg-white/30" : "bg-white/10 hover:bg-white/20")}>
+                    <span className={cn("num w-9 shrink-0 text-right text-sm", i === here ? "text-[#001a57]/70" : "text-white/55")}>{String(i + 1).padStart(3, "0")}</span>
+                    <Picture src={t.item.image} name={t.item.name} contain className="h-8 w-12 shrink-0 rounded" />
+                    <span className="min-w-0 grow">
+                      <span className="block truncate text-sm font-semibold">{t.item.name}</span>
+                      <span className={cn("block truncate text-xs", i === here ? "text-[#001a57]/70" : "text-white/60")}>{onNow(guide[t.item.id], now)[0]?.title ?? ""}</span>
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        <div className={cn("absolute inset-x-6 bottom-16 z-10 overflow-hidden rounded-xl border border-white/15 bg-[#00103f]/90 text-white shadow-2xl backdrop-blur transition-opacity duration-300", bar || panel || peek !== null ? "opacity-100" : "pointer-events-none opacity-0")} data-testid="sky-banner">
+          <div className="h-[3px]" style={{ background: SPECTRUM }} />
+          <div className="flex items-center gap-5 px-5 py-3">
+            <span className="num shrink-0 text-3xl font-bold" data-testid="sky-number">{String(Math.max(0, index) + 1).padStart(3, "0")}</span>
+            <Picture src={target.item.image} name={target.item.name} contain className="hidden h-12 w-20 shrink-0 rounded sm:block" />
+            <div className="min-w-0 grow">
+              <div className="flex items-baseline gap-3">
+                <span className="truncate text-xl font-bold" data-testid="sky-name">{target.item.name}</span>
+                {other && <span className="shrink-0 rounded bg-white/15 px-2 py-0.5 text-xs font-semibold">Press Enter to watch</span>}
+              </div>
+              {!other && trouble(outcomes[key(target)]) && <div className="mt-1 text-sm font-semibold text-[#ff9a8f]" role="alert">Not available right now. Choose another channel.</div>}
+              {what[0] ? (
+                <>
+                  <div className="mt-1 flex items-baseline gap-3"><span className="w-10 shrink-0 text-xs font-bold text-white/55">NOW</span><span className="truncate font-semibold">{what[0].title}</span><span className="num shrink-0 text-sm text-white/60">{hour(what[0].start)}–{hour(what[0].end)}</span></div>
+                  <Progress programme={what[0]} now={now} className="mt-1.5 max-w-xl" />
+                  {what[1] && <div className="mt-1.5 flex items-baseline gap-3 text-sm text-white/75"><span className="w-10 shrink-0 text-xs font-bold text-white/55">NEXT</span><span className="truncate">{what[1].title}</span><span className="num shrink-0 text-white/55">{hour(what[1].start)}</span></div>}
+                </>
+              ) : <div className="mt-1 text-sm text-white/55">No programme information</div>}
+            </div>
+            <div className="flex shrink-0 flex-col items-end gap-2">
+              <span className="num text-lg font-semibold">{hour(now)}</span>
+              <div className="flex items-center gap-1.5">
+                {other && <button type="button" onClick={() => tune(peek!)} className="rounded-full bg-white px-4 py-1.5 text-sm font-bold text-[#001a57] hover:bg-white/85" data-testid="sky-watch">Watch</button>}
+                <button type="button" className={round} onClick={() => look(Math.max(0, index) - 1)} title="Channel before (↑)" aria-label="Channel before" data-testid="sky-up"><ChevronUp className="h-5 w-5" /></button>
+                <button type="button" className={round} onClick={() => look(Math.max(0, index) + 1)} title="Channel after (↓)" aria-label="Channel after" data-testid="sky-down"><ChevronDown className="h-5 w-5" /></button>
+                <button type="button" className={cn(round, panel && "bg-white text-[#001a57] hover:bg-white")} onClick={() => setPanel(!panel)} title="Channel list (G)" aria-label="Channel list" data-testid="sky-guide"><List className="h-5 w-5" /></button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </>
+    );
+  };
+  const poster = (of: Vod, item: StreamTestItem, className?: string) => (
+    <Poster key={item.id} item={item} className={className} on={current?.kind === of && current.item.id === item.id && !current.episode} watched={Boolean(seen(of, item.id))} loved={loved(of, item.id)} disabled={waiting}
+      onOpen={() => void open(of, item)} onLove={() => love(of, item)} testId={`button-play-${of}-${item.id}`} />
+  );
+  const rowOf = (of: Vod, name: string, entries: StreamTestItem[]) => entries.length > 0 && (
+    <Shelf key={name} shelf={{ name, count: entries.length, items: entries }} plain>{entries.slice(0, 30).map((item) => poster(of, item, "w-[136px] shrink-0"))}</Shelf>
+  );
+  const favouriteChannels = library.favourites.filter((e) => e.kind === "live").length;
+  const recentChannels = library.history.filter((e) => e.kind === "live").length;
+  const lists = [...(favouriteChannels ? [FAVOURITES] : []), ...(recentChannels ? [RECENT] : [])];
   const chip = (on: boolean) => cn("shrink-0 whitespace-nowrap rounded-full border px-4 py-1.5 text-sm font-semibold transition-colors",
     on ? "border-white bg-white text-[#001a57] shadow-lg" : "border-white/45 bg-[#0a2f8f] text-white hover:border-white hover:bg-[#1546c4]");
   const group = (on: boolean) => cn("flex w-full items-center justify-between gap-2 rounded-md px-3 py-2 text-left text-sm", on ? "bg-white font-semibold text-[#001a57]" : "font-medium text-white/90 hover:bg-white/15");
@@ -383,6 +543,7 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
               className="mx-3 mb-2 h-8 shrink-0 rounded-md border border-white/25 bg-black/30 px-2.5 text-sm text-white outline-none placeholder:text-white/45 focus:border-white" />
             <div className="min-h-0 grow space-y-0.5 overflow-y-auto px-2 pb-3">
               {!sift.trim() && <button type="button" tabIndex={drawer ? 0 : -1} className={group(!category)} onClick={() => choose("")}>{section.all}</button>}
+              {!sift.trim() && lists.map((name) => <button key={name} type="button" tabIndex={drawer ? 0 : -1} className={group(category === name)} onClick={() => choose(name)}>{name}</button>)}
               {shown?.map((c) => (
                 <button key={c.name} type="button" tabIndex={drawer ? 0 : -1} className={group(category === c.name)} onClick={() => choose(c.name)}>
                   <span className="truncate">{c.name}</span><span className={cn("num shrink-0 text-xs font-normal", category === c.name ? "opacity-60" : "text-white/45")}>{c.count.toLocaleString()}</span>
@@ -395,7 +556,7 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
       )}
       <div className="flex min-h-0 min-w-0 grow flex-col px-4 pb-4 pt-2">
           {live && (
-            <NowShowing compact playing={playing} waiting={waiting} onStop={stop} onPrev={step(-1)} onNext={step(1)}
+            <NowShowing compact playing={playing} waiting={waiting} onStop={stop} onPrev={step(-1)} onNext={step(1)} overlay={sky} onKey={remote}
               title={title} sub={sub} about={about} outcome={current ? outcomes[key(current)] : undefined} />
           )}
 
@@ -403,6 +564,7 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
             <div className="mt-3 flex shrink-0 gap-2 overflow-x-auto pb-1.5 [scrollbar-width:thin]" role="tablist" aria-label="Channel categories" data-testid="category-chips">
               {!drawer && <button type="button" onClick={toggleDrawer} className="sticky left-0 z-[1] inline-flex shrink-0 items-center gap-1.5 rounded-full px-4 py-1.5 text-sm font-bold text-white shadow-lg" style={{ background: SPECTRUM }} data-testid="button-show-groups"><ListFilter className="h-4 w-4" /> Groups</button>}
               <button type="button" role="tab" aria-selected={!category} className={chip(!category)} onClick={() => browse(kind, "")} data-testid="button-category-all">{section.all}</button>
+              {lists.map((name) => <button key={name} type="button" role="tab" aria-selected={category === name} className={chip(category === name)} onClick={() => browse(kind, name)} data-testid={name === FAVOURITES ? "chip-favourites" : "chip-recent"}>{name}</button>)}
               {known?.map((c) => <button key={c.name} type="button" role="tab" aria-selected={category === c.name} className={chip(category === c.name)} onClick={() => browse(kind, c.name)}>{c.name}</button>)}
             </div>
           )}
@@ -410,21 +572,22 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
           <div className={cn("flex shrink-0 flex-wrap items-center gap-2 pb-2", live ? "mt-2 border-b border-white/15" : "mt-1")}>
             <div className="mr-auto min-w-0 text-sm">
               {!home && !live ? (
-                <button type="button" className="inline-flex items-center gap-1 text-lg font-bold text-white hover:underline" onClick={() => browse(kind, "")} data-testid="button-back-home"><ChevronLeft className="h-5 w-5" /> {category || (asked ? `Search: ${asked}` : "Picked at random")}</button>
+                <button type="button" className="inline-flex items-center gap-1 text-lg font-bold text-white hover:underline" onClick={() => browse(kind, "")} data-testid="button-back-home"><ChevronLeft className="h-5 w-5" /> {category || `Search: ${asked}`}</button>
               ) : <span className="font-semibold text-white" data-testid={`text-count-${kind}`}>{live ? category || section.all : `${total >= 0 ? total.toLocaleString() : "…"} ${noun}`}</span>}
-              <span className="text-white/55"> · {home ? `${(board?.total ?? 0).toLocaleString()} categories` : random ? `${items.length} picked at random` : `${matched.toLocaleString()} ${asked ? (matched === 1 ? "match" : "matches") : matched === 1 ? noun.slice(0, -1) : noun}`}{done.length > 0 && ` · ${passed} of ${done.length} played`}</span>
+              <span className="text-white/55"> · {home ? `${(board?.total ?? 0).toLocaleString()} categories` : own ? `${channels.length} ${channels.length === 1 ? "channel" : "channels"}` : `${matched.toLocaleString()} ${asked ? (matched === 1 ? "match" : "matches") : matched === 1 ? noun.slice(0, -1) : noun}`}</span>
             </div>
           </div>
+
           <div className="min-h-[320px] grow overflow-y-auto overflow-x-hidden pt-2 lg:min-h-0">
             {problem && <p className="py-4 text-sm text-[#ff9a8f]" role="alert">{problem}</p>}
-            {busy && !items.length && !problem && <p className="flex items-center gap-2 py-4 text-sm text-white/60"><Loader2 className="h-4 w-4 animate-spin" /> Reading the list from the server…</p>}
-            {!busy && !home && !items.length && !problem && <p className="py-4 text-sm text-white/60">Nothing found.</p>}
+            {busy && !channels.length && !problem && <p className="flex items-center gap-2 py-4 text-sm text-white/60"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>}
+            {!busy && !home && !channels.length && !problem && <p className="py-4 text-sm text-white/60">Nothing found.</p>}
 
             {live ? (
               <div data-testid="tv-guide">
-                {items.length > 0 && (
+                {channels.length > 0 && (
                   <div className="sticky top-0 z-10 flex items-center gap-1 bg-[#001a57]/95 py-1.5 text-xs backdrop-blur">
-                    <div className="flex w-[19rem] shrink-0 items-center gap-2 pl-2 font-semibold text-white/90">
+                    <div className="flex w-[21.25rem] shrink-0 items-center gap-2 pl-2 font-semibold text-white/90">
                       {shift === 0 ? "Today · on now" : "Today"}
                       <span className="ml-auto flex gap-1 pr-1">
                         <button type="button" aria-label="Earlier" disabled={shift <= 0} onClick={() => setShift(shift - 1)} className="grid h-6 w-6 place-items-center rounded-full bg-white/10 hover:bg-white/25 disabled:opacity-30"><ChevronLeft className="h-4 w-4" /></button>
@@ -440,22 +603,25 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
                   {listed.map((target, index) => {
                     const item = target.item;
                     const on = current?.kind === "live" && current.item.id === item.id;
-                    const outcome = outcomes[key(target)];
+                    const off = Boolean(trouble(outcomes[key(target)]));
+                    const star = loved("live", item.id);
                     const what = onNow(guide[item.id], now);
                     const cells = (guide[item.id] ?? []).filter((p) => p.end > from && p.start < from + span);
                     return (
                       <li key={item.id} className="group flex h-14 items-stretch gap-1">
                         <button type="button" onClick={() => void watch(target, listed)} disabled={waiting} data-testid={`button-play-live-${item.id}`}
-                          className={cn("flex w-full shrink-0 items-center gap-2 rounded-md px-2 text-left md:w-[19rem]", on ? "bg-white text-[#001a57]" : "bg-white/10 hover:bg-white/20")}>
+                          className={cn("flex w-full min-w-0 items-center gap-2 rounded-md px-2 text-left md:w-[19rem] md:shrink-0", on ? "bg-white text-[#001a57]" : "bg-white/10 hover:bg-white/20")}>
                           <span className={cn("num w-8 shrink-0 text-right text-sm", on ? "text-[#001a57]/70" : "text-white/55")}>{String(index + 1).padStart(3, "0")}</span>
                           <Picture src={item.image} name={item.name} contain className="h-9 w-14 shrink-0 rounded" />
                           <span className="min-w-0 grow">
                             <span className="line-clamp-2 text-sm font-semibold leading-tight" title={item.name}>{item.name}</span>
                             <span className={cn("block truncate text-[11px] md:hidden", on ? "text-[#001a57]/70" : "text-white/55")}>{what[0]?.title}</span>
                           </span>
-                          {outcome && outcome !== "running" && ("failed" in outcome || !outcome.ok) && <span className="hidden shrink-0 md:block"><Verdict outcome={outcome} dot /></span>}
+                          {off && <span className="hidden shrink-0 rounded bg-black/40 px-1.5 py-0.5 text-[10px] font-bold text-[#ff9a8f] md:block">OFF AIR</span>}
                           {on && <Play className="h-3.5 w-3.5 shrink-0 fill-current" />}
                         </button>
+                        <button type="button" onClick={() => love("live", item)} aria-pressed={star} title={star ? "Remove from favourites" : "Add to favourites"} aria-label={star ? "Remove from favourites" : "Add to favourites"} data-testid={`button-star-${item.id}`}
+                          className={cn("grid w-8 shrink-0 place-items-center rounded-md bg-white/5 hover:bg-white/20", star ? "text-[#ffc400]" : "text-white/30 hover:text-white")}><Star className={cn("h-4 w-4", star && "fill-current")} /></button>
                         <div className="relative hidden min-w-0 grow md:block">
                           {cells.length === 0 && <div className="absolute inset-0 flex items-center rounded-md bg-white/5 px-3 text-xs text-white/35">{guide[item.id] ? "No programme information" : ""}</div>}
                           {cells.map((p) => {
@@ -473,8 +639,6 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
                           })}
                           {now > from && now < from + span && <span className="pointer-events-none absolute inset-y-0 z-[1] w-0.5 bg-[#ff0d55]" style={{ left: `${((now - from) / span) * 100}%` }} />}
                         </div>
-                        <button type="button" onClick={() => void test(target)} disabled={busy || outcome === "running"} title="Test without playing"
-                          className={cn(ghost, "shrink-0 self-center lg:w-0 lg:overflow-hidden lg:border-0 lg:px-0 lg:opacity-0 lg:focus:w-auto lg:focus:border lg:focus:px-3 lg:focus:opacity-100 lg:group-hover:w-auto lg:group-hover:border lg:group-hover:px-3 lg:group-hover:opacity-100")} data-testid={`button-test-live-${item.id}`}>Test</button>
                       </li>
                     );
                   })}
@@ -504,12 +668,12 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
                     </div>
                   </div>
                 )}
+                <div data-testid="row-my-list">{rowOf(kind as Vod, "My List", mine(kind as Vod, "favourites"))}</div>
+                <div data-testid="row-watched">{rowOf(kind as Vod, "Watch it again", mine(kind as Vod, "history"))}</div>
+                <div data-testid="row-picks">{picks[kind as Vod]?.map((shelf) => rowOf(kind as Vod, shelf.name, shelf.items))}</div>
                 {board?.rows.map((shelf) => (
                   <Shelf key={shelf.name} shelf={shelf} onAll={shelf.name ? () => browse(kind, shelf.name) : undefined}>
-                    {shelf.items.map((item) => (
-                      <Poster key={item.id} item={item} className="w-[136px] shrink-0" on={current?.kind === kind && current.item.id === item.id && !current.episode} outcome={outcomes[key({ kind, item })]} disabled={waiting}
-                        onOpen={() => void open(kind as Vod, item)} onTest={() => void test({ kind, item })} testId={`button-play-${kind}-${item.id}`} />
-                    ))}
+                    {shelf.items.map((item) => poster(kind as Vod, item, "w-[136px] shrink-0"))}
                   </Shelf>
                 ))}
                 {board?.loading && <p className="flex items-center gap-2 py-6 text-sm text-white/60"><Loader2 className="h-4 w-4 animate-spin" /> Loading titles…</p>}
@@ -519,13 +683,10 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
               </div>
             ) : (
               <ul className="grid grid-cols-[repeat(auto-fill,minmax(128px,1fr))] gap-x-3 gap-y-4 px-1 pt-2" data-testid="poster-wall">
-                {listed.map((target) => (
-                  <Poster key={target.item.id} item={target.item} on={current?.kind === kind && current.item.id === target.item.id && !current.episode} outcome={outcomes[key(target)]} disabled={waiting}
-                    onOpen={() => void open(kind as Vod, target.item)} onTest={() => void test(target)} testId={`button-play-${kind}-${target.item.id}`} />
-                ))}
+                {channels.map((item) => poster(kind as Vod, item))}
               </ul>
             )}
-            {!home && !random && items.length > 0 && items.length < matched && (
+            {!home && !own && items.length > 0 && items.length < matched && (
               <button type="button" className={cn(ghost, "my-4")} disabled={busy} onClick={() => void fetchItems(kind, category, asked, true)} data-testid="button-more">
                 {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null} Show {Math.min(PAGE, matched - items.length)} more
               </button>
@@ -543,13 +704,13 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
                     <Picture src={detail.info?.image || detail.item.image} name={detail.item.name} className="hidden aspect-[2/3] w-28 shrink-0 rounded-md shadow-2xl sm:block" />
                     <div className="min-w-0">
                       <h3 className="text-3xl font-bold leading-tight">{detail.info?.name || detail.item.name}</h3>
-                      {detail.kind === "movie" && (
-                        <div className="mt-3 flex flex-wrap items-center gap-2">
-                          <button type="button" disabled={waiting} onClick={() => void watch({ kind: "movie", item: detail.item })} className="inline-flex items-center gap-2 rounded-md bg-white px-5 py-2 text-sm font-bold text-black hover:bg-white/85" data-testid="button-title-play"><Play className="h-4 w-4 fill-current" /> Play</button>
-                          <button type="button" className={ghost} disabled={outcomes[key({ kind: "movie", item: detail.item })] === "running"} onClick={() => void test({ kind: "movie", item: detail.item })}><FlaskConical className="h-3.5 w-3.5" /> Test</button>
-                          <Verdict outcome={outcomes[key({ kind: "movie", item: detail.item })]} />
-                        </div>
-                      )}
+                      <div className="mt-3 flex flex-wrap items-center gap-2">
+                        {detail.kind === "movie" && <button type="button" disabled={waiting} onClick={() => void watch({ kind: "movie", item: detail.item })} className="inline-flex items-center gap-2 rounded-md bg-white px-5 py-2 text-sm font-bold text-black hover:bg-white/85" data-testid="button-title-play"><Play className="h-4 w-4 fill-current" /> {seen("movie", detail.item.id) ? "Play again" : "Play"}</button>}
+                        <button type="button" onClick={() => love(detail.kind, detail.item)} aria-pressed={loved(detail.kind, detail.item.id)} className="inline-flex items-center gap-2 rounded-md bg-white/20 px-4 py-2 text-sm font-semibold text-white hover:bg-white/30" data-testid="button-my-list">
+                          {loved(detail.kind, detail.item.id) ? <><Check className="h-4 w-4" /> In My List</> : <><Plus className="h-4 w-4" /> My List</>}
+                        </button>
+                        {seen(detail.kind, detail.item.id) && <span className="inline-flex items-center gap-1 text-sm font-semibold text-[#46d369]" data-testid="text-watched"><Check className="h-4 w-4" /> {detail.kind === "movie" ? "Watched" : `${seen("series", detail.item.id)?.episodes.length ?? 0} watched`}</span>}
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -583,27 +744,26 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
                                 Season {s.season} <span className="opacity-55">· {s.episodes.length}</span>
                               </button>
                             ))}
-                            <button type="button" className={cn(ghost, "ml-auto")} disabled={busy} onClick={() => void testThese(episodes)}><FlaskConical className="h-3.5 w-3.5" /> Test this season</button>
                           </div>
                           <ul className="mt-3 divide-y divide-white/10">
                             {episodes.map((target) => {
                               const episode = target.episode!;
-                              const outcome = outcomes[key(target)];
+                              const watched = seen("series", detail.item.id)?.episodes.includes(episode.id);
                               return (
-                                <li key={episode.id} className={cn("group flex items-center gap-1 rounded-lg", current?.episode?.id === episode.id ? "bg-white/15" : "hover:bg-white/10")}>
-                                  <button type="button" disabled={waiting} onClick={() => void watch(target, episodes)} className="flex min-w-0 grow items-center gap-4 p-3 text-left" data-testid={`button-play-episode-${episode.id}`}>
+                                <li key={episode.id} className={cn("group rounded-lg", current?.episode?.id === episode.id ? "bg-white/15" : "hover:bg-white/10")}>
+                                  <button type="button" disabled={waiting} onClick={() => void watch(target, episodes)} className="flex w-full min-w-0 items-center gap-4 p-3 text-left" data-testid={`button-play-episode-${episode.id}`}>
                                     <span className="num w-6 shrink-0 text-center text-xl text-white/50">{episode.episode}</span>
-                                    <span className="relative shrink-0">
-                                      <Picture src={episode.image} name={`E ${episode.episode}`} className="aspect-video w-32 rounded-md" />
+                                    <span className="relative shrink-0 overflow-hidden rounded-md">
+                                      <Picture src={episode.image} name={`E ${episode.episode}`} className={cn("aspect-video w-32", watched && "opacity-60")} />
                                       <span className="absolute inset-0 grid place-items-center opacity-0 transition-opacity group-hover:opacity-100"><span className="grid h-9 w-9 place-items-center rounded-full border border-white bg-black/60"><Play className="h-4 w-4 fill-white" /></span></span>
+                                      {watched && <span className="absolute inset-x-0 bottom-0 h-1 bg-[#e50914]" />}
                                     </span>
                                     <span className="min-w-0 grow">
                                       <span className="flex items-baseline justify-between gap-3"><span className="truncate text-[15px] font-semibold">{plainTitle(episode)}</span>{episode.duration && episode.duration !== "00:00:00" && <span className="num shrink-0 text-xs text-white/50">{episode.duration}</span>}</span>
                                       {episode.plot && <span className="mt-0.5 line-clamp-2 text-xs text-white/60">{episode.plot}</span>}
-                                      <Verdict outcome={outcome} />
+                                      {watched && <span className="mt-0.5 inline-flex items-center gap-1 text-xs font-semibold text-[#46d369]" data-testid="tag-episode-watched"><Check className="h-3 w-3" /> Watched</span>}
                                     </span>
                                   </button>
-                                  <button type="button" onClick={() => void test(target)} disabled={busy || outcome === "running"} title="Test without playing" className={cn(ghost, "mr-2 shrink-0 lg:opacity-0 lg:focus:opacity-100 lg:group-hover:opacity-100")}>Test</button>
                                 </li>
                               );
                             })}
@@ -625,11 +785,10 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
                   <div className="truncate text-lg font-bold" data-testid="text-player-title">{title}</div>
                   {sub && <div className="truncate text-xs text-white/60">{sub}</div>}
                 </div>
-                <Verdict outcome={outcomes[key(current)]} full />
-                {playing && <Elsewhere playing={playing} />}
               </div>
               <div className="grid min-h-0 grow place-items-center px-4 pb-3">
-                <StreamScreen playing={playing} waiting={waiting} title={title} sub={sub} onPrev={step(-1)} onNext={step(1)} className="mx-auto max-h-full max-w-full lg:h-full lg:w-auto" />
+                <StreamScreen playing={playing} waiting={waiting} title={title} sub={sub} onPrev={step(-1)} onNext={step(1)} className="mx-auto max-h-full max-w-full lg:h-full lg:w-auto"
+                  idle={trouble(outcomes[key(current)]) ? <div className="absolute inset-0 grid place-items-center p-6 text-center text-sm text-[#ff9a8f]" role="alert" data-testid="text-unavailable">This can't be played right now: {trouble(outcomes[key(current)])}.</div> : undefined} />
               </div>
               {playing && browserTrouble(playing).length > 0 && <p className="shrink-0 px-4 pb-3 text-center text-xs text-white/50">{browserTrouble(playing).join(" ")}</p>}
             </div>

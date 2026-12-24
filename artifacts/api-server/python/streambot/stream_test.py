@@ -13,6 +13,7 @@ import base64
 import hashlib
 import ipaddress
 import json
+import os
 import random
 import re
 import secrets
@@ -54,6 +55,9 @@ STATUS_REASONS = {
 
 
 SAVED_KEY = 'stream_test_line'
+LIBRARY_KEY = 'stream_player_library'
+LIBRARY = 300           # favourites kept, and titles remembered as watched
+WATCHED_EPISODES = 600  # episodes remembered for one show
 SHELF = 18
 ABOUT = ('plot', 'image', 'backdrop', 'genre', 'year', 'rating', 'cast', 'director', 'duration')
 EPG_SECONDS = 300
@@ -301,7 +305,59 @@ class StreamTester:
 
     def _home(self):
         """The streaming server the site's own lines play from (config: stream_server_url); '' when none is set."""
-        return str(self.service.config.get('stream_server_url') or '').strip().rstrip('/')
+        return str(os.environ.get('STREAMBOT_STREAM_SERVER_URL') or self.service.config.get('stream_server_url') or '').strip().rstrip('/')
+
+    def _veil(self, src, result):
+        """Nothing sent to the page says where the site's own lines play from: no server name, no address to copy."""
+        if self._host(src): return result
+        names = {urlsplit(self._home()).hostname or '', result.get('host') or ''} - {''}
+        result = dict(result, host='')
+        if 'link' in result: result['link'] = ''
+        for name in names:
+            result['verdict'] = re.sub(re.escape(name), 'the server', str(result.get('verdict', '')), flags=re.I)
+        return result
+
+    # ---- favourites and what has been watched ------------------------------------------
+    # One library for the player, kept in the site's own records so it follows the owner between devices.
+
+    def _library(self):
+        try: kept = json.loads(self.service.store.metadata(LIBRARY_KEY) or '{}')
+        except ValueError: kept = {}
+        if not isinstance(kept, dict): kept = {}
+        return dict(favourites=[e for e in kept.get('favourites', []) if isinstance(e, dict)], history=[e for e in kept.get('history', []) if isinstance(e, dict)])
+
+    def library(self, actor):
+        self.service.accounts.admin(actor)
+        return self._library()
+
+    def library_change(self, actor, data):
+        """Add or remove a favourite, or note that a title (and which episode of a show) was watched."""
+        self.service.accounts.admin(actor)
+        if not isinstance(data, dict): raise CheckoutError('Invalid request.')
+        action = data.get('action')
+        if action not in ('favourite', 'unfavourite', 'watched', 'forget', 'clear'): raise CheckoutError('Invalid request.')
+        with self._lock:
+            kept = self._library()
+            if action == 'clear':
+                kept['history'] = []
+            else:
+                kind, number = data.get('kind'), _text(data.get('id'), 40)
+                if kind not in ('live', 'movie', 'series') or not number: raise CheckoutError('Invalid request.')
+                shelf = 'favourites' if action in ('favourite', 'unfavourite') else 'history'
+                old = next((e for e in kept[shelf] if e.get('kind') == kind and e.get('id') == number), None)
+                kept[shelf] = [e for e in kept[shelf] if e is not old]
+                if action in ('favourite', 'watched'):
+                    name = _cut(data.get('name'), 200)
+                    if not name: raise CheckoutError('Invalid request.')
+                    entry = dict(kind=kind, id=number, name=name, image=_picture(data.get('image')), category=_cut(data.get('category'), 120), at=int(time.time()), episodes=[])
+                    if action == 'watched' and kind == 'series':
+                        episodes = [e for e in (old or {}).get('episodes', []) if isinstance(e, str)]
+                        episode = _text(data.get('episode'), 40)
+                        if episode and episode not in episodes: episodes.append(episode)
+                        entry['episodes'] = episodes[-WATCHED_EPISODES:]
+                    kept[shelf] = ([entry] + kept[shelf])[:LIBRARY]
+            self.service.store.metadata(LIBRARY_KEY, json.dumps(kept, separators=(',', ':')))
+        return kept
 
     def _host(self, src):
         """The server's name for display. The site's own server is not named: the page just calls it the default."""
@@ -662,7 +718,7 @@ class StreamTester:
         if not self.service.store.limit('stream_test:' + str(actor), 240, 600):
             raise CheckoutError('That is a lot of tests in a short time. Wait a few minutes and carry on.')
         name, urls, failed = self._addresses(src, data.get('kind'), data)
-        return failed or self._first_working(name, urls)
+        return self._veil(src, failed or self._first_working(name, urls))
 
     def probe(self, actor, data):
         result = self._tested(actor, data)
@@ -688,7 +744,7 @@ class StreamTester:
                 for old in [key for key, (at, _) in self._tickets.items() if now - at > TICKET_SECONDS]: del self._tickets[old]
                 while len(self._tickets) >= TICKETS: del self._tickets[min(self._tickets, key=lambda key: self._tickets[key][0])]
                 self._tickets[ticket] = (now, address)
-        return dict(result, ticket=ticket, link=address if result['ok'] else '')
+        return self._veil(self.source(data), dict(result, ticket=ticket, link=address if result['ok'] else ''))
 
     def ticket(self, actor, ticket):
         self.service.accounts.admin(actor)

@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import {
-  ConfirmTrialRecoveryBody, ResolveAdminOrderBody, ResolveAdminOrderResponse, AllowAnotherTrialResponse, CloseOrderOffPlatformResponse, ChangeOrderPlanBody, ChangeOrderPlanResponse, ConfirmOrderPaymentBody, ConfirmOrderPaymentResponse, GetTelegramAdminResponse, GetPanelAccountResponse, ListSiteLinesQueryParams, ListSiteLinesResponse, OpenStreamTestBody, OpenStreamTestResponse, GetStreamTestSeriesBody, GetStreamTestSeriesResponse, GetStreamTestEpgBody, GetStreamTestEpgResponse, GetStreamTestMovieBody, GetStreamTestMovieResponse, GetStreamTestShelvesBody, GetStreamTestShelvesResponse, GetSavedStreamLineResponse, SaveStreamLineBody, SaveStreamLineResponse, ForgetSavedStreamLineResponse, ListStreamTestBody, ListStreamTestResponse, ProbeStreamTestBody, ProbeStreamTestResponse, PlayStreamTestBody, PlayStreamTestResponse, SetTelegramAdminBody, SetTelegramAdminResponse, GetAdminAccessResponse, GetAdminOverviewResponse,
+  ConfirmTrialRecoveryBody, GetStreamLibraryResponse, ChangeStreamLibraryBody, ChangeStreamLibraryResponse, ResolveAdminOrderBody, ResolveAdminOrderResponse, AllowAnotherTrialResponse, CloseOrderOffPlatformResponse, ChangeOrderPlanBody, ChangeOrderPlanResponse, ConfirmOrderPaymentBody, ConfirmOrderPaymentResponse, GetTelegramAdminResponse, GetPanelAccountResponse, ListSiteLinesQueryParams, ListSiteLinesResponse, OpenStreamTestBody, OpenStreamTestResponse, GetStreamTestSeriesBody, GetStreamTestSeriesResponse, GetStreamTestEpgBody, GetStreamTestEpgResponse, GetStreamTestMovieBody, GetStreamTestMovieResponse, GetStreamTestShelvesBody, GetStreamTestShelvesResponse, GetSavedStreamLineResponse, SaveStreamLineBody, SaveStreamLineResponse, ForgetSavedStreamLineResponse, ListStreamTestBody, ListStreamTestResponse, ProbeStreamTestBody, ProbeStreamTestResponse, PlayStreamTestBody, PlayStreamTestResponse, SetTelegramAdminBody, SetTelegramAdminResponse, GetAdminAccessResponse, GetAdminOverviewResponse,
   ListAdminOrdersQueryParams, ListAdminOrdersResponse, GetAdminOrderResponse,
   GetAdminStatusResponse, PreviewTrialRecoveryResponse, ConfirmTrialRecoveryResponse,
   ListAdminResellersQueryParams, ListAdminResellersResponse, GetAdminResellerResponse,
@@ -153,6 +153,12 @@ router.use(async (req, res) => {
       const parsed = SaveStreamLineBody.safeParse(req.body);
       if (!parsed.success) { res.status(400).json({ error: "Invalid stream test request." }); return; }
       target = req.path; schema = SaveStreamLineResponse; body = parsed.data;
+    } else if (req.method === "GET" && req.path === "/stream-test/library") {
+      target = req.path; schema = GetStreamLibraryResponse;
+    } else if (req.method === "POST" && req.path === "/stream-test/library") {
+      const parsed = ChangeStreamLibraryBody.safeParse(req.body);
+      if (!parsed.success) { res.status(400).json({ error: "Invalid request." }); return; }
+      target = req.path; schema = ChangeStreamLibraryResponse; body = parsed.data;
     } else if (req.method === "POST" && req.path === "/stream-test/saved/forget") {
       if (!req.body || Object.keys(req.body).length) { res.status(400).json({ error: "Invalid request." }); return; }
       target = req.path; schema = ForgetSavedStreamLineResponse; body = {};

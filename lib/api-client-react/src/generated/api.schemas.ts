@@ -1337,6 +1337,67 @@ export interface StreamTestCounts {
   series: number;
 }
 
+export type StreamLibraryEntryKind =
+  (typeof StreamLibraryEntryKind)[keyof typeof StreamLibraryEntryKind];
+
+export const StreamLibraryEntryKind = {
+  live: "live",
+  movie: "movie",
+  series: "series",
+} as const;
+
+export interface StreamLibraryEntry {
+  kind: StreamLibraryEntryKind;
+  id: string;
+  name: string;
+  image: string;
+  category: string;
+  /** When it was added or last watched */
+  at: number;
+  /** The episodes of a show that have been watched */
+  episodes: string[];
+}
+
+export interface StreamLibrary {
+  favourites: StreamLibraryEntry[];
+  history: StreamLibraryEntry[];
+}
+
+export type StreamLibraryChangeAction =
+  (typeof StreamLibraryChangeAction)[keyof typeof StreamLibraryChangeAction];
+
+export const StreamLibraryChangeAction = {
+  favourite: "favourite",
+  unfavourite: "unfavourite",
+  watched: "watched",
+  forget: "forget",
+  clear: "clear",
+} as const;
+
+export type StreamLibraryChangeKind =
+  (typeof StreamLibraryChangeKind)[keyof typeof StreamLibraryChangeKind];
+
+export const StreamLibraryChangeKind = {
+  live: "live",
+  movie: "movie",
+  series: "series",
+} as const;
+
+export interface StreamLibraryChange {
+  action: StreamLibraryChangeAction;
+  kind?: StreamLibraryChangeKind;
+  /** @maxLength 40 */
+  id?: string;
+  /** @maxLength 300 */
+  name?: string;
+  /** @maxLength 600 */
+  image?: string;
+  /** @maxLength 300 */
+  category?: string;
+  /** @maxLength 40 */
+  episode?: string;
+}
+
 export interface StreamTestSaved {
   saved: boolean;
   /** The saved line's server */

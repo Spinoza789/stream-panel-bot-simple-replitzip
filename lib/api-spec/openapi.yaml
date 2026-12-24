@@ -498,6 +498,28 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/StreamTestSaved" }
+  /admin/stream-test/library:
+    get:
+      operationId: getStreamLibrary
+      responses:
+        "200":
+          description: The player's favourites and what has been watched
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StreamLibrary" }
+    post:
+      operationId: changeStreamLibrary
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/StreamLibraryChange" }
+      responses:
+        "200":
+          description: The library after the change
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StreamLibrary" }
   /admin/panel-account:
     get:
       operationId: getPanelAccount
@@ -1794,6 +1816,34 @@ components:
         live: { type: integer, description: -1 until the list has been read }
         movies: { type: integer }
         series: { type: integer }
+    StreamLibraryEntry:
+      type: object
+      required: [kind, id, name, image, category, at, episodes]
+      properties:
+        kind: { type: string, enum: [live, movie, series] }
+        id: { type: string }
+        name: { type: string }
+        image: { type: string }
+        category: { type: string }
+        at: { type: integer, description: When it was added or last watched, Unix seconds }
+        episodes: { type: array, items: { type: string }, description: The episodes of a show that have been watched }
+    StreamLibrary:
+      type: object
+      required: [favourites, history]
+      properties:
+        favourites: { type: array, items: { $ref: "#/components/schemas/StreamLibraryEntry" } }
+        history: { type: array, items: { $ref: "#/components/schemas/StreamLibraryEntry" } }
+    StreamLibraryChange:
+      type: object
+      required: [action]
+      properties:
+        action: { type: string, enum: [favourite, unfavourite, watched, forget, clear] }
+        kind: { type: string, enum: [live, movie, series] }
+        id: { type: string, maxLength: 40 }
+        name: { type: string, maxLength: 300 }
+        image: { type: string, maxLength: 600 }
+        category: { type: string, maxLength: 300 }
+        episode: { type: string, maxLength: 40 }
     StreamTestSaved:
       type: object
       required: [saved, host]

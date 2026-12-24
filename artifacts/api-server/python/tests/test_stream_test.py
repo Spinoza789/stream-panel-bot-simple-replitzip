@@ -172,8 +172,36 @@ class StreamTesterTests(unittest.TestCase):
         self.assertEqual((opened['mode'], opened['host'], opened['account']['status']), ('xtream', '', 'Active'))
         self.assertEqual(self.tester.save(ADMIN, dict(username='alice', password='s3cret')), dict(saved=True, host=''))
         self.assertEqual(len(self.tester.list(ADMIN, dict(saved=True, kind='live'))['items']), 2)
+        # Playing from the site's own server gives the page a ticket and nothing that names the server.
+        self.server.pages[BASE + '/alice/s3cret/11'] = Answer(body=TS)
+        played = self.tester.play(ADMIN, dict(saved=True, kind='live', id='11'))
+        self.assertTrue(played['ok']); self.assertRegex(played['ticket'], '^[0-9a-f]{32}$')
+        self.assertEqual((played['host'], played['link']), ('', ''))
+        self.assertNotIn('tv.example', json.dumps(played)); self.assertNotIn('s3cret', json.dumps(played))
+        failed = self.tester.probe(ADMIN, dict(saved=True, kind='live', id='12'))
+        self.assertFalse(failed['ok']); self.assertNotIn('tv.example', json.dumps(failed))
         self.put('http://other.example/player_api.php?' + LOGIN, dict(user_info=dict(auth=1, status='Active')))
         self.assertEqual(self.tester.open(ADMIN, dict(server='http://other.example', username='alice', password='s3cret'))['host'], 'other.example')  # a custom URL still works
+
+    def test_favourites_and_what_has_been_watched_are_remembered(self):
+        self.assertEqual(self.tester.library(ADMIN), dict(favourites=[], history=[]))
+        with self.assertRaises(CheckoutError): self.tester.library(4242)  # owner only
+        dune = dict(kind='movie', id='21', name='Dune', image='https://img.example/dune.jpg', category='Sci-Fi')
+        self.tester.library_change(ADMIN, dict(dune, action='favourite'))
+        kept = self.tester.library_change(ADMIN, dict(dune, action='favourite'))  # twice is still once
+        self.assertEqual([(e['kind'], e['id'], e['name'], e['image'], e['category']) for e in kept['favourites']], [('movie', '21', 'Dune', 'https://img.example/dune.jpg', 'Sci-Fi')])
+        show = dict(kind='series', id='31', name='Dark', category='Drama')
+        self.tester.library_change(ADMIN, dict(show, action='watched', episode='900'))
+        self.tester.library_change(ADMIN, dict(dune, action='watched'))
+        kept = self.tester.library_change(ADMIN, dict(show, action='watched', episode='901'))
+        self.assertEqual([(e['id'], e['episodes']) for e in kept['history']], [('31', ['900', '901']), ('21', [])])  # latest first, episodes kept
+        self.assertEqual(self.tester.library(ADMIN), kept)
+        self.assertEqual(self.tester.library_change(ADMIN, dict(dune, action='unfavourite'))['favourites'], [])
+        self.assertEqual([e['id'] for e in self.tester.library_change(ADMIN, dict(kind='series', id='31', action='forget'))['history']], ['21'])
+        self.assertEqual(self.tester.library_change(ADMIN, dict(action='clear'))['history'], [])
+        for bad in (dict(action='nope'), dict(action='favourite', kind='movie', id='1'), dict(action='watched', kind='radio', id='1', name='x'), dict(dune, action='favourite', image='javascript:alert(1)', id='')):
+            with self.assertRaises(CheckoutError): self.tester.library_change(ADMIN, bad)
+        with self.assertRaises(CheckoutError): self.tester.library_change(4242, dict(dune, action='favourite'))
         self.service.config['stream_server_url'] = ''
         with self.assertRaises(CheckoutError): self.tester.open(ADMIN, dict(username='alice', password='s3cret'))
 

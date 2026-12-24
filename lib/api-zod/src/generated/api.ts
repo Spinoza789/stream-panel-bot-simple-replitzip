@@ -1250,6 +1250,84 @@ export const ForgetSavedStreamLineResponse = zod.object({
   host: zod.string().describe("The saved line's server"),
 });
 
+export const GetStreamLibraryResponse = zod.object({
+  favourites: zod.array(
+    zod.object({
+      kind: zod.enum(["live", "movie", "series"]),
+      id: zod.string(),
+      name: zod.string(),
+      image: zod.string(),
+      category: zod.string(),
+      at: zod.number().int().describe("When it was added or last watched"),
+      episodes: zod
+        .array(zod.string())
+        .describe("The episodes of a show that have been watched"),
+    }),
+  ),
+  history: zod.array(
+    zod.object({
+      kind: zod.enum(["live", "movie", "series"]),
+      id: zod.string(),
+      name: zod.string(),
+      image: zod.string(),
+      category: zod.string(),
+      at: zod.number().int().describe("When it was added or last watched"),
+      episodes: zod
+        .array(zod.string())
+        .describe("The episodes of a show that have been watched"),
+    }),
+  ),
+});
+
+export const changeStreamLibraryBodyIdMax = 40;
+
+export const changeStreamLibraryBodyNameMax = 300;
+
+export const changeStreamLibraryBodyImageMax = 600;
+
+export const changeStreamLibraryBodyCategoryMax = 300;
+
+export const changeStreamLibraryBodyEpisodeMax = 40;
+
+export const ChangeStreamLibraryBody = zod.object({
+  action: zod.enum(["favourite", "unfavourite", "watched", "forget", "clear"]),
+  kind: zod.enum(["live", "movie", "series"]).optional(),
+  id: zod.string().max(changeStreamLibraryBodyIdMax).optional(),
+  name: zod.string().max(changeStreamLibraryBodyNameMax).optional(),
+  image: zod.string().max(changeStreamLibraryBodyImageMax).optional(),
+  category: zod.string().max(changeStreamLibraryBodyCategoryMax).optional(),
+  episode: zod.string().max(changeStreamLibraryBodyEpisodeMax).optional(),
+});
+
+export const ChangeStreamLibraryResponse = zod.object({
+  favourites: zod.array(
+    zod.object({
+      kind: zod.enum(["live", "movie", "series"]),
+      id: zod.string(),
+      name: zod.string(),
+      image: zod.string(),
+      category: zod.string(),
+      at: zod.number().int().describe("When it was added or last watched"),
+      episodes: zod
+        .array(zod.string())
+        .describe("The episodes of a show that have been watched"),
+    }),
+  ),
+  history: zod.array(
+    zod.object({
+      kind: zod.enum(["live", "movie", "series"]),
+      id: zod.string(),
+      name: zod.string(),
+      image: zod.string(),
+      category: zod.string(),
+      at: zod.number().int().describe("When it was added or last watched"),
+      episodes: zod
+        .array(zod.string())
+        .describe("The episodes of a show that have been watched"),
+    }),
+  ),
+});
+
 export const GetPanelAccountResponse = zod.object({
   username: zod.string(),
   url: zod.string(),

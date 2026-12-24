@@ -104,8 +104,12 @@ const control = "grid h-9 w-9 shrink-0 place-items-center rounded-full text-whit
  * The screen of the stream tester: plays whatever it is handed, in place, with its own controls.
  * Keys while it has focus: space play/pause, ←/→ skip 10 seconds, ↑/↓ volume, M mute, F full screen, N/P next and previous.
  */
-export function StreamScreen({ playing, waiting, title, sub, onPrev, onNext, idle, className }: {
+export function StreamScreen({ playing, waiting, title, sub, onPrev, onNext, idle, className, overlay, onKey }: {
   playing: NowPlaying | null; waiting?: boolean; title?: string; sub?: string; onPrev?: () => void; onNext?: () => void; idle?: ReactNode; className?: string;
+  /** Drawn over the picture, inside the frame, so it is still there in full screen: `whole` is full screen, `bar` is whether the controls are showing. */
+  overlay?: (state: { whole: boolean; bar: boolean }) => ReactNode;
+  /** Keys the page wants first, such as changing channel; true means the key was used. */
+  onKey?: (key: string, whole: boolean) => boolean;
 }) {
   // The effect waits for the video element itself, wherever the screen is mounted.
   const [el, setEl] = useState<HTMLVideoElement | null>(null);
@@ -208,6 +212,9 @@ export function StreamScreen({ playing, waiting, title, sub, onPrev, onNext, idl
     return () => document.removeEventListener("fullscreenchange", changed);
   }, []);
 
+  // In full screen the keys must keep working when the button that had the focus goes away, as it does between channels.
+  useEffect(() => { if (whole && frame.current && !frame.current.contains(document.activeElement)) frame.current.focus(); });
+
   // The controls step aside after a few quiet seconds while something is playing.
   const wake = useCallback(() => {
     setShown(true);
@@ -235,13 +242,14 @@ export function StreamScreen({ playing, waiting, title, sub, onPrev, onNext, idl
     else void (el as (HTMLVideoElement & { requestPictureInPicture?: () => Promise<unknown> }) | null)?.requestPictureInPicture?.().catch(() => undefined);
   };
   const keys = (e: KeyboardEvent) => {
-    if (!playing || e.altKey || e.ctrlKey || e.metaKey || (e.target as HTMLElement).tagName === "INPUT") return;
+    if ((!playing && !onKey) || e.altKey || e.ctrlKey || e.metaKey || (e.target as HTMLElement).tagName === "INPUT") return;
     const key = e.key.toLowerCase();
+    if (onKey?.(key, whole)) { e.preventDefault(); wake(); return; }
     const act: Record<string, () => void> = {
       " ": toggle, k: toggle, arrowleft: () => skip(-10), arrowright: () => skip(10), arrowup: () => loud((el?.muted ? 0 : el?.volume ?? 1) + 0.1),
       arrowdown: () => loud((el?.muted ? 0 : el?.volume ?? 1) - 0.1), m: mute, f: fullScreen, n: () => onNext?.(), p: () => onPrev?.(),
     };
-    if (act[key]) { e.preventDefault(); act[key](); wake(); }
+    if (playing && act[key]) { e.preventDefault(); act[key](); wake(); }
   };
   const quiet = muted || volume === 0;
   const busy = waiting || (playing && !problem && (!started || stalled));
@@ -262,9 +270,10 @@ export function StreamScreen({ playing, waiting, title, sub, onPrev, onNext, idl
           <Play className="h-7 w-7 fill-current" />
         </button>
       )}
+      {overlay?.({ whole, bar })}
       {playing && (
         <>
-          <div className={cn("pointer-events-none absolute inset-x-0 top-0 bg-gradient-to-b from-black/75 to-transparent px-4 pb-8 pt-3 transition-opacity duration-300", bar ? "opacity-100" : "opacity-0")}>
+          <div className={cn("pointer-events-none absolute inset-x-0 top-0 bg-gradient-to-b from-black/75 to-transparent px-4 pb-8 pt-3 transition-opacity duration-300", bar && !(whole && overlay) ? "opacity-100" : "opacity-0")}>
             <div className="truncate text-sm font-semibold text-white">{title || playing.name}</div>
             {sub && <div className="truncate text-xs text-white/70">{sub}</div>}
           </div>
@@ -272,7 +281,7 @@ export function StreamScreen({ playing, waiting, title, sub, onPrev, onNext, idl
             {problem && (
               <p className="mb-2 flex items-start gap-2 rounded-md bg-black/70 p-2 text-sm text-[#ff8a80]" role="alert" data-testid="text-player-problem">
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>{problem} The stream itself passed its test, so open it in VLC to watch it.</span>
+                <span>{problem}</span>
               </p>
             )}
             {!live && (
