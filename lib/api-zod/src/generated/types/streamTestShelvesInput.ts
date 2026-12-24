@@ -22,6 +22,8 @@ export interface StreamTestShelvesInput {
   /** Use the owner's saved line instead of a link or login */
   saved?: boolean;
   kind: StreamTestShelvesInputKind;
+  /** The PIN has been given */
+  adult?: boolean;
   /**
    * @minimum 0
    * @maximum 5000

@@ -9,4 +9,6 @@
 export interface StreamTestCategory {
   name: string;
   count: number;
+  /** An adult group */
+  adult: boolean;
 }

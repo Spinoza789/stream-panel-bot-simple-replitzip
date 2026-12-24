@@ -14,7 +14,7 @@ import {
 } from "@workspace/api-zod";
 import { authConfigured, sessionActor, ownerState, requireOwner } from "../lib/admin-auth";
 import { adminRequest } from "../lib/python-bridge";
-import { converterState, relayConverted, relayPicture, relayStream } from "../lib/stream-relay";
+import { converterState, relayConverted, relayTracks, relaySubtitles, relayPicture, relayStream } from "../lib/stream-relay";
 import {
   GetAdminNotificationsResponse, PreviewAdminNotificationBody, PreviewAdminNotificationResponse,
   SendAdminNotificationBody, SendAdminNotificationResponse, CancelAdminNotificationResponse,
@@ -79,7 +79,11 @@ router.get("/stream-test/watch/:ticket", async (req, res) => {
     // ?convert=live|film|sound|dub: the browser cannot decode this one, so it is converted on the way through.
     const convert = req.query.convert;
     const from = typeof req.query.from === "string" && /^\d{1,5}$/.test(req.query.from) ? Number(req.query.from) : 0;
-    if (convert === "live" || convert === "film" || convert === "sound" || convert === "dub") await relayConverted(data.url, convert, res, undefined, from);
+    // ?tracks=1: which sound tracks and subtitles a film has. ?subtitles=<n>: one of them, as text. &audio=<n>: the sound track to play.
+    const voice = typeof req.query.audio === "string" && /^\d{1,2}$/.test(req.query.audio) ? Number(req.query.audio) : 0;
+    if (req.query.tracks === "1") await relayTracks(data.url, res);
+    else if (typeof req.query.subtitles === "string" && /^\d{1,2}$/.test(req.query.subtitles)) await relaySubtitles(data.url, Number(req.query.subtitles), res);
+    else if (convert === "live" || convert === "film" || convert === "sound" || convert === "dub") await relayConverted(data.url, convert, res, undefined, from, voice);
     else {
       // ?paced=<seconds>: a recording this long, sent at the speed it plays and not all at once.
       const paced = typeof req.query.paced === "string" && /^\d{1,6}$/.test(req.query.paced) ? Number(req.query.paced) : 0;

@@ -9,6 +9,10 @@ import { lookup } from "node:dns/promises";
 import { BlockList, isIP } from "node:net";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { Readable } from "node:stream";
+import { createHash } from "node:crypto";
+import { mkdir, readFile, readdir, stat, unlink, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import type { Request, Response } from "express";
 
 const PLAYER = "VLC/3.0.20 LibVLC/3.0.20"; // streaming servers commonly refuse anything that is not a player
@@ -107,7 +111,69 @@ export async function relayStream(start: string, req: Request, res: Response, al
 const PICTURE_BYTES = 6 * 1024 * 1024;
 
 /** Passes on one poster or logo. Anything that is not a picture, is too large or is not on a public host is refused. */
+// Pictures already fetched are kept, a few in memory and more on disk, so a poster wall seen before appears at once
+// and the server they come from is asked once, not on every visit. Both stores are capped and the oldest go first.
+const PICTURE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif", "image/avif"];
+const PICTURE_AGE = 30 * 24 * 3600;
+const MEMORY_BYTES = 32 * 1024 * 1024;
+const SHELF_FILES = 4000;
+const shelfDir = () => process.env.STREAM_PICTURE_DIR || path.join(os.tmpdir(), "stream-pictures");
+const recent = new Map<string, { type: string; body: Buffer }>();
+let recentBytes = 0, shelved = 0, tidying = false;
+
+function remember(name: string, type: string, body: Buffer) {
+  const old = recent.get(name);
+  if (old) { recentBytes -= old.body.length; recent.delete(name); }
+  recent.set(name, { type, body }); recentBytes += body.length;
+  for (const [first, held] of recent) { if (recentBytes <= MEMORY_BYTES) break; recent.delete(first); recentBytes -= held.body.length; }
+}
+
+async function tidy() {
+  if (tidying) return;
+  tidying = true;
+  try {
+    const names = await readdir(shelfDir());
+    if (names.length <= SHELF_FILES) return;
+    const aged = await Promise.all(names.map(async (name) => ({ name, at: (await stat(path.join(shelfDir(), name)).catch(() => null))?.mtimeMs ?? 0 })));
+    aged.sort((a, b) => a.at - b.at);
+    for (const each of aged.slice(0, names.length - Math.floor(SHELF_FILES * 0.8))) await unlink(path.join(shelfDir(), each.name)).catch(() => undefined);
+  } catch { /* no shelf, nothing to tidy */ } finally { tidying = false; }
+}
+
+async function kept(name: string) {
+  const held = recent.get(name);
+  if (held) { recent.delete(name); recent.set(name, held); return held; }
+  try {
+    const file = await readFile(path.join(shelfDir(), name));
+    const type = PICTURE_TYPES[file[0]];
+    if (!type || file.length < 2) return null;
+    const found = { type, body: file.subarray(1) };
+    remember(name, type, found.body);
+    return found;
+  } catch { return null; }
+}
+
+async function keep(name: string, type: string, body: Buffer) {
+  remember(name, type, body);
+  try {
+    await mkdir(shelfDir(), { recursive: true });
+    await writeFile(path.join(shelfDir(), name), Buffer.concat([Buffer.from([PICTURE_TYPES.indexOf(type)]), body]));
+    if ((shelved += 1) % 200 === 1) void tidy();
+  } catch { /* a disk that cannot be written to only means the picture is fetched again later */ }
+}
+
+function sendPicture(res: Response, type: string, body: Buffer) {
+  res.status(200);
+  res.setHeader("Content-Type", type);
+  res.setHeader("Cache-Control", `private, max-age=${PICTURE_AGE}, immutable`);
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.end(body);
+}
+
 export async function relayPicture(start: string, res: Response, allowed: (hostname: string) => Promise<boolean> = publicHost) {
+  const name = createHash("sha256").update(start).digest("hex");
+  const had = await kept(name);
+  if (had) { sendPicture(res, had.type, had.body); return; }
   const stop = AbortSignal.timeout(15_000);
   let url = start;
   for (let hop = 0; hop <= REDIRECTS; hop += 1) {
@@ -123,17 +189,14 @@ export async function relayPicture(start: string, res: Response, allowed: (hostn
     }
     const type = (upstream.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
     const size = Number(upstream.headers.get("content-length") || 0);
-    if (!upstream.ok || !upstream.body || !/^image\/(jpeg|png|webp|gif|avif)$/.test(type) || size > PICTURE_BYTES) {
+    if (!upstream.ok || !upstream.body || !PICTURE_TYPES.includes(type) || size > PICTURE_BYTES) {
       await upstream.body?.cancel();
       res.sendStatus(404); return;
     }
     const picture = Buffer.from(await upstream.arrayBuffer());
     if (picture.length > PICTURE_BYTES) { res.sendStatus(404); return; }
-    res.status(200);
-    res.setHeader("Content-Type", type);
-    res.setHeader("Cache-Control", "private, max-age=86400");
-    res.setHeader("X-Content-Type-Options", "nosniff");
-    res.end(picture);
+    sendPicture(res, type, picture);
+    void keep(name, type, picture);
     return;
   }
   res.sendStatus(404);
@@ -216,7 +279,7 @@ async function openUpstream(start: string, signal: AbortSignal, allowed: (hostna
  * paced at its own speed; "sound" keeps the picture as it is and only re-encodes sound the browser cannot play,
  * and "dub" does the same for a film or episode. A film or episode can be started `from` so many seconds in.
  */
-export async function relayConverted(start: string, mode: "live" | "film" | "sound" | "dub", res: Response, allowed: (hostname: string) => Promise<boolean> = publicHost, from = 0) {
+export async function relayConverted(start: string, mode: "live" | "film" | "sound" | "dub", res: Response, allowed: (hostname: string) => Promise<boolean> = publicHost, from = 0, voice = 0) {
   const file = mode === "film" || mode === "dub";
   converting?.stop();
   const abort = new AbortController();
@@ -248,7 +311,7 @@ export async function relayConverted(start: string, mode: "live" | "film" | "sou
     // A file is sent at the speed it plays. To start part-way in, everything before that point is read through at
     // full speed and dropped: the file comes down a pipe, so there is no jumping ahead in it.
     ...(file ? ["-readrate", "1", "-readrate_initial_burst", "8", ...(from > 0 ? ["-ss", String(from)] : [])] : []), "-i", "pipe:0",
-    "-map", "0:v:0", ...(sound === "absent" ? ["-an"] : ["-map", "0:a:0?"]), "-sn", "-dn",
+    "-map", "0:v:0", ...(sound === "absent" ? ["-an"] : ["-map", `0:a:${file ? voice : 0}?`]), "-sn", "-dn",
     ...(mode === "sound" || mode === "dub" ? ["-c:v", "copy"] : [
       // The lightest settings that still look right: a small server has to decode HEVC and encode this in real time.
       "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-crf", "26", "-maxrate", "3000k", "-bufsize", "6000k",
@@ -280,5 +343,76 @@ export async function relayConverted(start: string, mode: "live" | "film" | "sou
     res.setHeader("X-Accel-Buffering", "no");
     res.write(first);
     ffmpeg!.stdout!.pipe(res);
+  });
+}
+
+// ---- a film's other sound tracks and its subtitles -------------------------------------------------
+//
+// Browsers show neither for most files, so the gateway reads them out. As with conversion, ffmpeg and
+// ffprobe are only ever fed down a pipe by the gateway and never open an address themselves.
+
+const TEXT_SUBTITLES = ["subrip", "ass", "ssa", "mov_text", "webvtt", "text"];
+export type Tracks = { audio: { index: number; language: string; title: string }[]; subtitles: { index: number; language: string; title: string }[] };
+
+/** The sound tracks and the subtitles (those written as text) a film or episode carries; empty lists when that cannot be told. */
+export async function relayTracks(start: string, res: Response, allowed: (hostname: string) => Promise<boolean> = publicHost) {
+  const none: Tracks = { audio: [], subtitles: [] };
+  const abort = new AbortController();
+  res.on("close", () => abort.abort());
+  const upstream = await openUpstream(start, abort.signal, allowed);
+  if (typeof upstream === "string") { res.json(none); return; }
+  const source = Readable.fromWeb(upstream.body as Parameters<typeof Readable.fromWeb>[0]);
+  const found = await new Promise<Tracks>((done) => {
+    const probe = spawn(FFPROBE, ["-v", "error", "-protocol_whitelist", "pipe,fd", "-probesize", "8000000", "-analyzeduration", "3000000",
+      "-show_entries", "stream=codec_type,codec_name:stream_tags=language,title", "-of", "json", "-i", "pipe:0"], { stdio: ["pipe", "pipe", "ignore"] });
+    let said = "";
+    const timer = setTimeout(() => probe.kill("SIGKILL"), 6000); // a file that keeps its index at the end cannot be read this way
+    source.on("error", () => probe.stdin?.destroy());
+    probe.stdin?.on("error", () => undefined); // it stops reading once it has seen enough
+    probe.stdout?.on("data", (chunk: Buffer) => { if (said.length < 400_000) said += chunk.toString("utf8"); });
+    probe.on("error", () => { clearTimeout(timer); done(none); });
+    probe.on("exit", () => {
+      clearTimeout(timer);
+      try {
+        const streams = (JSON.parse(said) as { streams?: { codec_type?: string; codec_name?: string; tags?: { language?: string; title?: string } }[] }).streams ?? [];
+        const tidy = (value?: string) => (typeof value === "string" ? value.replace(/[^\p{L}\p{N} .,()&'+-]/gu, "").trim().slice(0, 60) : "");
+        const of = (type: string) => streams.filter((each) => each.codec_type === type)
+          .map((each, index) => ({ index, language: tidy(each.tags?.language).toLowerCase().slice(0, 8), title: tidy(each.tags?.title), codec: each.codec_name ?? "" }));
+        done({ audio: of("audio").slice(0, 16).map(({ codec: _codec, ...track }) => track),
+          subtitles: of("subtitle").filter((each) => TEXT_SUBTITLES.includes(each.codec)).slice(0, 60).map(({ codec: _codec, ...track }) => track) });
+      } catch { done(none); }
+    });
+    source.pipe(probe.stdin!);
+  });
+  abort.abort(); source.destroy();
+  if (res.headersSent || res.destroyed) return;
+  res.setHeader("Cache-Control", "private, max-age=600");
+  res.json(found);
+}
+
+/** One subtitle track of a film or episode as WebVTT, sent as it is read out of the file. */
+export async function relaySubtitles(start: string, index: number, res: Response, allowed: (hostname: string) => Promise<boolean> = publicHost) {
+  const abort = new AbortController();
+  let ffmpeg: ChildProcess | null = null;
+  res.on("close", () => { abort.abort(); ffmpeg?.kill("SIGKILL"); });
+  const upstream = await openUpstream(start, abort.signal, allowed);
+  if (typeof upstream === "string") { res.status(502).json({ error: upstream }); return; }
+  const source = Readable.fromWeb(upstream.body as Parameters<typeof Readable.fromWeb>[0]);
+  source.on("error", () => ffmpeg?.stdin?.destroy());
+  ffmpeg = spawn(FFMPEG, ["-hide_banner", "-loglevel", "error", "-nostdin", "-protocol_whitelist", "pipe,fd", "-i", "pipe:0",
+    "-map", `0:s:${index}`, "-vn", "-an", "-dn", "-flush_packets", "1", "-f", "webvtt", "pipe:1"], { stdio: ["pipe", "pipe", "ignore"] });
+  let sent = false;
+  ffmpeg.on("error", () => { abort.abort(); if (!res.headersSent) res.status(501).json({ error: "This server cannot read subtitles: ffmpeg is not installed." }); else res.destroy(); });
+  ffmpeg.on("exit", () => { abort.abort(); source.destroy(); if (!sent && !res.headersSent) res.status(502).json({ error: "The subtitles could not be read." }); else res.end(); });
+  ffmpeg.stdin?.on("error", () => source.destroy());
+  source.pipe(ffmpeg.stdin!);
+  ffmpeg.stdout?.once("data", (first: Buffer) => {
+    sent = true;
+    res.status(200);
+    res.setHeader("Content-Type", "text/vtt; charset=utf-8");
+    res.setHeader("Cache-Control", "no-store, no-transform");
+    res.setHeader("X-Accel-Buffering", "no");
+    res.write(first);
+    ffmpeg!.stdout!.pipe(res, { end: false });
   });
 }

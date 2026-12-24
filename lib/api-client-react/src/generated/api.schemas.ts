@@ -1122,6 +1122,8 @@ export interface StreamTestListInput {
   /** Use the owner's saved line instead of a link or login */
   saved?: boolean;
   kind: StreamTestListInputKind;
+  /** The PIN has been given */
+  adult?: boolean;
   /** @maxLength 80 */
   q?: string;
   /**
@@ -1321,6 +1323,8 @@ export interface StreamTestShelvesInput {
   /** Use the owner's saved line instead of a link or login */
   saved?: boolean;
   kind: StreamTestShelvesInputKind;
+  /** The PIN has been given */
+  adult?: boolean;
   /**
    * @minimum 0
    * @maximum 5000
@@ -1450,6 +1454,10 @@ export interface StreamReminder {
 }
 
 export interface StreamLibrary {
+  /** Whether a PIN has been chosen for the adult groups. The PIN itself is never sent */
+  pin: boolean;
+  /** Groups left out of the lists, each written "kind:name" */
+  hidden: string[];
   reminders: StreamReminder[];
   favourites: StreamLibraryEntry[];
   history: StreamLibraryEntry[];
@@ -1467,6 +1475,10 @@ export const StreamLibraryChangeAction = {
   remind: "remind",
   unremind: "unremind",
   progress: "progress",
+  hide: "hide",
+  unhide: "unhide",
+  pin: "pin",
+  unlock: "unlock",
 } as const;
 
 export type StreamLibraryChangeKind =
@@ -1480,6 +1492,22 @@ export const StreamLibraryChangeKind = {
 
 export interface StreamLibraryChange {
   action: StreamLibraryChangeAction;
+  /**
+   * The PIN to check or to set
+   * @maxLength 4
+   */
+  pin?: string;
+  /**
+   * The PIN in use
+   * @maxLength 4
+   */
+  old?: string;
+  /**
+   * The groups to hide or show again
+   * @maxItems 600
+   * @items.maxLength 200
+   */
+  names?: string[];
   /**
    * @minimum 0
    * @maximum 86400
@@ -1535,6 +1563,8 @@ export interface StreamTestOpened {
 export interface StreamTestCategory {
   name: string;
   count: number;
+  /** An adult group */
+  adult: boolean;
 }
 
 export interface StreamTestList {

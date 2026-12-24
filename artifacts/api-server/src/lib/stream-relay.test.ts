@@ -1,6 +1,6 @@
 // A viewer leaving while a conversion is still starting must never take the server down.
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import http from "node:http";
@@ -54,6 +54,41 @@ test("a recording is passed on at the speed it plays, and leaving part-way does 
     await new Promise((done) => setTimeout(done, 500)); // an unhandled stream error fails the test here
   } finally {
     viewer.destroy();
+    for (const server of [gateway, source]) { server.closeAllConnections(); server.close(); }
+  }
+});
+
+test("a picture is fetched from its server once and kept", async () => {
+  process.env.STREAM_PICTURE_DIR = mkdtempSync(path.join(tmpdir(), "pictures-"));
+  const { relayPicture } = await import("./stream-relay");
+  let asked = 0;
+  const source = http.createServer((req, res) => {
+    asked += 1;
+    if (req.url === "/page") { res.writeHead(200, { "Content-Type": "text/html" }); res.end("<p>not a picture</p>"); return; }
+    res.writeHead(200, { "Content-Type": "image/png" }); res.end(Buffer.from("a small picture"));
+  });
+  await new Promise<void>((done) => source.listen(0, "127.0.0.1", done));
+  const from = `http://127.0.0.1:${(source.address() as AddressInfo).port}`;
+  const app = express();
+  app.get("/", (req, res) => { void relayPicture(String(req.query.u), res, async () => true).catch(() => res.sendStatus(502)); });
+  const gateway = http.createServer(app);
+  await new Promise<void>((done) => gateway.listen(0, "127.0.0.1", done));
+  const get = (address: string) => fetch(`http://127.0.0.1:${(gateway.address() as AddressInfo).port}/?u=${encodeURIComponent(address)}`);
+  try {
+    for (let visit = 0; visit < 3; visit += 1) {
+      const got = await get(`${from}/poster.png`);
+      assert.equal(got.status, 200);
+      assert.equal(got.headers.get("content-type"), "image/png");
+      assert.match(got.headers.get("cache-control") ?? "", /max-age=2592000, immutable/);
+      assert.equal(await got.text(), "a small picture");
+    }
+    assert.equal(asked, 1, "the second and third visits never reach the picture's server");
+    await new Promise((done) => setTimeout(done, 200));
+    assert.equal(readdirSync(process.env.STREAM_PICTURE_DIR).length, 1, "and a copy is on disk for after a restart");
+    assert.equal((await get(`${from}/page`)).status, 404);
+    assert.equal((await get(`${from}/page`)).status, 404);
+    assert.equal(asked, 3, "something that is not a picture is never kept");
+  } finally {
     for (const server of [gateway, source]) { server.closeAllConnections(); server.close(); }
   }
 });

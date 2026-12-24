@@ -23,6 +23,8 @@ export interface StreamTestListInput {
   /** Use the owner's saved line instead of a link or login */
   saved?: boolean;
   kind: StreamTestListInputKind;
+  /** The PIN has been given */
+  adult?: boolean;
   /** @maxLength 80 */
   q?: string;
   /**

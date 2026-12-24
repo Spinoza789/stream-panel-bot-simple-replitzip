@@ -12,6 +12,7 @@ import array
 from datetime import datetime, timedelta
 import base64
 import hashlib
+import hmac
 import ipaddress
 import json
 import math
@@ -65,11 +66,17 @@ WATCHED_EPISODES = 600  # episodes remembered for one show
 SHELF = 18
 ABOUT = ('plot', 'image', 'backdrop', 'genre', 'year', 'rating', 'cast', 'director', 'duration')
 EPG_KEY = 'stream_epg'
-EPG_AHEAD = 30 * 3600    # how far ahead a saved guide runs: a day, and enough to reach the next refresh
-EPG_ROWS = 120           # programmes saved for one channel
+EPG_AHEAD = 56 * 3600    # how far ahead a saved guide runs: it is fetched once a day, so the page's window is always covered
+EPG_ROWS = 220           # programmes saved for one channel
 EPG_BLURB = 300
-EPG_WINDOW = 8 * 3600    # how far ahead the page is given
-EPG_SHOWN = 30
+EPG_WINDOW = 30 * 3600   # how far ahead the page is given: the rest of today and tomorrow
+EPG_SHOWN = 110
+EPG_DETAILED = 8 * 3600  # programmes starting later than this are sent with a shorter blurb
+EPG_BRIEF = 140
+HIDDEN = 600             # groups that can be hidden
+ADULT = re.compile(r'adult|xxx|18\s?\+|\+\s?18|porn|erotic', re.I)  # how servers name the groups a PIN is kept on
+PIN_TRIES = 5            # wrong PINs before a wait
+PIN_WAIT = 60
 EPG_WAIT = 25
 EPG_RETRY = 600          # a channel whose guide could not be fetched is left alone this long
 REMINDERS = 50
@@ -203,13 +210,14 @@ def _alike(mine, other):
 
 class _Listed:
     """Channels, movies or shows as the server's own list gave them: number -> (name, where to find it, category, picture)."""
-    def __init__(self, items, order=(), more=None):
+    def __init__(self, items, order=(), more=None, adult=()):
         self.items = items
         self.more = more or {}  # what else the list said: a channel's days of catch-up, a title's rating, a show's genres and cast
         counts = {}
         for entry in items.values(): counts[entry[2]] = counts.get(entry[2], 0) + 1
         names = [name for name in order if name in counts] + sorted(name for name in counts if name not in order)
         self.categories = [(name, counts[name]) for name in names if name]
+        self.adult = {name for name in counts if name and ADULT.search(name)} | {name for name in adult if name}  # by its name, or because the server marks what is in it
 
     def __len__(self): return len(self.items)
 
@@ -217,10 +225,11 @@ class _Listed:
         item = self.items.get(number)
         return item[:2] if item else None
 
-    def pick(self, find, category, limit, shuffle, offset=0, only=None, without=(), order=None):
-        """The entries asked for. `only` names the ones wanted, in their order; `without` leaves some out; `order` ranks the rest, highest first."""
+    def pick(self, find, category, limit, shuffle, offset=0, only=None, without=(), order=None, outside=()):
+        """The entries asked for. `only` names the ones wanted, in their order; `without` leaves some out; `order` ranks the rest, highest first;
+        `outside` names groups to leave out."""
         hits = [(number, name, group, image) for number, (name, _, group, image) in self.items.items()
-                if (category is None or group == category) and (not find or find in name.casefold()) and number not in without and (only is None or number in only)]
+                if (category is None or group == category) and (not find or find in name.casefold()) and number not in without and (only is None or number in only) and (not outside or group not in outside)]
         if only is not None: hits.sort(key=lambda hit: only.index(hit[0]))
         elif order: hits.sort(key=lambda hit: order(hit[0]), reverse=True)  # the server's own order settles ties
         if order and only is None:  # the same title is often listed twice, once per quality: ranked lists show it once
@@ -250,6 +259,10 @@ class _File:
     def categories(self):
         return [(name, count) for name, count in zip(self.names, self.counts) if name]
 
+    @property
+    def adult(self):
+        return {name for name in self.names if name and ADULT.search(name)}
+
     def add(self, name, group, address):
         if len(self.data) >= 2 ** 32 - 4096: raise CheckoutError('That list is too large to read here.')
         number = self.index.get(group)
@@ -273,17 +286,19 @@ class _File:
         name, address = self._entry(int(number) - 1)
         return name, ('url', address)
 
-    def pick(self, find, category, limit, shuffle, offset=0):
+    def pick(self, find, category, limit, shuffle, offset=0, outside=()):
         wanted = None
+        left_out = {number for number, name in enumerate(self.names) if name in outside} if outside else ()
         if category is not None:
             wanted = next((number for number, name in enumerate(self.names) if name == category), -1)
         if not find:
-            where = range(len(self)) if wanted is None else [at for at, group in enumerate(self.groups) if group == wanted]
+            where = (range(len(self)) if not left_out else [at for at, group in enumerate(self.groups) if group not in left_out]) if wanted is None else [at for at, group in enumerate(self.groups) if group == wanted]
             chosen = random.sample(where, min(limit, len(where))) if shuffle else where[offset:offset + limit]
             return len(where), [(str(at + 1), self._entry(at)[0], self.names[self.groups[at]]) for at in chosen]
         hits = []
         for at in range(len(self)):
             if wanted is not None and self.groups[at] != wanted: continue
+            if left_out and self.groups[at] in left_out: continue
             name = self._entry(at)[0]
             if find in name.casefold(): hits.append((str(at + 1), name, self.names[self.groups[at]]))
         return len(hits), random.sample(hits, min(limit, len(hits))) if shuffle else hits[offset:offset + limit]
@@ -349,6 +364,8 @@ class StreamTester:
         self._abouts = {}
         self._likes = {}
         self._lock = threading.Lock()
+        self._pin_lock = threading.Lock()
+        self._pin_wrong = (0, 0.0)  # wrong PINs in a row, and when the last one was
 
     # ---- what the owner gave -----------------------------------------------------------
 
@@ -432,22 +449,66 @@ class StreamTester:
                     e.setdefault('position', 0); e.setdefault('length', 0); e.setdefault('episode', '')
                     if not isinstance(e.get('positions'), dict): e['positions'] = {}
         return dict(favourites=[e for e in kept.get('favourites', []) if isinstance(e, dict)], history=[e for e in kept.get('history', []) if isinstance(e, dict)],
-                    reminders=[e for e in kept.get('reminders', []) if isinstance(e, dict) and _number(e.get('end')) > now])
+                    reminders=[e for e in kept.get('reminders', []) if isinstance(e, dict) and _number(e.get('end')) > now],
+                    hidden=[e for e in kept.get('hidden', []) if isinstance(e, str)] if isinstance(kept.get('hidden'), list) else [],
+                    pin=kept.get('pin') if isinstance(kept.get('pin'), str) else '')
+
+    def _hidden(self, kind):
+        """The groups of one kind that are hidden."""
+        return {each[len(kind) + 1:] for each in self._library()['hidden'] if each.startswith(kind + ':')}
+
+    @staticmethod
+    def _shown(kept):
+        """The library as the page sees it: whether there is a PIN, never the PIN."""
+        return dict(kept, pin=bool(kept.get('pin')))
+
+    @staticmethod
+    def _sealed(pin, salt=None):
+        salt = salt or secrets.token_hex(8)
+        return salt + ':' + hashlib.pbkdf2_hmac('sha256', pin.encode(), salt.encode(), 60_000).hex()
+
+    def _pin_matches(self, kept, pin):
+        """Whether this is the PIN. A run of wrong ones has to wait, so four digits cannot simply be run through."""
+        now = time.time()
+        with self._pin_lock:
+            wrong, since = self._pin_wrong
+            if wrong >= PIN_TRIES and now - since < PIN_WAIT: raise CheckoutError('Too many wrong PINs. Wait a minute and try again.')
+            if wrong >= PIN_TRIES: wrong = 0
+            sealed = kept.get('pin') or ''
+            right = isinstance(pin, str) and bool(sealed) and hmac.compare_digest(self._sealed(pin, sealed.partition(':')[0]), sealed)
+            self._pin_wrong = (0, now) if right else (wrong + 1, now)
+        return right
 
     def library(self, actor):
         self.service.accounts.admin(actor)
-        return self._library()
+        return self._shown(self._library())
 
     def library_change(self, actor, data):
         """Add or remove a favourite, or note that a title (and which episode of a show) was watched."""
         self.service.accounts.admin(actor)
         if not isinstance(data, dict): raise CheckoutError('Invalid request.')
         action = data.get('action')
-        if action not in ('favourite', 'unfavourite', 'watched', 'forget', 'clear', 'remind', 'unremind', 'progress'): raise CheckoutError('Invalid request.')
+        if action not in ('favourite', 'unfavourite', 'watched', 'forget', 'clear', 'remind', 'unremind', 'progress', 'hide', 'unhide', 'pin', 'unlock'): raise CheckoutError('Invalid request.')
         with self._lock:
             kept = self._library()
-            if action == 'clear':
+            if action == 'unlock':  # the PIN for the adult groups, checked
+                if not kept['pin']: raise CheckoutError('Choose a PIN first.')
+                if not self._pin_matches(kept, data.get('pin')): raise CheckoutError('That is not the PIN.')
+                return self._shown(kept)
+            if action == 'pin':  # choosing the PIN, or changing it, which takes the one in use
+                pin = data.get('pin')
+                if not isinstance(pin, str) or not re.fullmatch('[0-9]{4}', pin): raise CheckoutError('A PIN is four digits.')
+                if kept['pin'] and not self._pin_matches(kept, data.get('old')): raise CheckoutError('That is not the PIN in use.')
+                kept['pin'] = self._sealed(pin)
+            elif action == 'clear':
                 kept['history'] = []
+            elif action in ('hide', 'unhide'):  # groups of channels, films or shows the viewer does not want listed
+                kind, names = data.get('kind'), data.get('names')
+                if kind not in ('live', 'movie', 'series') or not isinstance(names, list) or not 1 <= len(names) <= HIDDEN or not all(isinstance(each, str) and 0 < len(each) <= 200 for each in names):
+                    raise CheckoutError('Invalid request.')
+                marked = [kind + ':' + each for each in names]
+                kept['hidden'] = [each for each in kept['hidden'] if each not in marked]
+                if action == 'hide': kept['hidden'] = (kept['hidden'] + list(dict.fromkeys(marked)))[-HIDDEN:]
             elif action in ('remind', 'unremind'):  # a programme on a channel, to be told about when it starts
                 number, start = _text(data.get('id'), 40), data.get('start')
                 if not number or type(start) is not int: raise CheckoutError('Invalid request.')
@@ -466,7 +527,7 @@ class StreamTester:
                 if action == 'progress':  # how far into a film or episode the viewer has got, so it can be picked up there
                     position, length, episode = data.get('position'), data.get('length', 0), _text(data.get('episode'), 40)
                     if type(position) is not int or type(length) is not int or not 0 <= position <= 86400 or not 0 <= length <= 86400 or kind == 'live': raise CheckoutError('Invalid request.')
-                    if not old: return kept  # forgotten while it played
+                    if not old: return self._shown(kept)  # forgotten while it played
                     if length and position >= max(length - 90, length * 0.95): position = 0  # the credits: next time it starts afresh
                     old.update(position=position, length=length, episode=episode)
                     if kind == 'series' and episode:
@@ -474,7 +535,7 @@ class StreamTester:
                         if position: places[episode] = position
                         old['positions'] = dict(list(places.items())[-WATCHED_EPISODES:])
                     self.service.store.metadata(LIBRARY_KEY, json.dumps(kept, separators=(',', ':')))
-                    return kept
+                    return self._shown(kept)
                 kept[shelf] = [e for e in kept[shelf] if e is not old]
                 if action in ('favourite', 'watched'):
                     name = _cut(data.get('name'), 200)
@@ -490,7 +551,7 @@ class StreamTester:
                         entry['episodes'] = episodes[-WATCHED_EPISODES:]
                     kept[shelf] = ([entry] + kept[shelf])[:LIBRARY]
             self.service.store.metadata(LIBRARY_KEY, json.dumps(kept, separators=(',', ':')))
-        return kept
+        return self._shown(kept)
 
     def _host(self, src):
         """The server's name for display. The site's own server is not named: the page just calls it the default."""
@@ -651,7 +712,7 @@ class StreamTester:
                     groups[str(row['category_id'])] = str(row.get('category_name') or '').strip()[:200]
         except (CheckoutError, TypeError):
             groups = {}
-        items, more = {}, {}
+        items, more, adult = {}, {}, set()
         for row in rows:
             if not isinstance(row, dict): continue
             number = str(row.get('series_id' if kind == 'series' else 'stream_id') or '')
@@ -665,9 +726,10 @@ class StreamTester:
                                 _year(row.get('releaseDate'), row.get('release_date'), row.get('name')), _rating(row.get('rating')), _number(row.get('last_modified')), _liked(row.get('rating')))
             extension = re.sub('[^a-z0-9]', '', str(row.get('container_extension') or '').lower())[:5]
             ref = ('series', number) if kind == 'series' else ('movie', number, extension or 'mp4') if kind == 'movie' else ('live', number)
+            if str(row.get('is_adult')) == '1': adult.add(groups.get(str(row.get('category_id') or ''), ''))
             items[number] = (str(row.get('name') or number).strip()[:200], ref, groups.get(str(row.get('category_id') or ''), ''),
                              _picture(row.get('cover' if kind == 'series' else 'stream_icon')))
-        return self._keep(key, _Listed(items, list(groups.values()), more))
+        return self._keep(key, _Listed(items, list(groups.values()), more, adult))
 
     def list(self, actor, data):
         self.service.accounts.admin(actor)
@@ -694,9 +756,18 @@ class StreamTester:
                 if show == 'unwatched': more = dict(without={e.get('id') for e in seen})
                 # Being watched: a film left part-way, or a show that has been started; the one watched last comes first.
                 else: more = dict(only=[e.get('id') for e in seen if kind == 'series' or e.get('position')])
+        # Hidden groups are left out of the whole list; a search still finds what is in them, and a hidden group can still be opened by name.
+        outside = self._hidden(kind) if category is None and not find else set()
+        # Adult groups are left out of everything, searches included, until the page says the PIN has been given.
+        unlocked = data.get('adult', False)
+        if type(unlocked) is not bool: raise CheckoutError('Invalid request.')
+        if not unlocked:
+            if category in entries.adult: raise CheckoutError('Enter the PIN to open this group.')
+            outside |= entries.adult
+        if outside: more['outside'] = outside
         matched, shown = entries.pick(find, category, limit, shuffle, offset, **more)
         return dict(total=len(entries), matched=matched,
-                    categories=[dict(name=name, count=count) for name, count in entries.categories],
+                    categories=[dict(name=name, count=count, adult=name in entries.adult) for name, count in entries.categories],
                     items=[dict(id=entry[0], name=entry[1], category=entry[2], image=entry[3] if len(entry) > 3 else '') for entry in shown])
 
     # ---- a show's seasons and episodes --------------------------------------------------
@@ -785,7 +856,9 @@ class StreamTester:
         offset, limit = data.get('offset', 0), data.get('limit', 6)
         if type(offset) is not int or not 0 <= offset <= 5000 or type(limit) is not int or not 1 <= limit <= 10: raise CheckoutError('Invalid request.')
         entries = self._catalog(src, kind)
-        names = [(name, count) for name, count in entries.categories] or [(None, len(entries))]
+        hidden = self._hidden(kind)
+        if data.get('adult') is not True: hidden |= entries.adult
+        names = [(name, count) for name, count in entries.categories if name not in hidden] or [(None, len(entries))]
         shelves = []
         for name, count in names[offset:offset + limit]:
             _, shown = entries.pick('', name, SHELF, False)
@@ -996,7 +1069,8 @@ class StreamTester:
             if len(self._guides) >= 6000: self._guides.clear()
             for each, found in guides.items(): self._guides[prefix + each] = found
         now = time.time()
-        shown = lambda found: [each for each in found if each['end'] > now and each['start'] < now + EPG_WINDOW][:EPG_SHOWN]
+        brief = lambda each: each if each['start'] < now + EPG_DETAILED or len(each.get('description') or '') <= EPG_BRIEF else dict(each, description=each['description'][:EPG_BRIEF - 1].rstrip() + '…')
+        shown = lambda found: [brief(each) for each in found if each['end'] > now and each['start'] < now + EPG_WINDOW][:EPG_SHOWN]
         kept = getattr(channels, 'more', {})  # how many days of catch-up each channel has
         return dict(guides=[dict(id=each, programmes=shown(guides.get(each, [])), catchup=kept.get(each, 0)) for each in wanted if each in guides or each in failed])
 

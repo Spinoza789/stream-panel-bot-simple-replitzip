@@ -1697,6 +1697,7 @@ components:
         password: { type: string, maxLength: 200 }
         saved: { type: boolean, description: Use the owner's saved line instead of a link or login }
         kind: { type: string, enum: [live, movie, series] }
+        adult: { type: boolean, description: The PIN has been given, so adult groups are included }
         q: { type: string, maxLength: 80 }
         category: { type: string, maxLength: 200, description: Only entries in this category }
         shuffle: { type: boolean, description: Pick at random instead of the first in order }
@@ -1791,6 +1792,7 @@ components:
         password: { type: string, maxLength: 200 }
         saved: { type: boolean, description: Use the owner's saved line instead of a link or login }
         kind: { type: string, enum: [movie, series] }
+        adult: { type: boolean, description: The PIN has been given, so adult groups are included }
         offset: { type: integer, minimum: 0, maximum: 5000 }
         limit: { type: integer, minimum: 1, maximum: 10 }
     StreamTestShelf:
@@ -1900,8 +1902,10 @@ components:
         end: { type: integer, description: Unix time }
     StreamLibrary:
       type: object
-      required: [favourites, history, reminders]
+      required: [favourites, history, reminders, hidden, pin]
       properties:
+        pin: { type: boolean, description: Whether a PIN has been chosen for the adult groups. The PIN itself is never sent }
+        hidden: { type: array, items: { type: string }, description: 'Groups left out of the lists, each written "kind:name"' }
         reminders: { type: array, items: { $ref: "#/components/schemas/StreamReminder" } }
         favourites: { type: array, items: { $ref: "#/components/schemas/StreamLibraryEntry" } }
         history: { type: array, items: { $ref: "#/components/schemas/StreamLibraryEntry" } }
@@ -1909,7 +1913,10 @@ components:
       type: object
       required: [action]
       properties:
-        action: { type: string, enum: [favourite, unfavourite, watched, forget, clear, remind, unremind, progress] }
+        action: { type: string, enum: [favourite, unfavourite, watched, forget, clear, remind, unremind, progress, hide, unhide, pin, unlock] }
+        pin: { type: string, maxLength: 4, description: The PIN to check or to set }
+        old: { type: string, maxLength: 4, description: The PIN in use, when changing it }
+        names: { type: array, maxItems: 600, items: { type: string, maxLength: 200 }, description: The groups to hide or show again }
         position: { type: integer, minimum: 0, maximum: 86400 }
         length: { type: integer, minimum: 0, maximum: 86400 }
         title: { type: string, maxLength: 300, description: The programme to be reminded of }
@@ -1945,10 +1952,11 @@ components:
         image: { type: string, description: Poster or channel logo address, when the server lists one }
     StreamTestCategory:
       type: object
-      required: [name, count]
+      required: [name, count, adult]
       properties:
         name: { type: string }
         count: { type: integer }
+        adult: { type: boolean, description: An adult group, opened only with the PIN }
     StreamTestList:
       type: object
       required: [total, matched, categories, items]

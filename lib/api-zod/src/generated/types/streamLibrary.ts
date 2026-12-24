@@ -9,6 +9,10 @@ import type { StreamLibraryEntry } from "./streamLibraryEntry";
 import type { StreamReminder } from "./streamReminder";
 
 export interface StreamLibrary {
+  /** Whether a PIN has been chosen for the adult groups. The PIN itself is never sent */
+  pin: boolean;
+  /** Groups left out of the lists, each written "kind:name" */
+  hidden: string[];
   reminders: StreamReminder[];
   favourites: StreamLibraryEntry[];
   history: StreamLibraryEntry[];

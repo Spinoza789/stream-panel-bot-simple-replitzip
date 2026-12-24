@@ -4,7 +4,7 @@ import re
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import requests
 from cryptography.fernet import Fernet
@@ -77,7 +77,7 @@ class StreamTesterTests(unittest.TestCase):
         typed = dict(server='tv.example', username='alice', password='s3cret')
         self.assertEqual(self.tester.open(ADMIN, typed)['account']['status'], 'Active')
         found = self.tester.list(ADMIN, dict(typed, kind='live', q='sky'))
-        cats = [dict(name='UK | ENTERTAINMENT', count=1), dict(name='UK | SPORTS', count=1)]  # the server's order; empty ones left out
+        cats = [dict(name='UK | ENTERTAINMENT', count=1, adult=False), dict(name='UK | SPORTS', count=1, adult=False)]  # the server's order; empty ones left out
         self.assertEqual(found, dict(total=2, matched=1, categories=cats, items=[dict(id='11', name='Sky Sports F1', category='UK | SPORTS', image='')]))
         asked = len(self.server.asked)
         some = self.tester.list(ADMIN, dict(self.link, kind='live', limit=1, shuffle=True))
@@ -157,11 +157,12 @@ class StreamTesterTests(unittest.TestCase):
             dict(title=code('Old show'), description='', start_timestamp=now - 7200, stop_timestamp=now - 3600),
             dict(title=code('Grand Prix Live'), description=code('The race.'), start_timestamp=str(now - 600), stop_timestamp=str(now + 3000)),
             dict(title='Plain title', description='', start_timestamp=now + 3000, stop_timestamp=now + 6000),
-            dict(title='Tomorrow night', description='', start_timestamp=now + 20 * 3600, stop_timestamp=now + 21 * 3600),
+            dict(title='Tomorrow night', description=code('A long evening. ' * 20), start_timestamp=now + 20 * 3600, stop_timestamp=now + 21 * 3600),
             dict(title='Next week', description='', start_timestamp=now + 90 * 3600, stop_timestamp=now + 91 * 3600)])
         self.put(api + '&action=get_simple_data_table&stream_id=11', listings)
         guide = self.tester.epg(ADMIN, dict(self.link, ids=['11']))['guides']
-        self.assertEqual([(g['id'], [p['title'] for p in g['programmes']]) for g in guide], [('11', ['Grand Prix Live', 'Plain title'])])  # the hours ahead
+        self.assertEqual([(g['id'], [p['title'] for p in g['programmes']]) for g in guide], [('11', ['Grand Prix Live', 'Plain title', 'Tomorrow night'])])  # today and tomorrow
+        self.assertEqual(len(guide[0]['programmes'][2]['description']), 140)  # far ahead, the blurb is cut short
         self.assertEqual(guide[0]['programmes'][0]['description'], 'The race.')
         # The day's guide is saved: a fresh start reads it back without asking the server, and yesterday's is cleared.
         day = time.strftime('%Y%m%d', time.gmtime())
@@ -171,7 +172,7 @@ class StreamTesterTests(unittest.TestCase):
         self.service.store.metadata('stream_epg:20000101:abc:11', '[]')
         del self.server.pages[api + '&action=get_simple_data_table&stream_id=11']
         again = stream_test.StreamTester(self.service, session=self.server, public=lambda host: None)
-        self.assertEqual(len(again.epg(ADMIN, dict(self.link, ids=['11']))['guides'][0]['programmes']), 2)
+        self.assertEqual(len(again.epg(ADMIN, dict(self.link, ids=['11']))['guides'][0]['programmes']), 3)
         # A server without the full table still gives its short guide.
         self.put(api + '&action=get_simple_data_table&stream_id=12', dict(epg_listings=[]))
         self.put(api + '&action=get_short_epg&stream_id=12&limit=10', dict(epg_listings=[dict(title='Short', description='', start_timestamp=now, stop_timestamp=now + 600)]))
@@ -179,7 +180,7 @@ class StreamTesterTests(unittest.TestCase):
         self.assertIsNone(self.service.store.metadata('stream_epg:20000101:abc:11'))
         self.put(api + '&action=get_simple_data_table&stream_id=11', listings)
         both = self.tester.epg(ADMIN, dict(self.link, ids=['11', '12', '21', 'nope']))['guides']  # 21 is not a channel
-        self.assertEqual(sorted((g['id'], len(g['programmes'])) for g in both), [('11', 2), ('12', 1)])
+        self.assertEqual(sorted((g['id'], len(g['programmes'])) for g in both), [('11', 3), ('12', 1)])
         for bad in ([], 'x', [1], ['1'] * 61):
             with self.assertRaises(CheckoutError): self.tester.epg(ADMIN, dict(self.link, ids=bad))
         with self.assertRaises(CheckoutError): self.tester.epg(42, dict(self.link, ids=['11']))
@@ -202,7 +203,7 @@ class StreamTesterTests(unittest.TestCase):
         self.assertEqual(self.tester.open(ADMIN, dict(server='http://other.example', username='alice', password='s3cret'))['host'], 'other.example')  # a custom URL still works
 
     def test_favourites_and_what_has_been_watched_are_remembered(self):
-        self.assertEqual(self.tester.library(ADMIN), dict(favourites=[], history=[], reminders=[]))
+        self.assertEqual(self.tester.library(ADMIN), dict(favourites=[], history=[], reminders=[], hidden=[], pin=False))
         with self.assertRaises(CheckoutError): self.tester.library(4242)  # owner only
         dune = dict(kind='movie', id='21', name='Dune', image='https://img.example/dune.jpg', category='Sci-Fi')
         self.tester.library_change(ADMIN, dict(dune, action='favourite'))
@@ -284,6 +285,74 @@ class StreamTesterTests(unittest.TestCase):
         self.assertEqual(names(kind='series', show='unwatched'), ['The Bear', 'Lost'])
         for bad in (dict(kind='movie', show='oldest'), dict(kind='live', show='popular')):
             with self.assertRaises(CheckoutError): self.tester.list(ADMIN, dict(self.link, **bad))
+
+    def test_hidden_groups_are_left_out_of_the_lists(self):
+        names = lambda **more: [item['name'] for item in self.tester.list(ADMIN, dict(self.link, kind='live', **more))['items']]
+        self.assertEqual(names(), ['Sky Sports F1', 'BBC One'])
+        kept = self.tester.library_change(ADMIN, dict(action='hide', kind='live', names=['UK | SPORTS', 'EMPTY ONE']))
+        self.assertEqual(kept['hidden'], ['live:UK | SPORTS', 'live:EMPTY ONE'])
+        self.tester.library_change(ADMIN, dict(action='hide', kind='live', names=['UK | SPORTS']))  # twice is still once
+        self.assertEqual(sorted(self.tester.library(ADMIN)['hidden']), ['live:EMPTY ONE', 'live:UK | SPORTS'])
+        found = self.tester.list(ADMIN, dict(self.link, kind='live'))
+        self.assertEqual([item['name'] for item in found['items']], ['BBC One'])
+        self.assertEqual(len(found['categories']), 2)  # every group is still named, so it can be shown again
+        self.assertEqual(names(q='sky'), ['Sky Sports F1'])               # a search still finds it
+        self.assertEqual(names(category='UK | SPORTS'), ['Sky Sports F1'])  # and the group can still be opened
+        # Films have their own hidden groups: the shelf goes from the front page.
+        self.assertEqual([s['name'] for s in self.tester.shelves(ADMIN, dict(self.link, kind='movie'))['shelves']], ['SCI-FI'])
+        self.tester.library_change(ADMIN, dict(action='hide', kind='movie', names=['SCI-FI']))
+        self.assertNotIn('SCI-FI', [s['name'] for s in self.tester.shelves(ADMIN, dict(self.link, kind='movie'))['shelves']])
+        self.assertEqual(self.tester.list(ADMIN, dict(self.link, kind='movie'))['items'], [])
+        self.assertEqual(self.tester.library_change(ADMIN, dict(action='unhide', kind='live', names=['UK | SPORTS', 'EMPTY ONE']))['hidden'], ['movie:SCI-FI'])
+        self.assertEqual(names(), ['Sky Sports F1', 'BBC One'])
+        for bad in (dict(kind='live'), dict(kind='live', names=[]), dict(kind='live', names=[5]), dict(kind='radio', names=['x']), dict(kind='live', names=['x' * 201])):
+            with self.assertRaises(CheckoutError): self.tester.library_change(ADMIN, dict(action='hide', **bad))
+        with self.assertRaises(CheckoutError): self.tester.library_change(42, dict(action='hide', kind='live', names=['UK | SPORTS']))
+
+    def test_adult_groups_stay_shut_until_the_pin_is_given(self):
+        api = BASE + '/player_api.php?' + LOGIN
+        self.put(api + '&action=get_live_streams', [dict(stream_id=11, name='Sky Sports F1', category_id='2'), dict(stream_id=12, name='BBC One', category_id='1'),
+                                                    dict(stream_id=13, name='Late Night', category_id='4'), dict(stream_id=14, name='After Dark', category_id='5', is_adult='1')])
+        self.put(api + '&action=get_live_categories', [dict(category_id='1', category_name='UK | ENTERTAINMENT'), dict(category_id='2', category_name='UK | SPORTS'),
+                                                       dict(category_id='4', category_name='For Adults'), dict(category_id='5', category_name='Night Channels')])
+        self.put(api + '&action=get_vod_streams', [dict(stream_id=21, name='Dune', container_extension='mkv', category_id='7'), dict(stream_id=22, name='Late Film', container_extension='mp4', category_id='8')])
+        self.put(api + '&action=get_vod_categories', [dict(category_id='7', category_name='SCI-FI'), dict(category_id='8', category_name='XXX VOD')])
+        channels = lambda **more: self.tester.list(ADMIN, dict(self.link, kind='live', **more))
+        found = channels()
+        self.assertEqual([item['name'] for item in found['items']], ['Sky Sports F1', 'BBC One'])
+        # Named as adult, or holding channels the server marks as adult: both are flagged, so the page can put a lock on them.
+        self.assertEqual({c['name']: c['adult'] for c in found['categories']}, {'UK | ENTERTAINMENT': False, 'UK | SPORTS': False, 'For Adults': True, 'Night Channels': True})
+        self.assertEqual(channels(q='late')['items'], [])  # not found by a search either
+        with self.assertRaises(CheckoutError): channels(category='For Adults')
+        self.assertEqual([item['name'] for item in channels(adult=True)['items']], ['Sky Sports F1', 'BBC One', 'Late Night', 'After Dark'])
+        self.assertEqual([item['name'] for item in channels(adult=True, category='For Adults')['items']], ['Late Night'])
+        with self.assertRaises(CheckoutError): channels(adult='yes')
+        films = lambda **more: [s['name'] for s in self.tester.shelves(ADMIN, dict(self.link, kind='movie', **more))['shelves']]
+        self.assertEqual((films(), films(adult=True)), (['SCI-FI'], ['SCI-FI', 'XXX VOD']))
+        self.assertEqual([i['name'] for i in self.tester.list(ADMIN, dict(self.link, kind='movie', show='latest'))['items']], ['Dune'])
+        # The PIN: four digits, kept sealed, and never sent back.
+        change = lambda **data: self.tester.library_change(ADMIN, data)
+        self.assertIs(self.tester.library(ADMIN)['pin'], False)
+        with self.assertRaises(CheckoutError): change(action='unlock', pin='1234')  # none chosen yet
+        for bad in ('123', '12345', 'abcd', 1234, None):
+            with self.assertRaises(CheckoutError): change(action='pin', pin=bad)
+        self.assertIs(change(action='pin', pin='1234')['pin'], True)
+        self.assertNotIn('1234', self.service.store.metadata('stream_player_library'))
+        self.assertIs(change(action='unlock', pin='1234')['pin'], True)
+        with self.assertRaises(CheckoutError): change(action='unlock', pin='0000')
+        with self.assertRaises(CheckoutError): change(action='pin', pin='9999')              # changing it takes the one in use
+        with self.assertRaises(CheckoutError): change(action='pin', pin='9999', old='0000')
+        change(action='pin', pin='9999', old='1234')
+        change(action='unlock', pin='9999')
+        self.assertIs(change(action='favourite', kind='live', id='12', name='BBC One')['pin'], True)  # other changes leave it alone
+        change(action='unlock', pin='9999')
+        # Guessing is slowed down: after five wrong ones even the right one has to wait.
+        for _ in range(5):
+            with self.assertRaises(CheckoutError): change(action='unlock', pin='0000')
+        with self.assertRaisesRegex(CheckoutError, 'Wait'): change(action='unlock', pin='9999')
+        clock = stream_test.time.time() + 61
+        with patch.object(stream_test.time, 'time', lambda: clock): change(action='unlock', pin='9999')
+        with self.assertRaises(CheckoutError): self.tester.library_change(42, dict(action='unlock', pin='9999'))
 
     def test_reminders_are_kept_until_the_programme_is_over(self):
         now = int(stream_test.time.time())
@@ -473,7 +542,7 @@ class StreamTesterTests(unittest.TestCase):
         opened = self.tester.open(ADMIN, source)
         self.assertEqual((opened['mode'], opened['account']['known'], opened['counts']), ('playlist', False, dict(live=1, movies=1, series=1)))
         news = self.tester.list(ADMIN, dict(source, kind='live'))
-        self.assertEqual((news['items'], news['categories']), ([dict(id='1', name='BBC News', category='News', image='')], [dict(name='News', count=1)]))
+        self.assertEqual((news['items'], news['categories']), ([dict(id='1', name='BBC News', category='News', image='')], [dict(name='News', count=1, adult=False)]))
         self.server.pages['http://tv.example/play/1'] = Answer(body=TS)
         self.assertTrue(self.tester.probe(ADMIN, dict(source, kind='live', id='1'))['ok'])
         self.server.pages['http://tv.example/series/u/p/9.mkv'] = Answer(body=b'\x1a\x45\xdf\xa3' + b'\x00' * 500)
@@ -502,7 +571,7 @@ class StreamTesterTests(unittest.TestCase):
         self.assertEqual(len(self.tester.list(ADMIN, dict(source, kind='movie', limit=2))['items']), 2)
         movies = self.tester.list(ADMIN, dict(source, kind='movie', category='Movies - Christmas'))
         self.assertEqual((movies['categories'], movies['matched'], movies['items'][0]['category']),
-                         ([dict(name='Movies - Christmas', count=1)], 1, 'Movies - Christmas'))
+                         ([dict(name='Movies - Christmas', count=1, adult=False)], 1, 'Movies - Christmas'))
         picked = self.tester.list(ADMIN, dict(source, kind='movie', shuffle=True, limit=3))
         self.assertEqual(sorted(i['id'] for i in picked['items']), ['1', '2', '3'])
         asked = len(self.server.asked)

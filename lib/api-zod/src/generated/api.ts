@@ -859,6 +859,7 @@ export const ListStreamTestBody = zod.object({
     .optional()
     .describe("Use the owner's saved line instead of a link or login"),
   kind: zod.enum(["live", "movie", "series"]),
+  adult: zod.boolean().optional().describe("The PIN has been given"),
   q: zod.string().max(listStreamTestBodyQMax).optional(),
   category: zod
     .string()
@@ -892,6 +893,7 @@ export const ListStreamTestResponse = zod.object({
     zod.object({
       name: zod.string(),
       count: zod.number().int(),
+      adult: zod.boolean().describe("An adult group"),
     }),
   ),
   items: zod.array(
@@ -1178,6 +1180,7 @@ export const GetStreamTestShelvesBody = zod.object({
     .optional()
     .describe("Use the owner's saved line instead of a link or login"),
   kind: zod.enum(["movie", "series"]),
+  adult: zod.boolean().optional().describe("The PIN has been given"),
   offset: zod
     .number()
     .int()
@@ -1384,6 +1387,14 @@ export const GetStreamTestSimilarResponse = zod.object({
 });
 
 export const GetStreamLibraryResponse = zod.object({
+  pin: zod
+    .boolean()
+    .describe(
+      "Whether a PIN has been chosen for the adult groups. The PIN itself is never sent",
+    ),
+  hidden: zod
+    .array(zod.string())
+    .describe('Groups left out of the lists, each written "kind:name"'),
   reminders: zod.array(
     zod.object({
       id: zod.string().describe("The channel"),
@@ -1435,6 +1446,14 @@ export const GetStreamLibraryResponse = zod.object({
   ),
 });
 
+export const changeStreamLibraryBodyPinMax = 4;
+
+export const changeStreamLibraryBodyOldMax = 4;
+
+export const changeStreamLibraryBodyNamesItemMax = 200;
+
+export const changeStreamLibraryBodyNamesMax = 600;
+
 export const changeStreamLibraryBodyPositionMin = 0;
 export const changeStreamLibraryBodyPositionMax = 86400;
 
@@ -1463,7 +1482,26 @@ export const ChangeStreamLibraryBody = zod.object({
     "remind",
     "unremind",
     "progress",
+    "hide",
+    "unhide",
+    "pin",
+    "unlock",
   ]),
+  pin: zod
+    .string()
+    .max(changeStreamLibraryBodyPinMax)
+    .optional()
+    .describe("The PIN to check or to set"),
+  old: zod
+    .string()
+    .max(changeStreamLibraryBodyOldMax)
+    .optional()
+    .describe("The PIN in use"),
+  names: zod
+    .array(zod.string().max(changeStreamLibraryBodyNamesItemMax))
+    .max(changeStreamLibraryBodyNamesMax)
+    .optional()
+    .describe("The groups to hide or show again"),
   position: zod
     .number()
     .int()
@@ -1492,6 +1530,14 @@ export const ChangeStreamLibraryBody = zod.object({
 });
 
 export const ChangeStreamLibraryResponse = zod.object({
+  pin: zod
+    .boolean()
+    .describe(
+      "Whether a PIN has been chosen for the adult groups. The PIN itself is never sent",
+    ),
+  hidden: zod
+    .array(zod.string())
+    .describe('Groups left out of the lists, each written "kind:name"'),
   reminders: zod.array(
     zod.object({
       id: zod.string().describe("The channel"),

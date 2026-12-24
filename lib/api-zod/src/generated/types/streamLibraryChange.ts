@@ -11,6 +11,22 @@ import type { StreamLibraryChangeKind } from "./streamLibraryChangeKind";
 export interface StreamLibraryChange {
   action: StreamLibraryChangeAction;
   /**
+   * The PIN to check or to set
+   * @maxLength 4
+   */
+  pin?: string;
+  /**
+   * The PIN in use
+   * @maxLength 4
+   */
+  old?: string;
+  /**
+   * The groups to hide or show again
+   * @maxItems 600
+   * @items.maxLength 200
+   */
+  names?: string[];
+  /**
    * @minimum 0
    * @maximum 86400
    */

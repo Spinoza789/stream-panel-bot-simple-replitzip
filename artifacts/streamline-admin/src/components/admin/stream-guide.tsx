@@ -5,7 +5,7 @@ import {
   type StreamTestSource, type StreamTestOpened, type StreamTestItem, type StreamTestResult, type StreamTestListInputKind, type StreamTestCategory,
   type StreamTestSeries, type StreamTestTitle, type StreamTestEpisode, type StreamTestProgramme, type StreamTestShelf,
 } from "@workspace/api-client-react";
-import { ArrowLeft, Bell, BellRing, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Copy, Download, Expand, Heart, History, Home, Info, List, Loader2, Maximize2, Minimize2, Play, Tv, Plus, RotateCcw, Search, Square, Star, X } from "lucide-react";
+import { ArrowLeft, Bell, BellRing, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Copy, Download, Expand, Eye, EyeOff, Heart, History, Home, Info, List, Loader2, Lock, LockOpen, Maximize2, Minimize2, Moon, Play, Tv, Plus, RotateCcw, Search, Square, Star, Undo2, X } from "lucide-react";
 import { StreamScreen, browserTrouble, saveForVlc, type NowPlaying } from "@/components/admin/stream-player";
 import { cn } from "@/lib/utils";
 import { errorMessage } from "@/lib/format";
@@ -29,10 +29,34 @@ const SHOWS: { show: Show; label: string }[] = [{ show: "", label: "All" }, { sh
 // Two lists of channels that come from the library and not from the server.
 const FAVOURITES = "\u2605 Favourites";
 const RECENT = "Recently watched";
-const EMPTY: StreamLibrary = { favourites: [], history: [], reminders: [] };
+const EMPTY: StreamLibrary = { favourites: [], history: [], reminders: [], hidden: [], pin: false };
+// How servers name the groups a PIN is kept on; the server also flags the ones it marks as adult itself.
+const ADULT = /adult|xxx|18\s?\+|\+\s?18|porn|erotic/i;
 const asItem = (entry: StreamLibraryEntry): StreamTestItem => ({ id: entry.id, name: entry.name, category: entry.category, image: entry.image });
 const SLOT = 1800;      // the guide is ruled in half hours
 const SLOTS = 4;        // and shows two hours at a time
+const LATEST = 56;      // how many half hours ahead the guide can be moved: into tomorrow evening
+const IDLE = 3 * 3600_000;   // a channel left on this long with nobody touching anything is asked about
+const RUN = 3;               // episodes that follow one another by themselves before the viewer is asked
+const SLEEP = [15, 30, 45, 60, 90, 120];
+type Found = { q: string } & Partial<Record<Kind, { items: StreamTestItem[]; matched: number }>>;
+type UpNext = { target: Current; among: Current[]; until: number; ask: boolean };
+
+/** A small card over the picture that counts down to something: "{n}" in the title is the seconds left. */
+function Prompt({ until, title, sub, go, stay, onGo, onStay, testId }: { until: number; title: string; sub?: string; go?: string; stay: string; onGo?: () => void; onStay: () => void; testId: string }) {
+  const [left, setLeft] = useState(() => Math.max(0, Math.ceil((until - Date.now()) / 1000)));
+  useEffect(() => { const timer = window.setInterval(() => setLeft(Math.max(0, Math.ceil((until - Date.now()) / 1000))), 500); return () => window.clearInterval(timer); }, [until]);
+  return (
+    <div className="absolute bottom-24 right-6 z-40 w-80 max-w-[calc(100%-3rem)] rounded-xl border border-white/15 bg-[#141414]/95 p-4 text-white shadow-2xl backdrop-blur" role="alertdialog" data-testid={testId}>
+      <div className="text-xs font-bold uppercase tracking-wider text-white/60">{title.replace("{n}", String(left))}</div>
+      {sub && <div className="mt-1 line-clamp-2 text-sm font-semibold">{sub}</div>}
+      <div className="mt-3 flex gap-2">
+        {onGo && <button type="button" className="rounded-md bg-white px-4 py-1.5 text-sm font-bold text-black hover:bg-white/85" onClick={onGo} data-testid={`${testId}-go`}>{go}</button>}
+        <button type="button" className="rounded-md bg-white/15 px-4 py-1.5 text-sm font-semibold hover:bg-white/25" onClick={onStay} data-testid={`${testId}-stay`}>{stay}</button>
+      </div>
+    </div>
+  );
+}
 // Live TV wears a deep-blue television look; films and shows sit on near-black, like a streaming service.
 export const SKY = "linear-gradient(165deg,#000a2e 0%,#001a57 45%,#0036a3 100%)";
 const CINEMA = "#141414";
@@ -54,15 +78,24 @@ const seconds = (length?: string) => { const parts = (length ?? "").split(":").m
 const clockOf = (at: number) => `${Math.floor(at / 3600) ? `${Math.floor(at / 3600)}:${String(Math.floor(at / 60) % 60).padStart(2, "0")}` : Math.floor(at / 60)}:${String(Math.floor(at) % 60).padStart(2, "0")}`;
 const seasons = (info: Detail["info"]) => (info && "seasons" in info ? info.seasons : []);
 
+const TMDB = /^https?:\/\/image\.tmdb\.org\/t\/p\/([a-z0-9_]+)\/([\w.-]+)$/i;
+// The size to ask TMDB for: small pictures stay as listed, large ones come down to what a poster tile or a wide banner needs.
+const fitting = (listed: string, wide?: boolean) => (wide ? (/^(original|w1920)/.test(listed) ? "w1280" : listed) : /^(original|w1280|w780|w600|w500)/.test(listed) ? "w342" : listed);
+
 /** A poster or logo, fetched through this site so plain-http artwork still loads; a tile with initials stands in when there is none. */
-export function Picture({ src, name, className, contain }: { src?: string; name: string; className?: string; contain?: boolean }) {
-  const [broken, setBroken] = useState(false);
-  useEffect(() => setBroken(false), [src]);
+export function Picture({ src, name, className, contain, wide }: { src?: string; name: string; className?: string; contain?: boolean; wide?: boolean }) {
+  // Most artwork sits on TMDB, which any browser can load directly and which serves each picture at several sizes: asking it
+  // for one that fits is far quicker than passing a full-size poster through this site. If that fails, this site fetches it.
+  const direct = src ? TMDB.exec(src) : null;
+  const [tried, setTried] = useState(0);
+  useEffect(() => setTried(0), [src]);
+  const broken = tried > (direct ? 1 : 0);
   if (!src || broken) {
     const initials = name.replace(/[^\p{L}\p{N} ]/gu, " ").trim().split(/\s+/).slice(0, 2).map((word) => word[0]).join("").toUpperCase();
     return <div className={cn("grid place-items-center bg-white/10 text-sm font-semibold text-white/50", className)} aria-hidden>{initials || "?"}</div>;
   }
-  return <img src={`/api/admin/stream-test/picture?u=${encodeURIComponent(src)}`} alt="" loading="lazy" decoding="async" onError={() => setBroken(true)}
+  const address = direct && tried === 0 ? `https://image.tmdb.org/t/p/${fitting(direct[1], wide)}/${direct[2]}` : `/api/admin/stream-test/picture?u=${encodeURIComponent(src)}`;
+  return <img src={address} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setTried((count) => count + 1)}
     className={cn(contain ? "object-contain" : "object-cover", "bg-white/5", className)} />;
 }
 
@@ -108,16 +141,16 @@ function Elsewhere({ playing }: { playing: NowPlaying }) {
 }
 
 /** The screen with what is on it beside it: name, test result, the guide or the blurb, and the ways to watch it elsewhere. */
-export function NowShowing({ playing, waiting, title, sub, outcome, onStop, onPrev, onNext, children, about, idle, compact, side, overlay, onKey, onProblem }: {
+export function NowShowing({ playing, waiting, title, sub, outcome, onStop, onPrev, onNext, children, about, idle, compact, side, overlay, onKey, onProblem, extra }: {
   playing: NowPlaying | null; waiting: boolean; title: string; sub?: string; outcome?: Outcome; onStop: () => void; onPrev?: () => void; onNext?: () => void;
   children?: ReactNode; about?: ReactNode; idle?: ReactNode; compact?: boolean; // compact: a small screen above the guide, with only what is on
   side?: boolean; // stacked in a narrow column beside the guide
-  overlay?: Parameters<typeof StreamScreen>[0]["overlay"]; onKey?: Parameters<typeof StreamScreen>[0]["onKey"]; onProblem?: Parameters<typeof StreamScreen>[0]["onProblem"];
+  overlay?: Parameters<typeof StreamScreen>[0]["overlay"]; onKey?: Parameters<typeof StreamScreen>[0]["onKey"]; onProblem?: Parameters<typeof StreamScreen>[0]["onProblem"]; extra?: ReactNode;
 }) {
   const notes = playing ? browserTrouble(playing) : [];
   return (
     <div className={cn("grid shrink-0 gap-4", compact ? "md:grid-cols-[minmax(0,24rem)_minmax(0,1fr)]" : "md:grid-cols-[minmax(0,11fr)_minmax(0,9fr)]", side && "lg:grid-cols-1")}>
-      <StreamScreen playing={playing} waiting={waiting} title={title} sub={sub} onPrev={onPrev} onNext={onNext} idle={idle} overlay={overlay} onKey={onKey} onProblem={onProblem} />
+      <StreamScreen playing={playing} waiting={waiting} title={title} sub={sub} onPrev={onPrev} onNext={onNext} idle={idle} overlay={overlay} onKey={onKey} onProblem={onProblem} extra={extra} />
       <div className={cn("min-h-0 min-w-0 md:overflow-y-auto", compact ? "md:max-h-[13.5rem]" : "md:max-h-[42vh]", side && "lg:max-h-none")}>
         <h2 className="line-clamp-2 text-2xl font-semibold leading-tight tracking-tight text-white" data-testid="text-player-title">{title}</h2>
         {sub && <p className="mt-1 truncate text-sm text-white/65">{sub}</p>}
@@ -209,6 +242,25 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
   const [ahead, setAhead] = useState(0);                                 // full screen: how many programmes on from now the bar is showing
   const [episodeList, setEpisodeList] = useState<string | null>(null);   // over a playing episode: the season whose episodes are listed
   const turn = useRef(0);
+  const [found, setFound] = useState<Found | null>(null);                // one search across channels, films and shows
+  const finding = useRef(0);
+  const previous = useRef<Current | null>(null);                         // the channel that was on before this one
+  const [lastName, setLastName] = useState("");
+  const [managing, setManaging] = useState(false);                       // the drawer: choosing which groups to hide
+  const regrouped = useRef(false);
+  const [upNext, setUpNext] = useState<UpNext | null>(null);             // the episode that follows the one that has just ended
+  const runOn = useRef(0);                                               // episodes that have followed on with nobody touching anything
+  const touched = useRef(Date.now());
+  const [idleAsk, setIdleAsk] = useState<number | null>(null);           // "still watching?": when playback stops unless someone answers
+  const [sleepAt, setSleepAt] = useState<number | null>(null);           // the sleep timer: when playback stops
+  const [sleepMenu, setSleepMenu] = useState(false);
+  const [sleepSoon, setSleepSoon] = useState(false);
+  const [note, setNote] = useState("");
+  const [adult, setAdult] = useState(false);                             // the PIN has been given: adult groups are open until locked again or the page is left
+  const unlocked = useRef(false);
+  const [pinAsk, setPinAsk] = useState<{ mode: "enter" | "create" | "change"; then?: () => void } | null>(null);
+  const [pin, setPin] = useState({ now: "", next: "", again: "" });
+  const [pinSaid, setPinSaid] = useState("");
   const [folded, setFolded] = useState<Record<string, boolean>>({});      // the drawer: countries opened or closed by hand
   const [kind, setKind] = useState<Kind>("live");
   const [category, setCategory] = useState("");
@@ -271,6 +323,30 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
   const forget = (of: Kind, id: string) => { setLibrary((old) => ({ ...old, history: old.history.filter((e) => !(e.kind === of && e.id === id)) })); alter({ action: "forget", kind: of, id }); };
   // Where a film or an episode was left, when that is far enough in to be worth going back to.
   const left = (of: Kind, id: string, episode?: string) => { const entry = seen(of, id); const at = entry ? (episode ? entry.positions[episode] ?? 0 : of === "movie" ? entry.position : 0) : 0; return at > 30 ? at : 0; };
+  // ---- the PIN on adult groups: they are left out of every list, and opening one asks for it
+  const flagged = new Set(Object.values(categories).flatMap((each) => each ?? []).filter((c) => c.adult).map((c) => c.name));
+  const adultGroup = (name: string) => Boolean(name) && (flagged.has(name) || ADULT.test(name));
+  const shut = (name: string) => !unlocked.current && adultGroup(name);
+  const askPin = (then?: () => void, mode?: "change") => { setPin({ now: "", next: "", again: "" }); setPinSaid(""); setPinAsk({ mode: mode ?? (library.pin ? "enter" : "create"), then }); };
+  const givePin = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!pinAsk || change.isPending) return;
+    const four = (value: string) => /^\d{4}$/.test(value);
+    if (pinAsk.mode === "enter" ? !four(pin.now) : !four(pin.next) || (pinAsk.mode === "change" && !four(pin.now))) { setPinSaid("A PIN is four digits."); return; }
+    if (pinAsk.mode !== "enter" && pin.next !== pin.again) { setPinSaid("The two PINs are not the same."); return; }
+    try {
+      setLibrary(await change.mutateAsync({ data: pinAsk.mode === "enter" ? { action: "unlock", pin: pin.now } : { action: "pin", pin: pin.next, ...(pinAsk.mode === "change" && { old: pin.now }) } }));
+      const then = pinAsk.then;
+      setPinAsk(null);
+      if (pinAsk.mode !== "change") { unlocked.current = true; setAdult(true); }
+      then?.();
+    } catch (problem) { setPinSaid(errorMessage(problem)); setPin((old) => ({ ...old, now: "" })); }
+  };
+  const lockAgain = () => {
+    unlocked.current = false; setAdult(false);
+    if (current && adultGroup(current.item.category)) stop();
+    browse(kind, adultGroup(category) ? "" : category, adultGroup(category) ? "" : asked);
+  };
   // Rows made for the viewer: more from the categories they watch and keep, or a mixed handful before there is anything to go on.
   const fetchPicks = async (of: Vod) => {
     if (picks[of]) return;
@@ -279,7 +355,7 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
     const mine = [...watched, ...library.favourites.filter((e) => e.kind === of)].filter((e) => e.category);
     const skip = new Set(watched.map((e) => e.id));
     const from = async (name: string, category: string) => {
-      const found = await list.mutateAsync({ data: { ...source, kind: of, limit: 24, shuffle: true, ...(category && { category }) } }).catch(() => null);
+      const found = await list.mutateAsync({ data: { ...source, kind: of, limit: 24, shuffle: true, ...(category && { category }), ...(unlocked.current && { adult: true }) } }).catch(() => null);
       const items = (found?.items ?? []).filter((item) => !skip.has(item.id)).slice(0, 18);
       return items.length >= 4 ? [{ name, count: items.length, items }] : [];
     };
@@ -315,7 +391,7 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
     const turn = ++latest.current;
     setBusy(true); setProblem("");
     try {
-      const found = await list.mutateAsync({ data: { ...source, kind: of, limit: shuffle ? 5 : PAGE, shuffle, offset: more ? items.length : 0, ...(q && { q }), ...(within && { category: within }), ...(how && of !== "live" && { show: how }) } });
+      const found = await list.mutateAsync({ data: { ...source, kind: of, limit: shuffle ? 5 : PAGE, shuffle, offset: more ? items.length : 0, ...(q && { q }), ...(within && { category: within }), ...(how && of !== "live" && { show: how }), ...(unlocked.current && { adult: true }) } });
       if (turn !== latest.current) return [];
       setItems((old) => (more ? [...old, ...found.items] : found.items));
       setMatched(found.matched); setRandom(shuffle);
@@ -331,12 +407,12 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
     }
   };
   // The front page of films or shows: a few categories at a time, each with its first titles, and one title up in lights.
-  const fetchShelves = async (of: Vod) => {
-    const have = shelves[of];
+  const fetchShelves = async (of: Vod, afresh = false) => {
+    const have = afresh ? undefined : shelves[of];
     if (have?.loading || (have && have.rows.length >= have.total)) return;
     setShelves((old) => ({ ...old, [of]: { total: have?.total ?? 0, rows: have?.rows ?? [], loading: true } }));
     try {
-      const found = await shelfList.mutateAsync({ data: { ...source, kind: of, offset: have?.rows.length ?? 0, limit: 6 } });
+      const found = await shelfList.mutateAsync({ data: { ...source, kind: of, offset: have?.rows.length ?? 0, limit: 6, ...(unlocked.current && { adult: true }) } });
       const rows = [...(have?.rows ?? []), ...found.shelves];
       setShelves((old) => ({ ...old, [of]: { total: Math.max(found.total, rows.length), rows, loading: false } }));
       const lead = rows.flatMap((shelf) => shelf.items).find((item) => item.image);
@@ -356,8 +432,9 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
 
   // The way of looking at a page is kept while moving between genres, and dropped on the way home or to another section.
   const browse = (of: Kind, within: string, q = "", how: Show = of === kind && of !== "live" && (within || q) ? show : "") => {
+    if (within && shut(within)) { askPin(() => browse(of, within, q, how)); return; }
     if (of !== "live" && current?.kind === "live") stop(); // films and shows have no screen in the corner to keep a channel on
-    setShow(how); setKind(of); setCategory(within); setTyped(q); setAsked(q); setItems([]); setDetail(null); setRandom(false); setProblem(""); setShift(0);
+    setFound(null); setShow(how); setKind(of); setCategory(within); setTyped(q); setAsked(q); setItems([]); setDetail(null); setRandom(false); setProblem(""); setShift(0);
     if (of === "live" && (within === FAVOURITES || within === RECENT)) {  // channels from the library: nothing to ask the server but their guide
       latest.current += 1; setBusy(false);
       void fetchGuide(library[within === FAVOURITES ? "favourites" : "history"].filter((e) => e.kind === "live").slice(0, 60).map((e) => e.id));
@@ -373,11 +450,25 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
     }
     void fetchItems(of, within, q, false, false, how);
   };
-  const search = (e: FormEvent) => { e.preventDefault(); browse(kind, category, typed.trim().slice(0, 80)); };
+  // One box finds channels, films and shows together; "see all" then opens the full list of one of them.
+  const search = (e: FormEvent) => {
+    e.preventDefault();
+    const q = typed.trim().slice(0, 80);
+    if (!q) { setFound(null); if (asked) browse(kind, category, ""); return; }
+    const mine = ++finding.current;
+    setFound({ q });
+    for (const of of ["live", "movie", "series"] as Kind[]) {
+      const put = (got: { items: StreamTestItem[]; matched: number }) => { if (mine === finding.current) setFound((old) => (old && old.q === q ? { ...old, [of]: got } : old)); };
+      void list.mutateAsync({ data: { ...source, kind: of, limit: 18, q, ...(unlocked.current && { adult: true }) } }).then((got) => put({ items: got.items, matched: got.matched })).catch(() => put({ items: [], matched: 0 }));
+    }
+  };
 
   // The latest choice always wins: a channel can be changed while the last one is still being fetched.
   const watch = async (target: Current, among: Current[] = []) => {
+    if (shut(target.item.category)) { askPin(() => void watch(target, among)); return; }
     const mine = ++turn.current;
+    if (target.kind === "live" && !target.catchup && current?.kind === "live" && current.item.id !== target.item.id) { previous.current = { kind: "live", item: current.item }; setLastName(current.item.name); }
+    setUpNext(null); setNote("");
     setCurrent(target); setPlaying(null); setWaiting(true); setQueue(among); setEpisodeList(null);
     if (target.kind === "live") setDetail(null); // a film or episode plays over its page, which is still there on the way back
     setOutcomes((old) => ({ ...old, [key(target)]: "running" }));
@@ -459,9 +550,9 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
   const season = seasons(detail?.info ?? null).find((s) => s.season === detail?.season);
   const episodes: Current[] = detail && season ? season.episodes.map((episode) => ({ kind: "series" as Kind, item: detail.item, episode, season: season.season })) : [];
   const own = kind === "live" && (category === FAVOURITES || category === RECENT);
-  const channels = own ? library[category === FAVOURITES ? "favourites" : "history"].filter((e) => e.kind === "live").slice(0, 60).map(asItem) : items;
+  const channels = own ? library[category === FAVOURITES ? "favourites" : "history"].filter((e) => e.kind === "live" && !shut(e.category)).slice(0, 60).map(asItem) : items;
   const listed: Current[] = channels.map((item) => ({ kind, item }));
-  const mine = (of: Vod, shelf: "favourites" | "history") => library[shelf].filter((e) => e.kind === of).map(asItem);
+  const mine = (of: Vod, shelf: "favourites" | "history") => library[shelf].filter((e) => e.kind === of && !shut(e.category)).map(asItem);
   const home = kind !== "live" && !category && !asked && !random && !show;
   const board = kind !== "live" ? shelves[kind] : undefined;
   // Previous and next walk the list the current title came from: its season, or the channels on screen.
@@ -469,6 +560,25 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
   const step = (by: number) => (at >= 0 && queue[at + by] ? () => void watch(queue[at + by], queue) : undefined);
 
   const known = categories[kind];
+  // Groups the viewer has hidden: left out of the lists, the chips and the remote's group picker until shown again.
+  const hiddenOf = (of: Kind) => new Set(library.hidden.filter((each) => each.startsWith(`${of}:`)).map((each) => each.slice(of.length + 1)));
+  const hiddenNames = hiddenOf(kind);
+  const visible = known?.filter((c) => !hiddenNames.has(c.name));
+  const hide = (names: string[], on: boolean) => {
+    const marked = names.map((name) => `${kind}:${name}`);
+    regrouped.current = true;
+    setLibrary((old) => ({ ...old, hidden: [...old.hidden.filter((each) => !marked.includes(each)), ...(on ? marked : [])] }));
+    alter({ action: on ? "hide" : "unhide", kind, names });
+  };
+  // Done choosing: the lists are fetched again without what was hidden.
+  const manage = () => {
+    if (managing && regrouped.current) {
+      regrouped.current = false;
+      if (kind !== "live" && !category && !asked && !show) { setShelves((old) => ({ ...old, [kind]: undefined })); void fetchShelves(kind, true); }
+      else if (!own) browse(kind, category, asked);
+    }
+    setManaging(!managing);
+  };
   const total = totals[kind] ?? opened.counts[section.count];
   const noun = kind === "live" ? "channels" : kind === "movie" ? "movies" : "shows";
   const live = kind === "live";
@@ -479,7 +589,7 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
   const here = current?.kind === "live" ? listed.findIndex((t) => t.item.id === current.item.id) : -1;
   const tune = (index: number) => { const target = listed[index]; setPeek(null); setAhead(0); if (target && (index !== here || current?.catchup)) void watch(target, listed); };
   // Every group the channel list can show, in the order of the drawer; the remote steps through them.
-  const groups = ["", ...lists, ...(categories.live?.map((c) => c.name) ?? [])];
+  const groups = ["", ...lists, ...(categories.live?.filter((c) => !library.hidden.includes(`live:${c.name}`) && !shut(c.name)).map((c) => c.name) ?? [])];
   const groupName = (name: string) => (name === "" ? "All channels" : name === FAVOURITES ? "Favourites" : name);
   const regroup = (name: string) => { setPicking(false); setPeek(null); if (name !== category || asked) browse("live", name); };
   const hop = (by: number) => { if (groups.length > 1) regroup(groups[(Math.max(0, groups.indexOf(category)) + by + groups.length) % groups.length]); };
@@ -489,8 +599,18 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
     if (listed[next] && !guide[listed[next].item.id]) void fetchGuide([listed[next].item.id]);
     window.clearTimeout(peeking.current); peeking.current = window.setTimeout(() => setPeek(null), 9000);
   };
+  const recall = () => { if (previous.current) void watch(previous.current, listed); };
+  // A channel number keyed in, on the page or in full screen: it is acted on once the keys go quiet. 0 alone is the channel before.
+  const punch = (pressed: string) => {
+    const keyed = (digits + pressed).slice(-3);
+    setDigits(keyed);
+    window.clearTimeout(typing.current);
+    typing.current = window.setTimeout(() => { setDigits(""); if (Number(keyed) === 0) recall(); else if (listed[Number(keyed) - 1]) tune(Number(keyed) - 1); }, 1500);
+  };
   const remote = (pressed: string, whole: boolean) => {
-    if (!whole || kind !== "live") return false;
+    if (kind !== "live") return false;
+    if (/^[0-9]$/.test(pressed) && listed.length) { punch(pressed); return true; }
+    if (!whole) return false;
     if (panel && pressed === "arrowleft") { hop(-1); return true; }
     if (panel && pressed === "arrowright") { hop(1); return true; }
     if (pressed === "arrowleft") { setAhead((on) => Math.max(0, on - 1)); return true; }   // along the channel's programmes, as a set-top box does
@@ -505,15 +625,95 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
     if (pressed === "pagedown" || pressed === "-") { tune(Math.max(0, here - 1)); return true; }
     if (pressed === "g") { setPanel((open) => !open); return true; }
     if (pressed === "i") return true;  // shows the banner
-    if (/^[0-9]$/.test(pressed)) {
-      const typed = (digits + pressed).slice(-3);
-      setDigits(typed);
-      window.clearTimeout(typing.current);
-      typing.current = window.setTimeout(() => { setDigits(""); if (listed[Number(typed) - 1]) tune(Number(typed) - 1); }, 1500);
-      return true;
-    }
     return false;
   };
+  // The same number keys anywhere on the page, when nothing is being typed.
+  const pageKey = useRef<(event: globalThis.KeyboardEvent) => void>(() => undefined);
+  pageKey.current = (event) => {
+    const at = event.target as HTMLElement | null;
+    if (kind !== "live" || found || !listed.length || event.altKey || event.ctrlKey || event.metaKey || !/^[0-9]$/.test(event.key)) return;
+    if (at && (/^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName) || at.isContentEditable || at.closest("[data-player-frame]"))) return;
+    event.preventDefault(); punch(event.key);
+  };
+  useEffect(() => {
+    const pressed = (event: globalThis.KeyboardEvent) => pageKey.current(event);
+    // Anything pressed says someone is there; moving the pointer says so too, but does not answer a question on the screen.
+    const touch = (event: Event) => { touched.current = Date.now(); if (event.type !== "pointermove") { runOn.current = 0; setIdleAsk(null); } };
+    window.addEventListener("keydown", pressed);
+    for (const name of ["keydown", "pointerdown", "pointermove"]) window.addEventListener(name, touch, true);
+    return () => { window.removeEventListener("keydown", pressed); for (const name of ["keydown", "pointerdown", "pointermove"]) window.removeEventListener(name, touch, true); };
+  }, []);
+
+  // ---- things that happen by themselves: the next episode, the sleep timer, and a channel nobody is watching
+  const rest = (why: string) => { if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined); stop(); setNote(why); };
+  const follow = (next: UpNext) => { setUpNext(null); void watch(next.target, next.among); };
+  const ended = () => {
+    if (!current?.episode) return;
+    let among = queue;
+    let next = at >= 0 ? queue[at + 1] : undefined;
+    if (!next && detail && detail.item.id === current.item.id) {  // the last of a season: on to the first of the one after
+      const all = seasons(detail.info);
+      const after = all[all.findIndex((each) => each.season === current.season) + 1];
+      if (after && all.some((each) => each.season === current.season) && after.episodes.length) {
+        among = after.episodes.map((episode) => ({ kind: "series" as Kind, item: current.item, episode, season: after.season }));
+        next = among[0];
+      }
+    }
+    if (!next) return;
+    runOn.current += 1;
+    setUpNext({ target: next, among, until: Date.now() + 10_000, ask: runOn.current > RUN });
+  };
+  const following = useRef(follow); following.current = follow;
+  const resting = useRef(rest); resting.current = rest;
+  useEffect(() => {
+    if (!upNext || upNext.ask) return;
+    const timer = window.setTimeout(() => following.current(upNext), Math.max(0, upNext.until - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [upNext]);
+  useEffect(() => {
+    setSleepSoon(false);
+    if (sleepAt === null) return;
+    const end = window.setTimeout(() => { setSleepAt(null); resting.current("Sleep timer: playback has stopped."); }, Math.max(0, sleepAt - Date.now()));
+    const soon = window.setTimeout(() => setSleepSoon(true), Math.max(0, sleepAt - 60_000 - Date.now()));
+    return () => { window.clearTimeout(end); window.clearTimeout(soon); };
+  }, [sleepAt]);
+  const unattended = Boolean(playing) && current?.kind === "live";
+  useEffect(() => {
+    if (!unattended) { setIdleAsk(null); return; }
+    const timer = window.setInterval(() => { if (Date.now() - touched.current > IDLE) setIdleAsk((old) => old ?? Date.now() + 120_000); }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [unattended]);
+  useEffect(() => {
+    if (idleAsk === null) return;
+    const timer = window.setTimeout(() => { setIdleAsk(null); resting.current("Playback stopped: nobody seemed to be watching."); }, Math.max(0, idleAsk - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [idleAsk]);
+  const sleepButton = (
+    <button type="button" onClick={() => setSleepMenu(!sleepMenu)} aria-expanded={sleepMenu} title={sleepAt ? `Sleep timer: stops at ${hour(sleepAt / 1000)}` : "Sleep timer"} aria-label="Sleep timer" data-testid="button-sleep"
+      className={cn("grid h-9 w-9 shrink-0 place-items-center rounded-full hover:bg-white/20", sleepAt || sleepMenu ? "bg-white/20 text-[#ffc400]" : "text-white/90 hover:text-white")}><Moon className={cn("h-4 w-4", sleepAt && "fill-current")} /></button>
+  );
+  const showEnds = current?.kind === "live" && !current.catchup ? onNow(guide[current.item.id], now)[0]?.end : undefined;
+  const sleepOption = (label: string, at_: number | null, on: boolean) => (
+    <button key={label} type="button" onClick={() => { setSleepAt(at_); setSleepMenu(false); }} aria-pressed={on} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-white/10">
+      <Check className={cn("h-4 w-4 shrink-0", on ? "opacity-100" : "opacity-0")} /><span className="truncate">{label}</span></button>
+  );
+  // Drawn inside the picture's frame, so they are there in full screen as well.
+  const cards = () => (
+    <>
+      {upNext && <Prompt testId="up-next" until={upNext.until} title={upNext.ask ? "Still watching?" : "Next episode in {n}"} sub={`S${upNext.target.season}E${upNext.target.episode!.episode} · ${plainTitle(upNext.target.episode!)}`}
+        go={upNext.ask ? "Play next episode" : "Play now"} stay={upNext.ask ? "Stop" : "Cancel"} onGo={() => follow(upNext)} onStay={() => setUpNext(null)} />}
+      {idleAsk !== null && <Prompt testId="still-watching" until={idleAsk} title="Still watching? Stopping in {n}" sub="Press any key or click anywhere to keep watching." stay="Keep watching" onStay={() => setIdleAsk(null)} />}
+      {sleepSoon && sleepAt !== null && idleAsk === null && <Prompt testId="sleep-soon" until={sleepAt} title="Sleep timer: stopping in {n}" stay="Keep watching" onStay={() => setSleepAt(null)} />}
+      {sleepMenu && (
+        <div className="absolute bottom-16 right-3 z-30 w-60 rounded-xl border border-white/15 bg-[#141414]/95 p-2 text-sm text-white shadow-2xl backdrop-blur" data-testid="sleep-menu">
+          <div className="px-2 pb-1 pt-1 text-[11px] font-bold uppercase tracking-wider text-white/50">Sleep timer{sleepAt ? ` · stops at ${hour(sleepAt / 1000)}` : ""}</div>
+          {sleepOption("Off", null, sleepAt === null)}
+          {showEnds && showEnds * 1000 > Date.now() + 60_000 && sleepOption(`End of this programme (${hour(showEnds)})`, showEnds * 1000, sleepAt === showEnds * 1000)}
+          {SLEEP.map((minutes) => sleepOption(`${minutes} minutes`, Date.now() + minutes * 60_000, false))}
+        </div>
+      )}
+    </>
+  );
   const round = "grid h-9 w-9 place-items-center rounded-full bg-white/15 text-white hover:bg-white/30";
   // A reminder that has come due, on the page or over the picture in full screen.
   const nudge = (inside: boolean) => due.length > 0 && (
@@ -646,6 +846,7 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
               <div className="flex items-center gap-1.5">
                 {old && <button type="button" onClick={() => void watch({ kind: "live", item: current.item }, listed)} className="rounded-full bg-white px-4 py-1.5 text-sm font-bold text-[#001a57] hover:bg-white/85" data-testid="sky-live">Back to live</button>}
                 {other && <button type="button" onClick={() => tune(peek!)} className="rounded-full bg-white px-4 py-1.5 text-sm font-bold text-[#001a57] hover:bg-white/85" data-testid="sky-watch">Watch</button>}
+                {lastName && !old && <button type="button" className={round} onClick={recall} title={`Last channel: ${lastName} (0)`} aria-label="Last channel" data-testid="sky-last"><Undo2 className="h-5 w-5" /></button>}
                 <button type="button" className={round} onClick={() => look(Math.max(0, index) - 1)} title="Channel before (↑)" aria-label="Channel before" data-testid="sky-up"><ChevronUp className="h-5 w-5" /></button>
                 <button type="button" className={round} onClick={() => look(Math.max(0, index) + 1)} title="Channel after (↓)" aria-label="Channel after" data-testid="sky-down"><ChevronDown className="h-5 w-5" /></button>
                 <button type="button" className={cn(round, panel && "bg-white text-[#001a57] hover:bg-white")} onClick={() => setPanel(!panel)} title="Channel list (G)" aria-label="Channel list" data-testid="sky-guide"><List className="h-5 w-5" /></button>
@@ -730,13 +931,66 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
   const emblem = (on: boolean) => cn("grid h-8 w-8 shrink-0 place-items-center rounded-lg", on ? (live ? "bg-[#001a57]/10" : "bg-black/10") : "bg-white/10");
   // Channel groups come named "UK | SPORTS": they are gathered under the country, which is then left off each row.
   const named = (name: string) => { const cut = live ? /^([A-Z]{2,3}) \| (.+)$/.exec(name) : null; return cut ? { region: cut[1], label: cut[2] } : { region: "", label: name.replace(/ \| SERIES$/i, "") }; };
-  const shown = known?.filter((c) => c.name.toLowerCase().includes(sift.trim().toLowerCase()));
+  const shown = (managing ? known : visible)?.filter((c) => c.name.toLowerCase().includes(sift.trim().toLowerCase()));
+  const groupRow = (c: StreamTestCategory, label: string) => {
+    const off = hiddenNames.has(c.name);
+    return managing ? (
+      <button key={c.name} type="button" tabIndex={drawer ? 0 : -1} aria-pressed={!off} className={cn(group(false), off && "opacity-50")} onClick={() => hide([c.name], !off)} title={off ? `Show ${c.name}` : `Hide ${c.name}`} data-testid="group-toggle">
+        {off ? <EyeOff className="h-4 w-4 shrink-0" /> : <Eye className="h-4 w-4 shrink-0" />}<span className={cn("grow truncate", off && "line-through")}>{label}</span><span className={tally(false)}>{c.count.toLocaleString()}</span>
+      </button>
+    ) : (
+      <button key={c.name} type="button" tabIndex={drawer ? 0 : -1} className={group(category === c.name)} onClick={() => choose(c.name)} title={c.name}>
+        {adultGroup(c.name) && (adult ? <LockOpen className="h-3.5 w-3.5 shrink-0 opacity-70" /> : <Lock className="h-3.5 w-3.5 shrink-0 opacity-70" />)}
+        <span className="grow truncate">{label}</span><span className={tally(category === c.name)}>{c.count.toLocaleString()}</span>
+      </button>
+    );
+  };
   const regions: { region: string; rows: StreamTestCategory[] }[] = [];
   for (const c of shown ?? []) { const at = regions.find((r) => r.region === named(c.name).region); if (at) at.rows.push(c); else regions.push({ region: named(c.name).region, rows: [c] }); }
   const sectioned = live && !sift.trim() && regions.length > 1;
   const unfolded = (region: string, index: number) => (region in folded ? !folded[region] : index === 0 || (Boolean(category) && named(category).region === region));
   // The guide is asked for only where the list is being looked at: a long list of channels would otherwise keep the server busy.
   const scroller = useRef<HTMLDivElement>(null);
+  // Sideways through the guide's hours: a two-finger swipe, a tilted or shifted wheel, or a finger dragged across it.
+  const grid = useRef<HTMLDivElement>(null);
+  const tv = kind === "live";
+  useEffect(() => {
+    const el = grid.current;
+    if (!el) return;
+    const STEP = 90; // this far sideways moves the guide half an hour
+    let gone = 0, quiet = 0, x = 0, y = 0, sideways = false;
+    const move = (by: number) => setShift((at) => Math.max(0, Math.min(LATEST, at + by)));
+    const wheel = (event: WheelEvent) => {
+      const across = event.shiftKey && !event.deltaX ? event.deltaY : event.deltaX;
+      if (!across || (!event.shiftKey && Math.abs(across) <= Math.abs(event.deltaY))) return;
+      event.preventDefault(); // or the browser takes a sideways swipe as "go back"
+      gone += event.deltaMode === 1 ? across * 30 : across;
+      window.clearTimeout(quiet); quiet = window.setTimeout(() => { gone = 0; }, 250);
+      while (Math.abs(gone) >= STEP) { move(Math.sign(gone)); gone -= Math.sign(gone) * STEP; }
+    };
+    const down = (event: TouchEvent) => { x = event.touches[0].clientX; y = event.touches[0].clientY; sideways = false; };
+    const drag = (event: TouchEvent) => {
+      const dx = x - event.touches[0].clientX, dy = y - event.touches[0].clientY;
+      if (!sideways && Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.5) sideways = true;
+      if (!sideways) return;
+      event.preventDefault();
+      while (Math.abs(x - event.touches[0].clientX) >= STEP) { const by = Math.sign(x - event.touches[0].clientX); move(by); x -= by * STEP; }
+    };
+    el.addEventListener("wheel", wheel, { passive: false });
+    el.addEventListener("touchstart", down, { passive: true });
+    el.addEventListener("touchmove", drag, { passive: false });
+    return () => { window.clearTimeout(quiet); el.removeEventListener("wheel", wheel); el.removeEventListener("touchstart", down); el.removeEventListener("touchmove", drag); };
+  }, [tv, setShift]);
+  // Full screen for the channel just chosen; the screen may still be on its way, so it is tried for a moment.
+  const fill = () => {
+    let tries = 0;
+    const go = () => {
+      const frame = document.querySelector<HTMLElement>("[data-player-frame]");
+      if (frame) { if (!document.fullscreenElement) void frame.requestFullscreen?.().catch(() => undefined); return; }
+      if ((tries += 1) < 15) window.setTimeout(go, 150);
+    };
+    go();
+  };
   const settle = useRef(0);
   const inView = useRef(() => undefined as void);
   inView.current = () => {
@@ -774,7 +1028,7 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
   }, [wantMore, items.length, busy]);
   const toggleDrawer = () => setDrawer((open) => { try { window.localStorage.setItem("stream-guide-groups", open ? "0" : "1"); } catch { /* private browsing */ } return !open; });
   const choose = (name: string) => { browse(kind, name); if (window.innerWidth < 1024) setDrawer(false); };
-  const stop = () => { turn.current += 1; setWaiting(false); setPlaying(null); setCurrent(null); setQueue([]); setEpisodeList(null); };
+  const stop = () => { turn.current += 1; setWaiting(false); setPlaying(null); setCurrent(null); setQueue([]); setEpisodeList(null); setUpNext(null); setSleepMenu(false); };
 
   const programmes = current?.kind === "live" ? onNow(guide[current.item.id], now) : [];
   const title = current?.catchup ? current.catchup.title || current.item.name : current ? (current.episode ? `${current.item.name} · S${current.season}E${current.episode.episode}` : playing?.name || current.item.name) : `${section.title} on ${where}`;
@@ -817,7 +1071,23 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
   // The guide's two hours, ruled in half hours from the last one to strike.
   const from = Math.floor(now / SLOT) * SLOT + shift * SLOT;
   const span = SLOT * SLOTS;
+  // Straight to this evening or to tomorrow, without stepping through every half hour.
+  const slotsTo = (unix: number) => Math.floor((unix - Math.floor(now / SLOT) * SLOT) / SLOT);
+  const today = midnight(new Date(now * 1000)) / 1000;
+  const evening = slotsTo(today + 20 * 3600), morrow = slotsTo(today + 86400 + 6 * 3600);
+  const jumps = [{ label: "Now", to: 0, on: shift === 0 }, ...(evening > 0 && evening <= LATEST ? [{ label: "Tonight", to: evening, on: shift >= evening && shift < Math.min(morrow, evening + 8) }] : []),
+    ...(morrow > 0 && morrow <= LATEST ? [{ label: "Tomorrow", to: morrow, on: shift >= morrow }] : [])];
   const lead = home ? hero[kind as Vod] : undefined;
+  // When the line runs out, said at the top of every page: plainly while it is far off, louder in its last week.
+  const expiry = (() => {
+    const at = opened.account.known ? opened.account.expiresAt : 0;
+    if (!at) return null;
+    const days = Math.ceil((at - now) / 86400);
+    const date = (how: "short" | "long") => new Date(at * 1000).toLocaleDateString("en-GB", { day: "numeric", month: how, year: "numeric" });
+    return { full: date("long"),
+      label: days <= 0 ? `Expired ${date("short")}` : days <= 7 ? `Expires ${days === 1 ? "tomorrow" : `in ${days} days`} · ${date("short")}` : `Expires ${date("short")}`,
+      tone: days <= 0 ? "border-[#ff6b5e]/60 bg-[#ff3b30]/20 text-[#ffb4ad]" : days <= 7 ? "border-[#ffc400]/60 bg-[#ffc400]/15 text-[#ffd95a]" : "border-white/20 bg-white/5 text-white/80" };
+  })();
 
   return (
     <div className={cn("relative flex flex-col overflow-hidden text-white transition-[background] [color-scheme:dark]", full ? "h-[100dvh]" : "rounded-2xl lg:h-[calc(100vh-9rem)] lg:min-h-[680px]")}
@@ -834,9 +1104,10 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
             </button>
           ))}
         </nav>
-        <form onSubmit={search} className="relative ml-auto">
+        {expiry && <span className={cn("ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold", expiry.tone)} title={`This line expires on ${expiry.full}`} data-testid="text-expiry"><span className="h-1.5 w-1.5 rounded-full bg-current" />{expiry.label}</span>}
+        <form onSubmit={search} className={cn("relative", !expiry && "ml-auto")}>
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-white/50" />
-          <input value={typed} onChange={(e) => setTyped(e.target.value)} maxLength={80} placeholder={section.hint} aria-label={section.hint}
+          <input value={typed} onChange={(e) => setTyped(e.target.value)} maxLength={80} placeholder="Search everything" aria-label="Search channels, movies and shows"
             className={cn("h-9 w-44 border bg-black/30 pl-9 pr-3 text-sm text-white outline-none placeholder:text-white/45 focus:border-white sm:w-56", live ? "rounded-full border-white/25" : "border-white/40")} data-testid={`input-search-${kind}`} />
         </form>
         {live && (
@@ -845,6 +1116,10 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
             <Bell className="h-5 w-5" />
             {library.reminders.length > 0 && <span className="num absolute -right-0.5 -top-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-[#ffc400] px-1 text-[10px] font-bold text-[#001a57]">{library.reminders.length}</span>}
           </button>
+        )}
+        {(adult || library.pin) && (
+          <button type="button" onClick={() => (adult ? lockAgain() : askPin(undefined, "change"))} title={adult ? "Lock the adult groups again" : "Change the adult PIN"} aria-label={adult ? "Lock the adult groups again" : "Change the adult PIN"} data-testid="button-adult-lock"
+            className={cn("grid h-9 w-9 place-items-center rounded-full hover:bg-white/10 hover:text-white", adult ? "bg-white/15 text-[#ffc400]" : "text-white/70")}>{adult ? <LockOpen className="h-5 w-5" /> : <Lock className="h-5 w-5" />}</button>
         )}
         {onFull && <button type="button" title="Open as a full page" aria-label="Open as a full page" onClick={onFull} className="grid h-9 w-9 place-items-center rounded-full text-white/70 hover:bg-white/10 hover:text-white" data-testid="button-full-page"><Maximize2 className="h-5 w-5" /></button>}
       </header>
@@ -868,6 +1143,73 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
         </div>
       )}
       {nudge(false)}
+      {digits && !document.fullscreenElement && <div className="num absolute right-6 top-16 z-50 rounded-lg bg-[#00103f]/95 px-5 py-2 text-4xl font-bold text-white shadow-2xl" data-testid="page-digits">{digits.padStart(3, "-")}</div>}
+      {note && (
+        <div className="absolute bottom-5 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-full border border-white/15 bg-black/90 py-2 pl-5 pr-2 text-sm font-semibold shadow-2xl" role="status" data-testid="text-note">
+          <Moon className="h-4 w-4 text-[#ffc400]" />{note}<button type="button" onClick={() => setNote("")} aria-label="Dismiss" className="grid h-7 w-7 place-items-center rounded-full text-white/70 hover:bg-white/15 hover:text-white"><X className="h-4 w-4" /></button>
+        </div>
+      )}
+      {pinAsk && (
+        <div className="absolute inset-0 z-[60] grid place-items-center bg-black/70 p-4 backdrop-blur-sm" onClick={(e) => { if (e.target === e.currentTarget) setPinAsk(null); }} data-testid="pin-dialog">
+          <form onSubmit={givePin} className="w-80 max-w-full rounded-2xl border border-white/15 bg-[#141414] p-5 shadow-2xl">
+            <div className="flex items-center gap-2"><Lock className="h-5 w-5 text-[#ffc400]" /><h2 className="grow text-lg font-bold">{pinAsk.mode === "enter" ? "Enter the PIN" : pinAsk.mode === "create" ? "Choose a PIN" : "Change the PIN"}</h2>
+              <button type="button" onClick={() => setPinAsk(null)} aria-label="Close" className="grid h-8 w-8 place-items-center rounded-full text-white/70 hover:bg-white/15 hover:text-white"><X className="h-4 w-4" /></button></div>
+            <p className="mt-1 text-sm text-white/60">{pinAsk.mode === "enter" ? "Adult groups are locked." : pinAsk.mode === "create" ? "Adult groups are locked. Choose four digits to open them with from now on." : "Give the PIN in use, then the new one."}</p>
+            {(["now", "next", "again"] as const).filter((field) => (pinAsk.mode === "enter" ? field === "now" : pinAsk.mode === "create" ? field !== "now" : true)).map((field, index) => (
+              <input key={field} type="password" inputMode="numeric" autoComplete="off" maxLength={4} autoFocus={index === 0} value={pin[field]} onChange={(e) => { setPinSaid(""); setPin((old) => ({ ...old, [field]: e.target.value.replace(/\D/g, "").slice(0, 4) })); }}
+                placeholder={field === "now" ? (pinAsk.mode === "change" ? "PIN in use" : "PIN") : field === "next" ? "New PIN" : "New PIN again"} aria-label={field === "now" ? "PIN" : field === "next" ? "New PIN" : "New PIN again"} data-testid={`input-pin-${field}`}
+                className="mt-3 h-11 w-full rounded-lg border border-white/20 bg-black/40 px-3 text-center text-xl tracking-[0.5em] text-white outline-none placeholder:text-sm placeholder:tracking-normal placeholder:text-white/35 focus:border-white" />
+            ))}
+            {pinSaid && <p className="mt-2 text-sm text-[#ff9a8f]" role="alert" data-testid="text-pin-problem">{pinSaid}</p>}
+            <div className="mt-4 flex items-center gap-3">
+              <button type="submit" disabled={change.isPending} className="rounded-md bg-white px-5 py-2 text-sm font-bold text-black hover:bg-white/85 disabled:opacity-50" data-testid="button-pin-go">{pinAsk.mode === "enter" ? "Unlock" : "Save PIN"}</button>
+              {pinAsk.mode === "enter" && <button type="button" className="text-sm font-semibold text-white/70 hover:text-white hover:underline" onClick={() => askPin(pinAsk.then, "change")}>Change PIN</button>}
+            </div>
+          </form>
+        </div>
+      )}
+      {found && (
+        <div className="absolute inset-x-0 bottom-0 top-[3.75rem] z-40 overflow-y-auto px-8 pb-10 pt-4" style={{ background: live ? SKY : CINEMA }} data-testid="search-results">
+          <div className="flex items-center gap-3">
+            <h2 className="min-w-0 grow truncate text-xl font-bold">Results for “{found.q}”</h2>
+            <button type="button" className={ghost} onClick={() => { setFound(null); setTyped(asked); }} data-testid="button-close-search"><X className="h-3.5 w-3.5" /> Close</button>
+          </div>
+          {(["live", "movie", "series"] as Kind[]).map((of) => {
+            const got = found[of];
+            return (
+              <section key={of} className="mt-6" data-testid={`found-${of}`}>
+                <div className="flex items-baseline gap-3">
+                  <h3 className="text-base font-bold">{of === "live" ? "Channels" : of === "movie" ? "Movies" : "TV Shows"}</h3>
+                  {got ? <span className="text-sm text-white/55">{got.matched.toLocaleString()} {got.matched === 1 ? "match" : "matches"}</span> : <Loader2 className="h-4 w-4 animate-spin text-white/60" />}
+                  {got && got.matched > got.items.length && <button type="button" className="text-sm font-semibold text-white/85 hover:underline" onClick={() => browse(of, "", found.q)} data-testid={`found-all-${of}`}>See all ›</button>}
+                </div>
+                {got && got.items.length === 0 && <p className="mt-1 text-sm text-white/45">Nothing by that name.</p>}
+                {of === "live" ? (
+                  <ul className="mt-2 grid gap-1.5 sm:grid-cols-2 xl:grid-cols-3">
+                    {got?.items.map((item) => (
+                      <li key={item.id}>
+                        <button type="button" onClick={() => { if (kind !== "live") browse("live", ""); else setFound(null); void watch({ kind: "live", item }, []); }} data-testid={`found-channel-${item.id}`}
+                          className="flex w-full items-center gap-3 rounded-md bg-white/10 px-3 py-2 text-left hover:bg-white/20">
+                          <Picture src={item.image} name={item.name} contain className="h-9 w-14 shrink-0 rounded" />
+                          <span className="min-w-0 grow"><span className="block truncate text-sm font-semibold">{item.name}</span><span className="block truncate text-xs text-white/55">{item.category}</span></span>
+                          <Play className="h-3.5 w-3.5 shrink-0 fill-current text-white/70" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <div className="mt-2 flex gap-3 overflow-x-auto pb-2 [scrollbar-width:thin]">
+                    {got?.items.map((item) => (
+                      <Poster key={item.id} item={item} className="w-[136px] shrink-0" on={false} watched={Boolean(seen(of, item.id))} loved={loved(of, item.id)} part={part(of as Vod, item.id)}
+                        onOpen={() => { if (kind !== of) browse(of, ""); else setFound(null); void open(of as Vod, item); }} onLove={() => love(of, item)} testId={`found-title-${item.id}`} />
+                    ))}
+                  </div>
+                )}
+              </section>
+            );
+          })}
+        </div>
+      )}
 
       <div className="flex min-h-0 grow">
       <aside className={cn("shrink-0 overflow-hidden transition-[width] duration-200 max-lg:absolute max-lg:inset-y-0 max-lg:left-0 max-lg:z-30 max-lg:shadow-2xl", drawer ? "w-72" : "w-0")}
@@ -876,9 +1218,12 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
           <div className="shrink-0 px-4 pb-3 pt-4">
             <div className="flex items-center gap-2">
               <span className="grow text-[15px] font-bold tracking-tight text-white">{live ? "Channel groups" : "Genres"}</span>
-              <span className="num rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-semibold text-white/60">{known ? known.length.toLocaleString() : ""}</span>
+              <span className="num rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-semibold text-white/60">{visible ? visible.length.toLocaleString() : ""}</span>
+              <button type="button" tabIndex={drawer ? 0 : -1} onClick={manage} aria-pressed={managing} title={managing ? "Finish choosing" : "Hide groups you never watch"} data-testid="button-manage-groups"
+                className={cn("inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold", managing ? "bg-white text-black" : "bg-white/10 text-white/75 hover:bg-white/25 hover:text-white")}>{managing ? "Done" : <><EyeOff className="h-3 w-3" /> Hide</>}</button>
             </div>
             <div className="mt-2 h-[2px] w-10 rounded-full" style={{ background: SPECTRUM }} />
+            {managing && <p className="mt-2 text-xs text-white/60" data-testid="text-managing">Choose the groups to hide{known && visible && known.length > visible.length ? ` · ${known.length - visible.length} hidden` : ""}. Search still finds what is in them.</p>}
             <div className="relative mt-3">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/45" />
               <input value={sift} onChange={(e) => setSift(e.target.value)} tabIndex={drawer ? 0 : -1} placeholder={live ? "Find a group" : "Find a genre"} aria-label={live ? "Find a group" : "Find a genre"} maxLength={60}
@@ -905,6 +1250,9 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
               const holds = named(category).region === area.region && Boolean(category) && !lists.includes(category);
               return (
                 <section key={area.region || "other"} className="mt-2" data-testid="group-region">
+                  {managing && (() => { const all = area.rows.every((c) => hiddenNames.has(c.name)); return (
+                    <button type="button" tabIndex={drawer ? 0 : -1} onClick={() => hide(area.rows.map((c) => c.name), !all)} className="float-right mr-8 mt-2 rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-semibold text-white/80 hover:bg-white/25" data-testid="region-toggle">{all ? "Show all" : "Hide all"}</button>
+                  ); })()}
                   <button type="button" tabIndex={drawer ? 0 : -1} aria-expanded={open} onClick={() => setFolded((old) => ({ ...old, [area.region]: open }))}
                     className="flex w-full items-center gap-2.5 rounded-xl px-2 py-2 text-left hover:bg-white/[0.06]">
                     <span className={cn("num grid h-7 min-w-9 place-items-center rounded-lg px-1.5 text-[11px] font-bold tracking-wide", holds ? "text-white" : "bg-white/10 text-white/80")} style={holds ? { background: SPECTRUM } : undefined}>{area.region || "···"}</span>
@@ -913,22 +1261,14 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
                   </button>
                   {open && (
                     <div className="ml-[1.4rem] space-y-0.5 border-l border-white/10 pl-2">
-                      {area.rows.map((c) => (
-                        <button key={c.name} type="button" tabIndex={drawer ? 0 : -1} className={group(category === c.name)} onClick={() => choose(c.name)} title={c.name}>
-                          <span className="grow truncate">{named(c.name).label}</span><span className={tally(category === c.name)}>{c.count.toLocaleString()}</span>
-                        </button>
-                      ))}
+                      {area.rows.map((c) => groupRow(c, named(c.name).label))}
                     </div>
                   )}
                 </section>
               );
             }) : (
               <div className="mt-2 space-y-0.5">
-                {shown?.map((c) => (
-                  <button key={c.name} type="button" tabIndex={drawer ? 0 : -1} className={group(category === c.name)} onClick={() => choose(c.name)} title={c.name}>
-                    <span className="grow truncate">{live ? c.name : named(c.name).label}</span><span className={tally(category === c.name)}>{c.count.toLocaleString()}</span>
-                  </button>
-                ))}
+                {shown?.map((c) => groupRow(c, live ? c.name : named(c.name).label))}
               </div>
             )}
             {!known && <p className="flex items-center gap-2 px-3 py-2 text-sm text-white/55"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>}
@@ -944,7 +1284,7 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
       </div>
       <div className={cn("flex min-h-0 min-w-0 grow flex-col pb-4 pl-8 pr-4 pt-2", live && wide && "lg:flex-row-reverse lg:gap-4")}>
           {live && (
-            <div className={cn("shrink-0", wide && "lg:w-80")}><NowShowing compact side={wide} playing={playing} waiting={waiting} onStop={stop} onPrev={step(-1)} onNext={step(1)} overlay={sky} onKey={remote} onProblem={(said) => { if (current) setOutcomes((old) => ({ ...old, [key(current)]: { failed: said } })); }}
+            <div className={cn("shrink-0", wide && "lg:w-80")}><NowShowing compact side={wide} playing={playing} waiting={waiting} onStop={stop} onPrev={step(-1)} onNext={step(1)} overlay={(state) => <>{sky(state)}{cards()}</>} extra={sleepButton} onKey={remote} onProblem={(said) => { if (current) setOutcomes((old) => ({ ...old, [key(current)]: { failed: said } })); }}
               title={title} sub={sub} about={about} outcome={current ? outcomes[key(current)] : undefined} /></div>
           )}
 
@@ -954,7 +1294,7 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
             <div className={cn("flex shrink-0 gap-2 overflow-x-auto pb-1.5 [scrollbar-width:thin]", wide ? "mt-3 lg:mt-0" : "mt-3")} role="tablist" aria-label="Channel categories" data-testid="category-chips">
               <button type="button" role="tab" aria-selected={!category} className={chip(!category)} onClick={() => browse(kind, "")} data-testid="button-category-all">{section.all}</button>
               {lists.map((name) => <button key={name} type="button" role="tab" aria-selected={category === name} className={chip(category === name)} onClick={() => browse(kind, name)} data-testid={name === FAVOURITES ? "chip-favourites" : "chip-recent"}>{name}</button>)}
-              {known?.map((c) => <button key={c.name} type="button" role="tab" aria-selected={category === c.name} className={chip(category === c.name)} onClick={() => browse(kind, c.name)}>{c.name}</button>)}
+              {visible?.map((c) => <button key={c.name} type="button" role="tab" aria-selected={category === c.name} className={cn(chip(category === c.name), adultGroup(c.name) && "inline-flex items-center gap-1.5")} onClick={() => browse(kind, c.name)}>{adultGroup(c.name) && (adult ? <LockOpen className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />)}{c.name}</button>)}
             </div>
           )}
 
@@ -973,6 +1313,7 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
                 ))}
               </div>
             )}
+            {live && lastName && <button type="button" className={ghost} onClick={recall} title="Back to the channel before (0)" data-testid="button-last-channel"><Undo2 className="h-3.5 w-3.5" /> <span className="max-w-[10rem] truncate">{lastName}</span></button>}
             {live && <button type="button" className={cn(ghost, "max-lg:hidden")} onClick={toggleWide} aria-pressed={wide} data-testid="button-expand-guide">{wide ? <><Minimize2 className="h-3.5 w-3.5" /> Screen on top</> : <><Expand className="h-3.5 w-3.5" /> Expand guide</>}</button>}
           </div>
 
@@ -982,18 +1323,21 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
             {!busy && !home && !channels.length && !problem && <p className="py-4 text-sm text-white/60">{show === "watching" ? "Nothing is part-way through here." : "Nothing found."}</p>}
 
             {live ? (
-              <div data-testid="tv-guide">
+              <div data-testid="tv-guide" ref={grid} className="overscroll-x-contain">
                 {channels.length > 0 && (
                   <div className="sticky top-0 z-10 flex items-center gap-1 bg-[#00164d] py-2 text-xs shadow-[0_6px_12px_-6px_rgba(0,0,0,.6)]">
                     <div className="flex w-[23.5rem] shrink-0 items-center gap-2 pl-2 font-semibold text-white/90">
-                      {shift === 0 ? "Today · on now" : "Today"}
+                      {jumps.map((jump) => (
+                        <button key={jump.label} type="button" onClick={() => setShift(jump.to)} aria-pressed={jump.on} data-testid={`guide-jump-${jump.label.toLowerCase()}`}
+                          className={cn("rounded-full px-2.5 py-0.5 text-[11px] font-bold", jump.on ? "bg-white text-[#001a57]" : "bg-white/10 text-white/80 hover:bg-white/25")}>{jump.label}</button>
+                      ))}
                       <span className="ml-auto flex gap-1 pr-1">
                         <button type="button" aria-label="Earlier" disabled={shift <= 0} onClick={() => setShift(shift - 1)} className="grid h-6 w-6 place-items-center rounded-full bg-white/10 hover:bg-white/25 disabled:opacity-30"><ChevronLeft className="h-4 w-4" /></button>
-                        <button type="button" aria-label="Later" disabled={shift >= 8} onClick={() => setShift(shift + 1)} className="grid h-6 w-6 place-items-center rounded-full bg-white/10 hover:bg-white/25 disabled:opacity-30" data-testid="button-guide-later"><ChevronRight className="h-4 w-4" /></button>
+                        <button type="button" aria-label="Later" disabled={shift >= LATEST} onClick={() => setShift(shift + 1)} className="grid h-6 w-6 place-items-center rounded-full bg-white/10 hover:bg-white/25 disabled:opacity-30" data-testid="button-guide-later"><ChevronRight className="h-4 w-4" /></button>
                       </span>
                     </div>
                     <div className="hidden grow md:grid" style={{ gridTemplateColumns: `repeat(${SLOTS}, minmax(0, 1fr))` }}>
-                      {Array.from({ length: SLOTS }, (_, slot) => <span key={slot} className="num border-l border-white/20 pl-2 text-white/75">{hour(from + slot * SLOT)}</span>)}
+                      {Array.from({ length: SLOTS }, (_, slot) => <span key={slot} className="num border-l border-white/20 pl-2 text-white/75">{slot === 0 && dayName(from) !== "Today" ? `${dayName(from)} · ` : ""}{hour(from + slot * SLOT)}</span>)}
                     </div>
                   </div>
                 )}
@@ -1007,7 +1351,7 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
                     const cells = (guide[item.id] ?? []).filter((p) => p.end > from && p.start < from + span);
                     return (
                       <li key={item.id} className="group flex h-14 items-stretch gap-1">
-                        <button type="button" onClick={() => void watch(target, listed)} data-testid={`button-play-live-${item.id}`}
+                        <button type="button" onClick={(event) => { if (event.detail < 2) void watch(target, listed); }} onDoubleClick={() => { if (!on) void watch(target, listed); fill(); }} title="Click to watch, double-click for full screen" data-testid={`button-play-live-${item.id}`}
                           className={cn("flex w-full min-w-0 items-center gap-2 rounded-md px-2 text-left md:w-[19rem] md:shrink-0", on ? "bg-white text-[#001a57]" : "bg-white/10 hover:bg-white/20")}>
                           <span className={cn("num w-8 shrink-0 text-right text-sm", on ? "text-[#001a57]/70" : "text-white/55")}>{String(index + 1).padStart(3, "0")}</span>
                           <Picture src={item.image} name={item.name} contain className="h-9 w-14 shrink-0 rounded" />
@@ -1050,7 +1394,7 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
               <div data-testid="vod-home">
                 {lead && (
                   <div className="relative flex min-h-[300px] items-end overflow-hidden rounded-xl bg-black" data-testid="hero">
-                    <Picture src={lead.about?.backdrop || lead.item.image} name={lead.item.name} className={cn("absolute inset-0 h-full w-full", !lead.about?.backdrop && "scale-110 opacity-60 blur-2xl")} />
+                    <Picture wide src={lead.about?.backdrop || lead.item.image} name={lead.item.name} className={cn("absolute inset-0 h-full w-full", !lead.about?.backdrop && "scale-110 opacity-60 blur-2xl")} />
                     <div className="absolute inset-0 bg-gradient-to-r from-black via-black/60 to-transparent" />
                     <div className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-[#141414] to-transparent" />
                     <div className="relative flex max-w-2xl items-end gap-5 p-6">
@@ -1071,7 +1415,7 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
                   </div>
                 )}
                 <div data-testid="row-my-list">{rowOf(kind as Vod, "My List", mine(kind as Vod, "favourites"))}</div>
-                {board?.rows.map((shelf, index) => (
+                {board?.rows.filter((shelf) => !hiddenNames.has(shelf.name) && !shut(shelf.name)).map((shelf, index) => (
                   <div key={shelf.name}>
                     <Shelf shelf={shelf} onAll={shelf.name ? () => browse(kind, shelf.name) : undefined}>
                       {shelf.items.map((item) => poster(kind as Vod, item, "w-[136px] shrink-0"))}
@@ -1079,7 +1423,7 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
                     {/* What has been watched sits under the newest releases, then the rows chosen for the viewer. */}
                     {index === 0 && <>
                       <div data-testid="row-watched">{rowOf(kind as Vod, "Watch it again", mine(kind as Vod, "history"), true)}</div>
-                      <div data-testid="row-picks">{picks[kind as Vod]?.map((picked) => rowOf(kind as Vod, picked.name, picked.items))}</div>
+                      <div data-testid="row-picks">{picks[kind as Vod]?.map((picked) => rowOf(kind as Vod, picked.name, picked.items.filter((item) => !shut(item.category))))}</div>
                     </>}
                   </div>
                 ))}
@@ -1100,7 +1444,7 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
               <div className="relative mx-auto max-w-4xl overflow-hidden rounded-xl bg-[#181818] shadow-2xl">
                 <button type="button" aria-label="Close" onClick={() => setDetail(null)} className="absolute right-3 top-3 z-10 grid h-9 w-9 place-items-center rounded-full bg-black/70 text-white hover:bg-black" data-testid="button-close-title"><X className="h-5 w-5" /></button>
                 <div className="relative flex min-h-[240px] items-end bg-black">
-                  <Picture src={detail.info?.backdrop || detail.info?.image || detail.item.image} name={detail.item.name} className={cn("absolute inset-0 h-full w-full", !detail.info?.backdrop && "scale-110 opacity-50 blur-2xl")} />
+                  <Picture wide src={detail.info?.backdrop || detail.info?.image || detail.item.image} name={detail.item.name} className={cn("absolute inset-0 h-full w-full", !detail.info?.backdrop && "scale-110 opacity-50 blur-2xl")} />
                   <div className="absolute inset-0 bg-gradient-to-t from-[#181818] via-[#181818]/40 to-transparent" />
                   <div className="relative flex items-end gap-5 p-6">
                     <Picture src={detail.info?.image || detail.item.image} name={detail.item.name} className="hidden aspect-[2/3] w-28 shrink-0 rounded-md shadow-2xl sm:block" />
@@ -1255,7 +1599,7 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
           {current && current.kind !== "live" && (
             <div className="fixed inset-0 z-[100] bg-black" data-testid="theatre">
               <StreamScreen playing={playing} waiting={waiting} title={title} sub={sub} onPrev={step(-1)} onNext={step(1)} bare onProgress={mark} className="h-full w-full !aspect-auto rounded-none"
-                overlay={stage} onKey={(pressed) => { if (pressed === "e" && current.episode) { setEpisodeList((open) => (open === null ? current.season ?? "" : null)); return true; } if (pressed === "escape" && episodeList !== null) { setEpisodeList(null); return true; } return false; }}
+                overlay={(state) => <>{stage(state)}{cards()}</>} extra={sleepButton} onEnded={ended} onKey={(pressed) => { if (pressed === "e" && current.episode) { setEpisodeList((open) => (open === null ? current.season ?? "" : null)); return true; } if (pressed === "escape" && episodeList !== null) { setEpisodeList(null); return true; } return false; }}
                 idle={trouble(outcomes[key(current)]) ? <div className="absolute inset-0 grid place-items-center p-6 text-center text-sm text-[#ff9a8f]" role="alert" data-testid="text-unavailable">This can't be played right now: {trouble(outcomes[key(current)])}.</div> : undefined} />
             </div>
           )}

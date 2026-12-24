@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { StreamTestPlay } from "@workspace/api-client-react";
-import { AlertTriangle, Loader2, Maximize, Minimize, MonitorPlay, Pause, PictureInPicture2, Play, RotateCcw, RotateCw, SkipBack, SkipForward, Volume1, Volume2, VolumeX } from "lucide-react";
+import { AlertTriangle, Captions, Check, Loader2, Maximize, Minimize, MonitorPlay, Pause, PictureInPicture2, Play, RotateCcw, RotateCw, SkipBack, SkipForward, Volume1, Volume2, VolumeX } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 // paced: a recording this many seconds long, sent at the speed it plays. runtime: how long a film or episode is, when the server says.
@@ -90,6 +90,38 @@ export function saveForVlc(playing: StreamTestPlay) {
 
 const SPECTRUM = "linear-gradient(90deg,#ff9e00,#ff0d55,#9d00d9,#0072ff)";
 
+// ---- a film's sound tracks and subtitles, read out by the server ----
+type Track = { index: number; language: string; title: string };
+type Tracks = { audio: Track[]; subtitles: Track[] };
+type Cue = { start: number; end: number; text: string };
+// Files name languages by three-letter codes, some of them older than the ones a browser knows.
+const OLD_CODES: Record<string, string> = { fre: "fr", ger: "de", cze: "cs", dut: "nl", gre: "el", chi: "zh", rum: "ro", per: "fa", slo: "sk", ice: "is", mac: "mk", may: "ms", alb: "sq", arm: "hy", baq: "eu", bur: "my", geo: "ka", tib: "bo", wel: "cy" };
+function trackName(track: Track, at: number, kind: string) {
+  let language = "";
+  if (track.language && track.language !== "und") {
+    try { language = new Intl.DisplayNames(["en"], { type: "language" }).of(OLD_CODES[track.language] ?? track.language) ?? ""; } catch { language = ""; }
+    if (!language || language === track.language) language = track.language.toUpperCase();
+  }
+  const title = track.title && track.title.toLowerCase() !== language.toLowerCase() ? track.title : "";
+  if (title && language && title.toLowerCase().startsWith(language.toLowerCase())) return title; // "English (SDH)" already names its language
+  return [language, title].filter(Boolean).join(" · ") || `${kind} ${at + 1}`;
+}
+const cueTime = (h: string | undefined, m: string, sec: string, ms: string) => Number(h ?? 0) * 3600 + Number(m) * 60 + Number(sec) + Number(ms) / 1000;
+/** The cues in a piece of WebVTT, and whatever is left over at the end of it that is not yet a whole cue. */
+function readCues(text: string): { cues: Cue[]; rest: string } {
+  const blocks = text.replace(/\r/g, "").split(/\n{2,}/);
+  const rest = blocks.pop() ?? "";
+  const cues: Cue[] = [];
+  for (const block of blocks) {
+    const found = /(?:(\d+):)?(\d\d):(\d\d)[.,](\d{3}) --> (?:(\d+):)?(\d\d):(\d\d)[.,](\d{3})[^\n]*\n([\s\S]+)/.exec(block);
+    if (!found) continue;
+    const words = found[9].replace(/<[^>]*>/g, "").replace(/\{\\[^}]*\}/g, "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&nbsp;/g, " ").trim();
+    if (words) cues.push({ start: cueTime(found[1], found[2], found[3], found[4]), end: cueTime(found[5], found[6], found[7], found[8]), text: words.slice(0, 400) });
+  }
+  return { cues, rest };
+}
+function wantedSubtitles() { try { return localStorage.getItem("stream-player-subtitles") ?? ""; } catch { return ""; } }
+
 function clock(seconds: number) {
   if (!Number.isFinite(seconds) || seconds < 0) seconds = 0;
   const h = Math.floor(seconds / 3600), m = Math.floor((seconds % 3600) / 60), s = Math.floor(seconds % 60);
@@ -104,7 +136,7 @@ const control = "grid h-9 w-9 shrink-0 place-items-center rounded-full text-whit
  * The screen of the stream tester: plays whatever it is handed, in place, with its own controls.
  * Keys while it has focus: space play/pause, ←/→ skip 10 seconds, ↑/↓ volume, M mute, F full screen, N/P next and previous.
  */
-export function StreamScreen({ playing, waiting, title, sub, onPrev, onNext, idle, className, overlay, onKey, onProblem, onProgress, bare }: {
+export function StreamScreen({ playing, waiting, title, sub, onPrev, onNext, idle, className, overlay, onKey, onProblem, onProgress, bare, extra, onEnded }: {
   playing: NowPlaying | null; waiting?: boolean; title?: string; sub?: string; onPrev?: () => void; onNext?: () => void; idle?: ReactNode; className?: string;
   /** Drawn over the picture, inside the frame, so it is still there in full screen: `whole` is full screen, `bar` is whether the controls are showing. */
   overlay?: (state: { whole: boolean; bar: boolean }) => ReactNode;
@@ -116,6 +148,10 @@ export function StreamScreen({ playing, waiting, title, sub, onPrev, onNext, idl
   onProgress?: (at: number, length: number) => void;
   /** No title over the picture: the page draws its own. */
   bare?: boolean;
+  /** More buttons for the control bar. */
+  extra?: ReactNode;
+  /** Told once when a film or episode has played to its end. */
+  onEnded?: () => void;
 }) {
   // The effect waits for the video element itself, wherever the screen is mounted.
   const [el, setEl] = useState<HTMLVideoElement | null>(null);
@@ -128,6 +164,9 @@ export function StreamScreen({ playing, waiting, title, sub, onPrev, onNext, idl
   const from = sought?.ticket === ticket ? sought.from : Math.max(0, Math.floor(playing?.startAt ?? 0));
   const setFrom = (to: number) => setSought({ ticket, from: to });
   const [reach, setReach] = useState<number | null>(null); // the seek bar while it is being dragged
+  // The sound track chosen, when the film has more than one: any but the first is played through the server's converter.
+  const [spoken, setSpoken] = useState<{ ticket: string; index: number } | null>(null);
+  const voice = spoken?.ticket === ticket ? spoken.index : 0;
   const told = useRef(onProblem); told.current = onProblem;
   const mode: Mode = playing ? (second?.ticket === ticket ? second.mode : conversion(playing)) : "";
   // A converted film cannot be wound: it is asked for again from the new place, and the clock carries on from there.
@@ -143,7 +182,7 @@ export function StreamScreen({ playing, waiting, title, sub, onPrev, onNext, idl
     const first = conversion(playing);
     const convert = again ? second.mode : first;
     const whole = playing.live ? "live" as const : "film" as const;
-    const address = new URL(`/api/admin/stream-test/watch/${ticket}${convert ? `?convert=${convert}${from ? `&from=${Math.floor(from)}` : ""}` : playing.paced ? `?paced=${Math.round(playing.paced)}` : ""}`, window.location.href).href;
+    const address = new URL(`/api/admin/stream-test/watch/${ticket}${convert ? `?convert=${convert}${from ? `&from=${Math.floor(from)}` : ""}${voice ? `&audio=${voice}` : ""}` : playing.paced ? `?paced=${Math.round(playing.paced)}` : ""}`, window.location.href).href;
     let closed = false;
     let ts: TsPlayer | null = null;
     let arrived = false; // the stream has been read far enough to know what it carries
@@ -210,7 +249,7 @@ export function StreamScreen({ playing, waiting, title, sub, onPrev, onNext, idl
       try { ts?.destroy(); } catch { /* already torn down */ }
       el.pause(); el.removeAttribute("src"); el.load(); // stops the relay pulling from the server
     };
-  }, [ticket, el, second, from]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ticket, el, second, from, voice]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const frame = useRef<HTMLDivElement>(null);
   const hide = useRef(0);
@@ -276,6 +315,75 @@ export function StreamScreen({ playing, waiting, title, sub, onPrev, onNext, idl
     return () => { window.clearInterval(timer); el?.removeEventListener("pause", tell); tell(); };
   }, [ticket, el]);
 
+  // The end of a film or episode, told once: the page may have the next one ready.
+  const over = useRef(""); const done = useRef(onEnded); done.current = onEnded;
+  useEffect(() => {
+    if (!el || !playing || playing.live || playing.paced) return;
+    const ended = () => { if (over.current !== ticket) { over.current = ticket; done.current?.(); } };
+    el.addEventListener("ended", ended);
+    return () => el.removeEventListener("ended", ended);
+  }, [ticket, el]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (runtime && started && at >= runtime - 1 && over.current !== ticket) { over.current = ticket; done.current?.(); } }, [at, runtime, started, ticket]);
+
+  // What else the file carries. Asked once the picture is going, so it never holds up the start.
+  const file = Boolean(playing) && !playing!.live && !playing!.paced;
+  const [tracks, setTracks] = useState<{ ticket: string; found: Tracks } | null>(null);
+  const [menu, setMenu] = useState(false);
+  const [words, setWords] = useState<{ ticket: string; index: number } | null>(null);   // the subtitles chosen
+  const [read, setRead] = useState(0);                                                  // how far into the film they have been read
+  const cues = useRef<Cue[]>([]);
+  const carried = tracks?.ticket === ticket ? tracks.found : null;
+  const subtitle = words?.ticket === ticket ? words.index : -1;
+  useEffect(() => { setMenu(false); }, [ticket]);
+  useEffect(() => {
+    if (!file || !started || !ticket || tracks?.ticket === ticket) return;
+    let left = false;
+    void fetch(`/api/admin/stream-test/watch/${ticket}?tracks=1`, { credentials: "include" }).then((answer) => answer.json()).then((found: Tracks) => {
+      if (left || !Array.isArray(found?.audio) || !Array.isArray(found?.subtitles)) return;
+      setTracks({ ticket, found });
+      // Subtitles left on last time come on again, in the same language.
+      const wanted = wantedSubtitles();
+      const same = wanted ? found.subtitles.find((each) => each.language === wanted) : undefined;
+      if (same) setWords({ ticket, index: same.index });
+    }).catch(() => undefined);
+    return () => { left = true; };
+  }, [ticket, file, started]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The server reads the subtitles out of the file from its beginning, so they arrive in order and are shown as they come.
+  useEffect(() => {
+    cues.current = []; setRead(0);
+    if (subtitle < 0 || !ticket) return;
+    const stop = new AbortController();
+    void (async () => {
+      try {
+        const answer = await fetch(`/api/admin/stream-test/watch/${ticket}?subtitles=${subtitle}`, { credentials: "include", signal: stop.signal });
+        if (!answer.ok || !answer.body) return;
+        const reader = answer.body.getReader(); const decoder = new TextDecoder();
+        let kept = "";
+        for (;;) {
+          const { done: finished, value } = await reader.read();
+          const got = readCues(kept + (value ? decoder.decode(value, { stream: true }) : "") + (finished ? "\n\n" : ""));
+          kept = got.rest;
+          if (got.cues.length) { cues.current = cues.current.concat(got.cues); setRead(got.cues[got.cues.length - 1].end); }
+          if (finished) { setRead(Infinity); break; }
+        }
+      } catch { /* the film was closed, or the subtitles stopped arriving: what was read stays */ }
+    })();
+    return () => stop.abort();
+  }, [ticket, subtitle]);
+  const filmAt = rewound ? from + time : time; // a converted film is clocked from where the server started it
+  const said = subtitle >= 0 ? cues.current.filter((cue) => cue.start <= filmAt && filmAt < cue.end).slice(-2) : [];
+  const chooseWords = (index: number) => {
+    setWords(index < 0 ? null : { ticket, index });
+    try { localStorage.setItem("stream-player-subtitles", index < 0 ? "" : carried?.subtitles.find((each) => each.index === index)?.language ?? ""); } catch { /* private browsing */ }
+  };
+  const chooseVoice = (index: number) => {
+    if (index === voice || !playing) return;
+    // Another sound track comes through the converter, from where the picture is now.
+    if (!mode) setSecond({ ticket, mode: "dub" });
+    setSought({ ticket, from: Math.max(0, Math.floor(at)) });
+    setSpoken({ ticket, index });
+  };
+
   const skip = (by: number) => { if (el && !live) wind(at + (runtime ? by * 3 : by)); }; // a converted film starts again from the new place, so it moves in bigger steps
   const loud = (value: number) => {
     if (!el) return;
@@ -299,16 +407,16 @@ export function StreamScreen({ playing, waiting, title, sub, onPrev, onNext, idl
     if (onKey?.(key, whole)) { e.preventDefault(); wake(); return; }
     const act: Record<string, () => void> = {
       " ": toggle, k: toggle, arrowleft: () => skip(-10), arrowright: () => skip(10), arrowup: () => loud((el?.muted ? 0 : el?.volume ?? 1) + 0.1),
-      arrowdown: () => loud((el?.muted ? 0 : el?.volume ?? 1) - 0.1), m: mute, f: fullScreen, n: () => onNext?.(), p: () => onPrev?.(),
+      arrowdown: () => loud((el?.muted ? 0 : el?.volume ?? 1) - 0.1), m: mute, f: fullScreen, n: () => onNext?.(), p: () => onPrev?.(), c: () => { if (carried) setMenu((open) => !open); },
     };
     if (playing && act[key]) { e.preventDefault(); act[key](); wake(); }
   };
   const quiet = muted || volume === 0;
   const busy = waiting || (playing && !problem && (!started || stalled));
-  const bar = shown || paused || !started || Boolean(problem);
+  const bar = shown || paused || !started || Boolean(problem) || menu;
 
   return (
-    <div ref={frame} tabIndex={0} onKeyDown={keys} onMouseMove={wake} onMouseLeave={() => { if (!paused) setShown(false); }} onTouchStart={wake}
+    <div ref={frame} data-player-frame tabIndex={0} onKeyDown={keys} onMouseMove={wake} onMouseLeave={() => { if (!paused) setShown(false); }} onTouchStart={wake}
       className={cn("group/screen relative aspect-video w-full overflow-hidden rounded-xl bg-black outline-none ring-white/60 focus-visible:ring-2", whole && "rounded-none", !bar && playing && "cursor-none", className)} data-testid="stream-screen">
       <video ref={setEl} playsInline onClick={() => { toggle(); wake(); }} onDoubleClick={fullScreen} className={playing ? "h-full w-full bg-black" : "hidden"} data-testid="video-stream" />
       {!playing && !waiting && (idle ?? (
@@ -322,7 +430,35 @@ export function StreamScreen({ playing, waiting, title, sub, onPrev, onNext, idl
           <Play className="h-7 w-7 fill-current" />
         </button>
       )}
+      {said.length > 0 && (
+        <div className={cn("pointer-events-none absolute inset-x-0 z-[5] flex flex-col items-center gap-1 px-6 text-center transition-[bottom] duration-300", bar ? "bottom-24" : "bottom-8")} data-testid="player-subtitles">
+          {said.map((cue) => <span key={cue.start} className={cn("max-w-4xl whitespace-pre-line rounded bg-black/70 px-3 py-1 font-medium leading-snug text-white", whole ? "text-3xl" : "text-lg")}>{cue.text}</span>)}
+        </div>
+      )}
       {overlay?.({ whole, bar })}
+      {menu && carried && (
+        <div className="absolute bottom-16 right-3 z-30 max-h-[70%] w-64 overflow-y-auto rounded-xl border border-white/15 bg-[#141414]/95 p-2 text-sm text-white shadow-2xl backdrop-blur" data-testid="player-tracks">
+          {carried.subtitles.length > 0 && (
+            <>
+              <div className="px-2 pb-1 pt-1 text-[11px] font-bold uppercase tracking-wider text-white/50">Subtitles</div>
+              {[{ index: -1, language: "", title: "" }, ...carried.subtitles].map((each, at_) => (
+                <button key={each.index} type="button" onClick={() => chooseWords(each.index)} aria-pressed={subtitle === each.index} data-testid={`player-subtitle-${each.index}`}
+                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-white/10"><Check className={cn("h-4 w-4 shrink-0", subtitle === each.index ? "opacity-100" : "opacity-0")} /><span className="truncate">{each.index < 0 ? "Off" : trackName(each, at_ - 1, "Subtitles")}</span></button>
+              ))}
+              {subtitle >= 0 && Number.isFinite(read) && read < filmAt && <p className="px-2 py-1 text-xs text-white/55">Still reading the film's subtitles: up to {clock(read)} so far.</p>}
+            </>
+          )}
+          {carried.audio.length > 1 && (
+            <>
+              <div className="px-2 pb-1 pt-2 text-[11px] font-bold uppercase tracking-wider text-white/50">Sound</div>
+              {carried.audio.map((each, at_) => (
+                <button key={each.index} type="button" onClick={() => chooseVoice(each.index)} aria-pressed={voice === each.index} data-testid={`player-audio-${each.index}`}
+                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-white/10"><Check className={cn("h-4 w-4 shrink-0", voice === each.index ? "opacity-100" : "opacity-0")} /><span className="truncate">{trackName(each, at_, "Track")}</span></button>
+              ))}
+            </>
+          )}
+        </div>
+      )}
       {playing && (
         <>
           <div className={cn("pointer-events-none absolute inset-x-0 top-0 bg-gradient-to-b from-black/75 to-transparent px-4 pb-8 pt-3 transition-opacity duration-300", bar && !bare && !(whole && overlay) ? "opacity-100" : "opacity-0")}>
@@ -372,6 +508,10 @@ export function StreamScreen({ playing, waiting, title, sub, onPrev, onNext, idl
                   : <span className="num ml-2 whitespace-nowrap text-xs text-white/85">{clock(time)}</span>)
                 : <span className="num ml-2 whitespace-nowrap text-xs text-white/85" data-testid="player-time">{clock(reach ?? at)} / {clock(span)}</span>}
               <span className="grow" />
+              {carried && (carried.subtitles.length > 0 || carried.audio.length > 1) && (
+                <button type="button" className={cn(control, (menu || subtitle >= 0) && "bg-white/20 text-white")} onClick={() => setMenu(!menu)} aria-expanded={menu} title="Subtitles and sound (C)" aria-label="Subtitles and sound" data-testid="player-tracks-button"><Captions className="h-4 w-4" /></button>
+              )}
+              {extra}
               {"pictureInPictureEnabled" in document && <button type="button" className={control} onClick={small} title="Picture in picture" aria-label="Picture in picture"><PictureInPicture2 className="h-4 w-4" /></button>}
               <button type="button" className={control} onClick={fullScreen} title="Full screen (F)" aria-label="Full screen" data-testid="player-fullscreen">{whole ? <Minimize className="h-4 w-4" /> : <Maximize className="h-4 w-4" />}</button>
             </div>

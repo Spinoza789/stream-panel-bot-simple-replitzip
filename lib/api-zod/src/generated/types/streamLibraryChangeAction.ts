@@ -18,4 +18,8 @@ export const StreamLibraryChangeAction = {
   remind: "remind",
   unremind: "unremind",
   progress: "progress",
+  hide: "hide",
+  unhide: "unhide",
+  pin: "pin",
+  unlock: "unlock",
 } as const;
