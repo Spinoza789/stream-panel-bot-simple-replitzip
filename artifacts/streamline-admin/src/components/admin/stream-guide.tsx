@@ -14,7 +14,7 @@ type Kind = StreamTestListInputKind;
 type Vod = "movie" | "series";
 export type Outcome = StreamTestResult | { failed: string } | "running";
 type Current = { kind: Kind; item: StreamTestItem; episode?: StreamTestEpisode; season?: string };
-type Detail = { kind: Vod; item: StreamTestItem; info: StreamTestTitle | StreamTestSeries | null; season: string; problem?: string };
+type Detail = { kind: Vod; item: StreamTestItem; info: StreamTestTitle | StreamTestSeries | null; season: string; problem?: string; more?: StreamTestItem[] };
 
 const SECTIONS: { kind: Kind; title: string; all: string; count: "live" | "movies" | "series"; hint: string }[] = [
   { kind: "live", title: "TV Guide", all: "All channels", count: "live", hint: "Search channels" },
@@ -206,6 +206,8 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
   const [sift, setSift] = useState("");
   const [wide, setWide] = useState(() => { try { return window.localStorage.getItem("stream-guide-wide") === "1"; } catch { return false; } });
   const more = useRef<HTMLDivElement>(null);
+  const asking = useRef(new Set<string>());
+  const sheet = useRef<HTMLDivElement>(null);
   const loadMore = useRef(() => undefined as void);
   const latest = useRef(0);
   const section = SECTIONS.find((s) => s.kind === kind)!;
@@ -255,9 +257,11 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
   // What is on over the next few hours, asked for a screenful of channels at a time; a channel with no guide simply shows none.
   const fetchGuide = async (ids: string[]) => {
     if (!rich || !ids.length) return;
-    for (let at = 0; at < ids.length; at += 50) {
+    for (const id of ids) asking.current.add(id);
+    // The rows in view first, so their programmes are not kept waiting by the rest of the list.
+    for (let at = 0, size = 14; at < ids.length; at += size, size = 50) {
       try {
-        const found = await epg.mutateAsync({ data: { ...source, ids: ids.slice(at, at + 50) } });
+        const found = await epg.mutateAsync({ data: { ...source, ids: ids.slice(at, at + size) } });
         setGuide((old) => { const next = { ...old }; for (const g of found.guides) next[g.id] = g.programmes; return next; });
       } catch { /* the guide is a nicety */ }
     }
@@ -273,7 +277,7 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
       setMatched(found.matched); setRandom(shuffle);
       setCategories((old) => ({ ...old, [of]: found.categories }));
       setTotals((old) => ({ ...old, [of]: found.total }));
-      if (of === "live") void fetchGuide(found.items.map((item) => item.id));
+      if (of === "live" && !more) void fetchGuide(found.items.slice(0, 24).map((item) => item.id));  // the rest as they are scrolled to
       return found.items;
     } catch (e) {
       if (turn === latest.current) { setProblem(errorMessage(e)); if (!more) setItems([]); }
@@ -350,11 +354,16 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
   const open = async (of: Vod, item: StreamTestItem) => {
     if (!rich) { void watch({ kind: of, item }); return; }  // a playlist file has nothing more to say about a title
     setDetail({ kind: of, item, info: null, season: "" });
+    sheet.current?.scrollTo({ top: 0 });
+    const still = (old: Detail | null) => old && old.kind === of && old.item.id === item.id;
+    // More from the same category, for the foot of the page.
+    if (item.category) void list.mutateAsync({ data: { ...source, kind: of, category: item.category, shuffle: true, limit: 14 } })
+      .then((found) => setDetail((old) => (still(old) ? { ...old!, more: found.items.filter((each) => each.id !== item.id).slice(0, 12) } : old))).catch(() => undefined);
     try {
       const info = await (of === "movie" ? movieInfo : seriesInfo).mutateAsync({ data: { ...source, id: item.id } });
-      setDetail({ kind: of, item, info, season: seasons(info)[0]?.season ?? "" });
+      setDetail((old) => (still(old) ? { ...old!, info, season: seasons(info)[0]?.season ?? "" } : old));
     } catch (e) {
-      setDetail({ kind: of, item, info: null, season: "", problem: errorMessage(e) });
+      setDetail((old) => (still(old) ? { ...old!, problem: errorMessage(e) } : old));
     }
   };
 
@@ -420,7 +429,7 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
               <span className="grow truncate text-lg font-bold">{category || "All channels"}</span>
               <button type="button" className={round} onClick={() => setPanel(false)} aria-label="Close the channel list"><X className="h-4 w-4" /></button>
             </div>
-            <ul className="min-h-0 grow space-y-1 overflow-y-auto px-3 pb-20">
+            <ul className="min-h-0 grow space-y-1 overflow-y-auto px-3 pb-4 max-lg:pb-44">
               {listed.map((t, i) => (
                 <li key={t.item.id}>
                   <button type="button" onClick={() => tune(i)} className={cn("flex w-full items-center gap-3 rounded-md px-3 py-2 text-left", i === here ? "bg-white text-[#001a57]" : i === peek ? "bg-white/30" : "bg-white/10 hover:bg-white/20")}>
@@ -436,7 +445,7 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
             </ul>
           </div>
         )}
-        <div className={cn("absolute inset-x-6 bottom-16 z-10 overflow-hidden rounded-xl border border-white/15 bg-[#00103f]/90 text-white shadow-2xl backdrop-blur transition-opacity duration-300", bar || panel || peek !== null ? "opacity-100" : "pointer-events-none opacity-0")} data-testid="sky-banner">
+        <div className={cn("absolute bottom-16 right-6 z-10 overflow-hidden", panel ? "left-6 lg:left-[28.5rem]" : "left-6", " rounded-xl border border-white/15 bg-[#00103f]/90 text-white shadow-2xl backdrop-blur transition-opacity duration-300", bar || panel || peek !== null ? "opacity-100" : "pointer-events-none opacity-0")} data-testid="sky-banner">
           <div className="h-[3px]" style={{ background: SPECTRUM }} />
           <div className="flex items-center gap-5 px-5 py-3">
             <span className="num shrink-0 text-3xl font-bold" data-testid="sky-number">{String(Math.max(0, index) + 1).padStart(3, "0")}</span>
@@ -485,6 +494,32 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
   const mark = (on: boolean) => on && <span className="absolute inset-y-2 left-0 w-1 rounded-full" style={{ background: "linear-gradient(180deg,#ff9e00,#ff0d55,#9d00d9,#0072ff)" }} />;
   const tally = (on: boolean) => cn("num shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold", on ? "bg-white text-[#001a57]" : "bg-white/10 text-white/55");
   const shown = known?.filter((c) => c.name.toLowerCase().includes(sift.trim().toLowerCase()));
+  // The guide is asked for only where the list is being looked at: a long list of channels would otherwise keep the server busy.
+  const scroller = useRef<HTMLDivElement>(null);
+  const settle = useRef(0);
+  const inView = useRef(() => undefined as void);
+  inView.current = () => {
+    const box = scroller.current;
+    if (!box || kind !== "live") return;
+    const first = Math.max(0, Math.floor(box.scrollTop / 60) - 4);
+    const wanted = channels.slice(first, first + Math.ceil(box.clientHeight / 60) + 12).map((item) => item.id).filter((id) => !guide[id] && !asking.current.has(id));
+    for (const id of wanted) asking.current.add(id);
+    if (wanted.length) void fetchGuide(wanted);
+  };
+  const scrolled = () => { window.clearTimeout(settle.current); settle.current = window.setTimeout(() => inView.current(), 250); };
+  useEffect(() => { scrolled(); }, [channels.length, category, wide]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Films and shows: the next categories arrive as the end of the page comes into view.
+  const moreShelves = useRef<HTMLDivElement>(null);
+  const nextShelves = useRef(() => undefined as void);
+  const shelvesLeft = Boolean(home && board && board.rows.length < board.total);
+  nextShelves.current = () => { if (home && !board?.loading) void fetchShelves(kind as Vod); };
+  useEffect(() => {
+    const end = moreShelves.current;
+    if (!end || !shelvesLeft) return;
+    const watcher = new IntersectionObserver((entries) => { if (entries.some((entry) => entry.isIntersecting)) nextShelves.current(); }, { rootMargin: "600px" });
+    watcher.observe(end);
+    return () => watcher.disconnect();
+  }, [shelvesLeft, board?.rows.length, board?.loading]);
   const toggleWide = () => setWide((on) => { try { window.localStorage.setItem("stream-guide-wide", on ? "0" : "1"); } catch { /* private browsing */ } return !on; });
   // The rest of a long list arrives as the end of it comes into view.
   const wantMore = !home && !own && items.length > 0 && items.length < matched;
@@ -613,7 +648,7 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
             {live && <button type="button" className={cn(ghost, "max-lg:hidden")} onClick={toggleWide} aria-pressed={wide} data-testid="button-expand-guide">{wide ? <><Minimize2 className="h-3.5 w-3.5" /> Screen on top</> : <><Expand className="h-3.5 w-3.5" /> Expand guide</>}</button>}
           </div>
 
-          <div className={cn("min-h-[320px] grow overflow-y-auto overflow-x-hidden lg:min-h-0", !live && "pt-2")}>
+          <div ref={scroller} onScroll={scrolled} className={cn("min-h-[320px] grow overflow-y-auto overflow-x-hidden lg:min-h-0", !live && "pt-2")}>
             {problem && <p className="py-4 text-sm text-[#ff9a8f]" role="alert">{problem}</p>}
             {busy && !channels.length && !problem && <p className="flex items-center gap-2 py-4 text-sm text-white/60"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>}
             {!busy && !home && !channels.length && !problem && <p className="py-4 text-sm text-white/60">Nothing found.</p>}
@@ -712,9 +747,7 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
                   </Shelf>
                 ))}
                 {board?.loading && <p className="flex items-center gap-2 py-6 text-sm text-white/60"><Loader2 className="h-4 w-4 animate-spin" /> Loading titles…</p>}
-                {board && !board.loading && board.rows.length < board.total && (
-                  <button type="button" className={cn(ghost, "my-6")} onClick={() => void fetchShelves(kind as Vod)} data-testid="button-more-shelves">Show more categories ({(board.total - board.rows.length).toLocaleString()} left)</button>
-                )}
+                {shelvesLeft && <div ref={moreShelves} className="h-8" data-testid="more-shelves" />}
               </div>
             ) : (
               <ul className="grid grid-cols-[repeat(auto-fill,minmax(128px,1fr))] gap-x-3 gap-y-4 px-1 pt-2" data-testid="poster-wall">
@@ -726,7 +759,7 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
           </div>
 
           {detail && (
-            <div className="absolute inset-0 z-30 overflow-y-auto bg-black/70 p-4 backdrop-blur-sm md:p-8" onClick={(e) => { if (e.target === e.currentTarget) setDetail(null); }} data-testid="title-page">
+            <div ref={sheet} className="absolute inset-0 z-30 overflow-y-auto bg-black/70 p-4 backdrop-blur-sm md:p-8" onClick={(e) => { if (e.target === e.currentTarget) setDetail(null); }} data-testid="title-page">
               <div className="relative mx-auto max-w-4xl overflow-hidden rounded-xl bg-[#181818] shadow-2xl">
                 <button type="button" aria-label="Close" onClick={() => setDetail(null)} className="absolute right-3 top-3 z-10 grid h-9 w-9 place-items-center rounded-full bg-black/70 text-white hover:bg-black" data-testid="button-close-title"><X className="h-5 w-5" /></button>
                 <div className="relative flex min-h-[240px] items-end bg-black">
@@ -803,6 +836,14 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
                         </>
                       )}
                     </>
+                  )}
+                  {detail.more && detail.more.length > 0 && (
+                    <section className="mt-8 border-t border-white/10 pt-5" data-testid="more-like-this">
+                      <h4 className="text-lg font-semibold text-white">More like this</h4>
+                      <ul className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(112px,1fr))] gap-x-3 gap-y-4">
+                        {detail.more.map((item) => poster(detail.kind, item))}
+                      </ul>
+                    </section>
                   )}
                 </div>
               </div>

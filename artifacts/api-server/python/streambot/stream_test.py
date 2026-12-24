@@ -36,6 +36,8 @@ KEEP_SECONDS = 900                    # how long a fetched list is kept in memor
 KEEP_LISTS = 6
 PROBE_BYTES = 768 * 1024              # a test stops after this much video...
 PROBE_SECONDS = 8                     # ...or this long
+PLAY_BYTES = 192 * 1024               # before playing, only enough is read to see what the stream is
+PLAY_SECONDS = 5
 REDIRECTS = 5
 TICKET_SECONDS = 4 * 3600             # how long a Play link works: long enough for a film
 TICKETS = 40
@@ -67,6 +69,7 @@ EPG_BLURB = 300
 EPG_WINDOW = 8 * 3600    # how far ahead the page is given
 EPG_SHOWN = 30
 EPG_WAIT = 25
+EPG_RETRY = 600          # a channel whose guide could not be fetched is left alone this long
 
 
 def _public(host):
@@ -252,6 +255,8 @@ class StreamTester:
         self._shows = {}
         self._guides = {}
         self._guide_day = ''
+        self._tables = {}
+        self._guide_failed = {}
         self._tickets = {}
         self._lock = threading.Lock()
 
@@ -659,41 +664,26 @@ class StreamTester:
             if start and end > start: found.append(dict(title=_words(row.get('title'), 200), description=_words(row.get('description'), EPG_BLURB), start=start, end=end))
         return found
 
-    def _day_guide(self, src, number):
-        """A channel's programmes for the day ahead. Fetched once a day and saved in the site's own records,
-        so the guide opens at once and survives a restart; yesterday's saved guides are cleared as today's arrive."""
-        day = time.strftime('%Y%m%d', time.gmtime())
-        key = ':'.join((EPG_KEY, day, hashlib.sha256(src['base'].encode()).hexdigest()[:10], number))
-        with self._lock:
-            if key in self._guides: return self._guides[key]
-        store = self.service.store
-        found = None
-        try: found = json.loads(store.metadata(key) or 'null')
-        except ValueError: found = None
-        if not isinstance(found, list):
-            now = time.time()
-            try:
-                found = self._listings(src, 'get_simple_data_table', stream_id=number) or self._listings(src, 'get_short_epg', stream_id=number, limit=10)
-            except (CheckoutError, requests.RequestException, ValueError, TypeError):
-                return []  # nothing is saved, so the next look tries again
-            ahead = sorted((each for each in found if each['end'] > now and each['start'] < now + EPG_AHEAD), key=lambda each: each['start'])
-            found = list({each['start']: each for each in reversed(ahead)}.values())[::-1][:EPG_ROWS]  # servers often list a programme twice
-            with self._lock:
-                stale, self._guide_day = self._guide_day != day, day
-            if stale:
-                with store.connection() as db: db.execute('DELETE FROM metadata WHERE key LIKE ? AND key NOT LIKE ?', (EPG_KEY + ':%', EPG_KEY + ':' + day + ':%'))
-            store.metadata(key, json.dumps(found, separators=(',', ':')))
-        with self._lock:
-            if len(self._guides) >= 3000: self._guides.clear()
-            self._guides[key] = found
-        return found
-
-    def _programmes(self, src, number):
+    def _fetch_guide(self, src, number):
+        """A channel's programmes for the day ahead, straight from the server; None when it could not be asked."""
         now = time.time()
-        return [each for each in self._day_guide(src, number) if each['end'] > now and each['start'] < now + EPG_WINDOW][:EPG_SHOWN]
+        try:
+            found = self._listings(src, 'get_simple_data_table', stream_id=number)
+            if found: self._tables[src['base']] = True
+            # A server that has never given a full table may only have the short guide; one that has is not asked twice.
+            elif not self._tables.get(src['base']): found = self._listings(src, 'get_short_epg', stream_id=number, limit=10)
+        except (CheckoutError, requests.RequestException, ValueError, TypeError):
+            return None
+        ahead = sorted((each for each in found if each['end'] > now and each['start'] < now + EPG_AHEAD), key=lambda each: each['start'])
+        return list({each['start']: each for each in reversed(ahead)}.values())[::-1][:EPG_ROWS]  # servers often list a programme twice
 
     def epg(self, actor, data):
-        """The next few hours of programmes for a screenful of channels, from the saved daily guide."""
+        """The next few hours of programmes for a screenful of channels.
+
+        Each channel's guide for the day ahead is fetched once a day and saved in the site's own records, so it
+        opens at once and survives a restart; yesterday's saved guides are cleared as today's arrive. The saved
+        guides for a screenful are read, and new ones written, in one go each.
+        """
         self.service.accounts.admin(actor)
         src = self.source(data)
         ids = data.get('ids')
@@ -701,11 +691,46 @@ class StreamTester:
         if src['mode'] != 'xtream' or self._recall(self._key(src, 'file-only')): return dict(guides=[])
         channels = self._catalog(src, 'live')
         wanted = [each for each in dict.fromkeys(ids) if (channels.get(each) or (None, ('',)))[1][0] == 'live']
-        pool = ThreadPoolExecutor(max_workers=6)
-        jobs = {pool.submit(self._programmes, src, each): each for each in wanted}
-        done, _ = wait(jobs, timeout=EPG_WAIT)
-        pool.shutdown(wait=False, cancel_futures=True)
-        return dict(guides=[dict(id=jobs[job], programmes=job.result()) for job in jobs if job in done])
+        day = time.strftime('%Y%m%d', time.gmtime())
+        prefix = ':'.join((EPG_KEY, day, hashlib.sha256(src['base'].encode()).hexdigest()[:10], ''))
+        store = self.service.store
+        with self._lock: guides = {each: self._guides[prefix + each] for each in wanted if prefix + each in self._guides}
+        unknown = [each for each in wanted if each not in guides]
+        if unknown:
+            with store.connection() as db:
+                rows = db.execute('SELECT key,value FROM metadata WHERE key IN (%s)' % ','.join('?' * len(unknown)), [prefix + each for each in unknown]).fetchall()
+            for row in rows:
+                try: kept = json.loads(row[1])
+                except ValueError: continue
+                if isinstance(kept, list): guides[row[0][len(prefix):]] = kept
+        # A server that is busy or limiting requests is not asked again and again for the same channels.
+        now = time.time()
+        with self._lock: failed = [each for each in unknown if each not in guides and now - self._guide_failed.get(prefix + each, 0) < EPG_RETRY]
+        unknown = [each for each in unknown if each not in guides and each not in failed]
+        if unknown:
+            pool = ThreadPoolExecutor(max_workers=4)
+            jobs = {pool.submit(self._fetch_guide, src, each): each for each in unknown}
+            done, _ = wait(jobs, timeout=EPG_WAIT)
+            pool.shutdown(wait=False, cancel_futures=True)
+            fresh = {jobs[job]: job.result() for job in done if job.result() is not None}
+            missed = [each for job, each in jobs.items() if job not in done or job.result() is None]
+            failed += missed
+            with self._lock:
+                if len(self._guide_failed) >= 6000: self._guide_failed.clear()
+                for each in missed: self._guide_failed[prefix + each] = now
+            if fresh:
+                with self._lock: stale, self._guide_day = self._guide_day != day, day
+                with store.connection() as db:
+                    if stale: db.execute('DELETE FROM metadata WHERE key LIKE ? AND key NOT LIKE ?', (EPG_KEY + ':%', EPG_KEY + ':' + day + ':%'))
+                    db.execute('INSERT OR REPLACE INTO metadata VALUES ' + ','.join(['(?,?)'] * len(fresh)),
+                               [value for each, found in fresh.items() for value in (prefix + each, json.dumps(found, separators=(',', ':')))])
+                guides.update(fresh)
+        with self._lock:
+            if len(self._guides) >= 6000: self._guides.clear()
+            for each, found in guides.items(): self._guides[prefix + each] = found
+        now = time.time()
+        shown = lambda found: [each for each in found if each['end'] > now and each['start'] < now + EPG_WINDOW][:EPG_SHOWN]
+        return dict(guides=[dict(id=each, programmes=shown(guides.get(each, []))) for each in wanted if each in guides or each in failed])
 
 
     # ---- testing one stream ------------------------------------------------------------
@@ -736,14 +761,14 @@ class StreamTester:
         if chosen: raise CheckoutError('That episode is no longer listed. Open the show again.')
         return name, [], self._result(name, False, 'The server lists no episodes for this show')
 
-    def _tested(self, actor, data):
+    def _tested(self, actor, data, quick=False):
         """Test one entry; the result also carries the address that worked, for the player."""
         self.service.accounts.admin(actor)
         src = self.source(data)
         if not self.service.store.limit('stream_test:' + str(actor), 240, 600):
             raise CheckoutError('That is a lot of tests in a short time. Wait a few minutes and carry on.')
         name, urls, failed = self._addresses(src, data.get('kind'), data)
-        return self._veil(src, failed or self._first_working(name, urls))
+        return self._veil(src, failed or self._first_working(name, urls, quick))
 
     def probe(self, actor, data):
         result = self._tested(actor, data)
@@ -759,7 +784,7 @@ class StreamTester:
         to load from an https page, so the gateway fetches the stream and passes it on. The ticket
         names one address this tester has just opened successfully; nothing else can be relayed.
         """
-        result = self._tested(actor, data)
+        result = self._tested(actor, data, quick=True)  # a viewer is waiting: the stream is opened, recognised and handed over
         address = result.pop('address', '')
         ticket = ''
         if result['ok'] and address:
@@ -778,11 +803,11 @@ class StreamTester:
         if not kept or time.time() - kept[0] > TICKET_SECONDS: raise CheckoutError('This player link has expired. Press Play again.')
         return dict(url=kept[1])
 
-    def _first_working(self, name, urls):
+    def _first_working(self, name, urls, quick=False):
         first = None
         for url in urls:
             try:
-                result = self._watch(name, url)
+                result = self._watch(name, url, quick=quick)
             except CheckoutError as problem:
                 result = self._result(name, False, str(problem).rstrip('.'), host=urlsplit(url).hostname or '')
             if result['ok']: return dict(result, address=url)
@@ -858,7 +883,7 @@ class StreamTester:
         found.sort(key=lambda label: (not label.endswith('video'), not label.endswith('audio')))
         return ', '.join(found)
 
-    def _watch(self, name, url, depth=0):
+    def _watch(self, name, url, depth=0, quick=False):
         """Open one stream and read a few seconds of it, the way a player starting playback does."""
         started = time.monotonic()
         response, final = self._get(url)
@@ -868,14 +893,14 @@ class StreamTester:
             content_type = str(response.headers.get('Content-Type') or '')
             if status not in (200, 206):
                 return self._result(name, False, STATUS_REASONS.get(status, 'The server answered with error %d' % status), status=status, host=host)
-            head, size, first, deadline = b'', 0, None, started + PROBE_SECONDS
+            head, size, first, deadline = b'', 0, None, started + (PLAY_SECONDS if quick else PROBE_SECONDS)
             try:
                 for chunk in response.iter_content(32768):
                     if not chunk: continue
                     if first is None: first = time.monotonic()
                     size += len(chunk)
                     if len(head) < 262144: head += chunk
-                    if size >= PROBE_BYTES or time.monotonic() > deadline: break
+                    if size >= (PLAY_BYTES if quick else PROBE_BYTES) or time.monotonic() > deadline: break
             except requests.exceptions.RequestException:
                 if not size:
                     return self._result(name, False, 'Connected, but the server sent no video', status=status, host=host)
@@ -889,7 +914,7 @@ class StreamTester:
             inner = next((line.strip() for line in head.decode('utf-8', 'replace').splitlines() if line.strip() and not line.startswith('#')), '')
             if not inner or depth >= 2:
                 return self._result(name, False, 'The stream\'s playlist has nothing in it', status=status, host=host, hls=True)
-            result = self._watch(name, urljoin(final, inner), depth + 1)
+            result = self._watch(name, urljoin(final, inner), depth + 1, quick)
             result['hls'] = True
             return result
         if start[:1] == b'<' or start[:1] == b'{':

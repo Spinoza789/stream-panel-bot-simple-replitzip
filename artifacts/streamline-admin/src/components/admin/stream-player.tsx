@@ -152,7 +152,7 @@ export function StreamScreen({ playing, waiting, title, sub, onPrev, onNext, idl
       loadTsLibrary().then((mpegts) => {
         if (closed) return;
         if (!mpegts.isSupported() || !mpegts.getFeatureList().mseLivePlayback) { fail("This browser cannot play live streams in the page."); return; }
-        ts = mpegts.createPlayer({ type: "mpegts", isLive: playing.live || Boolean(convert), url: address }, { enableWorker: false, lazyLoad: false });
+        ts = mpegts.createPlayer({ type: "mpegts", isLive: playing.live || Boolean(convert), url: address }, { enableWorker: false, lazyLoad: false, stashInitialSize: 128 * 1024 });
         ts.on(mpegts.Events.ERROR, (kind, detail) => fail(
           kind === "NetworkError" ? (convert ? "The server could not convert this stream for this browser." : "The stream stopped arriving.")
             : `This browser could not play the stream${typeof detail === "string" ? ` (${detail})` : ""}.`, kind === "MediaError", kind === "NetworkError" && Boolean(convert)));

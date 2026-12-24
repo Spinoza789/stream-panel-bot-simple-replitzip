@@ -115,7 +115,7 @@ export async function relayPicture(start: string, res: Response, allowed: (hostn
 
 const FFMPEG = process.env.FFMPEG_PATH || "ffmpeg";
 const FFPROBE = process.env.FFPROBE_PATH || FFMPEG.replace(/ffmpeg(?=[^/\\]*$)/, "ffprobe");
-const OPENING = 1_000_000; // how much of a channel is looked at before converting it
+const OPENING = 512_000; // how much of a channel is looked at before converting it
 
 /**
  * What is wrong with a channel's sound, judged from its opening. Some channels announce a sound track that never
@@ -200,7 +200,7 @@ export async function relayConverted(start: string, mode: "live" | "film" | "sou
     await new Promise<void>((done) => {
       const take = (chunk: Buffer) => { opening.push(chunk); held += chunk.length; if (held >= OPENING) finish(); };
       const finish = () => { clearTimeout(timer); source.off("data", take); source.off("end", finish); source.off("error", finish); source.pause(); done(); };
-      const timer = setTimeout(finish, 4000);
+      const timer = setTimeout(finish, 2500);
       source.on("data", take); source.once("end", finish); source.once("error", finish);
     });
     if (abort.signal.aborted) return;
