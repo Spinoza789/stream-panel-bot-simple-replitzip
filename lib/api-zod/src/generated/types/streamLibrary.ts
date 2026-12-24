@@ -6,8 +6,10 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { StreamLibraryEntry } from "./streamLibraryEntry";
+import type { StreamReminder } from "./streamReminder";
 
 export interface StreamLibrary {
+  reminders: StreamReminder[];
   favourites: StreamLibraryEntry[];
   history: StreamLibraryEntry[];
 }

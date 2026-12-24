@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   useListStreamTest, usePlayStreamTest, useGetStreamTestSeries, useGetStreamTestEpg, useGetStreamTestMovie, useGetStreamTestShelves,
-  useGetStreamLibrary, useChangeStreamLibrary, getGetStreamLibraryQueryKey, type StreamLibrary, type StreamLibraryEntry, type StreamLibraryChange,
+  useGetStreamLibrary, useChangeStreamLibrary, getGetStreamLibraryQueryKey, useGetStreamTestCatchup, useGetStreamTestSimilar, type StreamLibrary, type StreamLibraryEntry, type StreamLibraryChange, type StreamReminder,
   type StreamTestSource, type StreamTestOpened, type StreamTestItem, type StreamTestResult, type StreamTestListInputKind, type StreamTestCategory,
   type StreamTestSeries, type StreamTestTitle, type StreamTestEpisode, type StreamTestProgramme, type StreamTestShelf,
 } from "@workspace/api-client-react";
-import { ArrowLeft, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Copy, Download, Expand, Heart, History, Home, Info, List, Loader2, Maximize2, Minimize2, Play, Tv, Plus, Search, Square, Star, X } from "lucide-react";
+import { ArrowLeft, Bell, BellRing, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Copy, Download, Expand, Heart, History, Home, Info, List, Loader2, Maximize2, Minimize2, Play, Tv, Plus, RotateCcw, Search, Square, Star, X } from "lucide-react";
 import { StreamScreen, browserTrouble, saveForVlc, type NowPlaying } from "@/components/admin/stream-player";
 import { cn } from "@/lib/utils";
 import { errorMessage } from "@/lib/format";
@@ -13,7 +13,8 @@ import { errorMessage } from "@/lib/format";
 type Kind = StreamTestListInputKind;
 type Vod = "movie" | "series";
 export type Outcome = StreamTestResult | { failed: string } | "running";
-type Current = { kind: Kind; item: StreamTestItem; episode?: StreamTestEpisode; season?: string };
+type Current = { kind: Kind; item: StreamTestItem; episode?: StreamTestEpisode; season?: string; catchup?: StreamTestProgramme; skip?: number }; // catchup: a programme that has been on, replayed; skip: minutes into it
+type Replay = { item: StreamTestItem; days: number; programmes: StreamTestProgramme[] | null; day: string; problem?: string };
 type Detail = { kind: Vod; item: StreamTestItem; info: StreamTestTitle | StreamTestSeries | null; season: string; problem?: string; more?: StreamTestItem[] };
 
 const SECTIONS: { kind: Kind; title: string; all: string; count: "live" | "movies" | "series"; hint: string }[] = [
@@ -25,7 +26,7 @@ const PAGE = 100;
 // Two lists of channels that come from the library and not from the server.
 const FAVOURITES = "\u2605 Favourites";
 const RECENT = "Recently watched";
-const EMPTY: StreamLibrary = { favourites: [], history: [] };
+const EMPTY: StreamLibrary = { favourites: [], history: [], reminders: [] };
 const asItem = (entry: StreamLibraryEntry): StreamTestItem => ({ id: entry.id, name: entry.name, category: entry.category, image: entry.image });
 const SLOT = 1800;      // the guide is ruled in half hours
 const SLOTS = 4;        // and shows two hours at a time
@@ -37,6 +38,13 @@ const ghost = "inline-flex items-center gap-1.5 rounded-full border border-white
 const hour = (unix: number) => {
   const when = new Date(unix * 1000);
   return `${when.getHours() % 12 || 12}.${String(when.getMinutes()).padStart(2, "0")}${when.getHours() >= 12 ? "pm" : "am"}`;
+};
+const midnight = (when: Date) => new Date(when.getFullYear(), when.getMonth(), when.getDate()).getTime();
+/** Today, Yesterday, Tomorrow, or the day by name. */
+const dayName = (unix: number) => {
+  const when = new Date(unix * 1000);
+  const back = Math.round((midnight(new Date()) - midnight(when)) / 86_400_000);
+  return back === 0 ? "Today" : back === 1 ? "Yesterday" : back === -1 ? "Tomorrow" : when.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
 };
 const seasons = (info: Detail["info"]) => (info && "seasons" in info ? info.seasons : []);
 
@@ -180,6 +188,13 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
   const movieInfo = useGetStreamTestMovie();
   const shelfList = useGetStreamTestShelves();
   const epg = useGetStreamTestEpg();
+  const kept_ = useGetStreamTestCatchup();
+  const alike = useGetStreamTestSimilar();
+  const [archive, setArchive] = useState<Record<string, number>>({});   // channel -> days of catch-up it has
+  const [replay, setReplay] = useState<Replay | null>(null);             // the catch-up list of one channel
+  const [programme, setProgramme] = useState<{ item: StreamTestItem; on: StreamTestProgramme } | null>(null); // a programme looked at in the guide
+  const [picking, setPicking] = useState(false);                         // full screen: choosing a group in the channel list
+  const [bell, setBell] = useState(false);
   const [kind, setKind] = useState<Kind>("live");
   const [category, setCategory] = useState("");
   const [typed, setTyped] = useState("");
@@ -213,7 +228,7 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
   const section = SECTIONS.find((s) => s.kind === kind)!;
   const rich = opened.mode === "xtream"; // a plain playlist file has no guide, artwork details or seasons
   const where = opened.host || "your line";
-  const key = (target: { kind: Kind; item: StreamTestItem; episode?: StreamTestEpisode }) => (target.episode ? `episode:${target.episode.id}` : `${target.kind}:${target.item.id}`);
+  const key = (target: Current) => (target.episode ? `episode:${target.episode.id}` : target.catchup ? `catchup:${target.item.id}:${target.catchup.start}:${target.skip ?? 0}` : `${target.kind}:${target.item.id}`);
 
   useEffect(() => { const timer = window.setInterval(() => setNow(Math.floor(Date.now() / 1000)), 30_000); return () => window.clearInterval(timer); }, []);
   useEffect(() => { if (kept.data) setLibrary(kept.data); }, [kept.data]);
@@ -228,6 +243,15 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
     setLibrary((old) => ({ ...old, favourites: on ? old.favourites.filter((e) => !(e.kind === of && e.id === item.id)) : [{ ...about_(of, item), at: Math.floor(Date.now() / 1000), episodes: [] }, ...old.favourites] }));
     alter({ action: on ? "unfavourite" : "favourite", ...about_(of, item) });
   };
+  // Reminders: a programme that is coming up, to be told about a minute before it starts.
+  const reminded = (id: string, start: number) => library.reminders.some((r) => r.id === id && r.start === start);
+  const remind = (item: { id: string; name: string; image?: string; category: string }, on: { title: string; start: number; end: number }) => {
+    const had = reminded(item.id, on.start);
+    const entry: StreamReminder = { id: item.id, name: item.name.slice(0, 200), image: (item.image ?? "").slice(0, 500), category: item.category.slice(0, 120), title: on.title.slice(0, 200) || "Programme", start: on.start, end: on.end };
+    setLibrary((old) => ({ ...old, reminders: had ? old.reminders.filter((r) => !(r.id === item.id && r.start === on.start)) : [...old.reminders, entry].sort((a, b) => a.start - b.start) }));
+    alter({ action: had ? "unremind" : "remind", kind: "live", ...entry });
+  };
+  const due = library.reminders.filter((r) => r.start - 60 <= now && now < r.end);
   // Rows made for the viewer: more from the categories they watch and keep, or a mixed handful before there is anything to go on.
   const fetchPicks = async (of: Vod) => {
     if (picks[of]) return;
@@ -263,6 +287,7 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
       try {
         const found = await epg.mutateAsync({ data: { ...source, ids: ids.slice(at, at + size) } });
         setGuide((old) => { const next = { ...old }; for (const g of found.guides) next[g.id] = g.programmes; return next; });
+        if (found.guides.some((g) => g.catchup > 0)) setArchive((old) => { const next = { ...old }; for (const g of found.guides) if (g.catchup > 0) next[g.id] = g.catchup; return next; });
       } catch { /* the guide is a nicety */ }
     }
   };
@@ -337,10 +362,11 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
     setOutcomes((old) => ({ ...old, [key(target)]: "running" }));
     if (target.kind === "live") void fetchGuide([target.item.id]);
     try {
-      const result = await player.mutateAsync({ data: { ...source, kind: target.kind, id: target.item.id, ...(target.episode && { episode: target.episode.id }) } });
+      const again = target.catchup;
+      const result = await player.mutateAsync({ data: { ...source, kind: target.kind, id: target.item.id, ...(target.episode && { episode: target.episode.id }), ...(again && { catchup: again.start, skip: target.skip ?? 0 }) } });
       setOutcomes((old) => ({ ...old, [key(target)]: result }));
       if (result.ok && result.ticket) {
-        setPlaying({ ...result, live: target.kind === "live" });
+        setPlaying({ ...result, live: target.kind === "live" && !again, ...(again && { paced: Math.max(60, again.end - again.start - (target.skip ?? 0) * 60) }) });
         alter({ action: "watched", ...about_(target.kind, target.item), ...(target.episode && { episode: target.episode.id }) });
         if (target.kind !== "live") setPicks((old) => ({ ...old, [target.kind]: undefined }));  // the rows made for the viewer are worked out again
       }
@@ -356,15 +382,36 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
     setDetail({ kind: of, item, info: null, season: "" });
     sheet.current?.scrollTo({ top: 0 });
     const still = (old: Detail | null) => old && old.kind === of && old.item.id === item.id;
-    // More from the same category, for the foot of the page.
-    if (item.category) void list.mutateAsync({ data: { ...source, kind: of, category: item.category, shuffle: true, limit: 14 } })
-      .then((found) => setDetail((old) => (still(old) ? { ...old!, more: found.items.filter((each) => each.id !== item.id).slice(0, 12) } : old))).catch(() => undefined);
+    // Titles like this one, for the foot of the page: the same kinds of story, the same people.
+    void alike.mutateAsync({ data: { ...source, kind: of, id: item.id } })
+      .then((found) => setDetail((old) => (still(old) ? { ...old!, more: found.items } : old))).catch(() => setDetail((old) => (still(old) ? { ...old!, more: [] } : old)));
     try {
       const info = await (of === "movie" ? movieInfo : seriesInfo).mutateAsync({ data: { ...source, id: item.id } });
       setDetail((old) => (still(old) ? { ...old!, info, season: seasons(info)[0]?.season ?? "" } : old));
     } catch (e) {
       setDetail((old) => (still(old) ? { ...old!, problem: errorMessage(e) } : old));
     }
+  };
+
+  // Catch-up: what a channel's server has kept, a day at a time.
+  const openReplay = async (item: StreamTestItem) => {
+    setProgramme(null);
+    setReplay({ item, days: archive[item.id] ?? 0, programmes: null, day: "" });
+    const still = (old: Replay | null) => old && old.item.id === item.id;
+    try {
+      const found = await kept_.mutateAsync({ data: { ...source, id: item.id } });
+      setReplay((old) => (still(old) ? { ...old!, days: found.days, programmes: found.programmes, day: found.programmes[0] ? dayName(found.programmes[0].start) : "" } : old));
+    } catch (e) {
+      setReplay((old) => (still(old) ? { ...old!, programmes: [], problem: errorMessage(e) } : old));
+    }
+  };
+  const again = (item: StreamTestItem, on: StreamTestProgramme, skip = 0) => { setReplay(null); void watch({ kind: "live", item, catchup: on, skip }); };
+  // A reminder that has come due: over to its channel.
+  const answer = (r: StreamReminder, go: boolean) => {
+    remind(r, r);
+    if (!go) return;
+    if (kind !== "live") browse("live", "");
+    void watch({ kind: "live", item: { id: r.id, name: r.name, category: r.category, image: r.image } }, kind === "live" ? listed : []);
   };
 
   const season = seasons(detail?.info ?? null).find((s) => s.season === detail?.season);
@@ -384,8 +431,16 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
   const noun = kind === "live" ? "channels" : kind === "movie" ? "movies" : "shows";
   const live = kind === "live";
   // ---- full screen, the way a set-top box does it: a banner with what is on, a channel list, and the remote's keys
+  const favouriteChannels = library.favourites.filter((e) => e.kind === "live").length;
+  const recentChannels = library.history.filter((e) => e.kind === "live").length;
+  const lists = [...(favouriteChannels ? [FAVOURITES] : []), ...(recentChannels ? [RECENT] : [])];
   const here = current?.kind === "live" ? listed.findIndex((t) => t.item.id === current.item.id) : -1;
-  const tune = (index: number) => { const target = listed[index]; setPeek(null); if (target && index !== here) void watch(target, listed); };
+  const tune = (index: number) => { const target = listed[index]; setPeek(null); if (target && (index !== here || current?.catchup)) void watch(target, listed); };
+  // Every group the channel list can show, in the order of the drawer; the remote steps through them.
+  const groups = ["", ...lists, ...(categories.live?.map((c) => c.name) ?? [])];
+  const groupName = (name: string) => (name === "" ? "All channels" : name === FAVOURITES ? "Favourites" : name);
+  const regroup = (name: string) => { setPicking(false); setPeek(null); if (name !== category || asked) browse("live", name); };
+  const hop = (by: number) => { if (groups.length > 1) regroup(groups[(Math.max(0, groups.indexOf(category)) + by + groups.length) % groups.length]); };
   const look = (index: number) => {
     const next = Math.max(0, Math.min(listed.length - 1, index));
     setPeek(next);
@@ -393,12 +448,15 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
     window.clearTimeout(peeking.current); peeking.current = window.setTimeout(() => setPeek(null), 9000);
   };
   const remote = (pressed: string, whole: boolean) => {
-    if (!whole || kind !== "live" || !listed.length) return false;
+    if (!whole || kind !== "live") return false;
+    if (panel && pressed === "arrowleft") { hop(-1); return true; }
+    if (panel && pressed === "arrowright") { hop(1); return true; }
+    if (!listed.length) return false;
     const base = peek ?? Math.max(0, here);
     if (pressed === "arrowup") { look(base - 1); return true; }
     if (pressed === "arrowdown") { look(base + 1); return true; }
     if (pressed === "enter") { if (peek === null) return false; tune(peek); return true; }
-    if (pressed === "backspace") { setPeek(null); setPanel(false); return true; }
+    if (pressed === "backspace") { setPeek(null); setPanel(false); setPicking(false); return true; }
     if (pressed === "pageup" || pressed === "+" || pressed === "=") { tune(Math.min(listed.length - 1, here + 1)); return true; }
     if (pressed === "pagedown" || pressed === "-") { tune(Math.max(0, here - 1)); return true; }
     if (pressed === "g") { setPanel((open) => !open); return true; }
@@ -413,23 +471,65 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
     return false;
   };
   const round = "grid h-9 w-9 place-items-center rounded-full bg-white/15 text-white hover:bg-white/30";
+  // A reminder that has come due, on the page or over the picture in full screen.
+  const nudge = (inside: boolean) => due.length > 0 && (
+    <div className={cn("absolute z-50 w-80 max-w-[calc(100%-2rem)] space-y-2", inside ? "right-6 top-6" : "bottom-4 right-4")} data-testid="reminder-due">
+      {due.slice(0, 3).map((r) => (
+        <div key={`${r.id}:${r.start}`} className="overflow-hidden rounded-xl border border-white/20 bg-[#00103f]/95 text-white shadow-2xl backdrop-blur" role="alert">
+          <div className="h-[3px]" style={{ background: SPECTRUM }} />
+          <div className="flex items-start gap-3 p-3">
+            <BellRing className="mt-0.5 h-5 w-5 shrink-0 text-[#ffc400]" />
+            <div className="min-w-0 grow">
+              <div className="text-[11px] font-bold uppercase tracking-wide text-white/60">{r.start > now ? `Starts at ${hour(r.start)}` : "On now"}</div>
+              <div className="truncate font-semibold">{r.title}</div>
+              <div className="truncate text-xs text-white/65">{r.name}</div>
+              <div className="mt-2 flex gap-2">
+                <button type="button" onClick={() => answer(r, true)} className="rounded-full bg-white px-3.5 py-1 text-xs font-bold text-[#001a57] hover:bg-white/85" data-testid="reminder-watch">Watch</button>
+                <button type="button" onClick={() => answer(r, false)} className="rounded-full bg-white/15 px-3.5 py-1 text-xs font-semibold text-white hover:bg-white/30" data-testid="reminder-dismiss">Dismiss</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
   const sky = ({ whole, bar }: { whole: boolean; bar: boolean }) => {
     if (!whole || kind !== "live" || current?.kind !== "live") return null;
     const index = peek ?? here;
     const target = listed[index] ?? current;
     const what = onNow(guide[target.item.id], now);
     const other = peek !== null && peek !== here;
+    const old = !other ? current.catchup : undefined;  // a programme being replayed
     return (
       <>
+        {nudge(true)}
         {digits && <div className="num absolute right-8 top-8 z-10 rounded-lg bg-[#00103f]/90 px-5 py-2 text-4xl font-bold text-white">{digits.padStart(3, "-")}</div>}
         {panel && (
           <div className="absolute inset-y-0 left-0 z-10 flex w-[27rem] max-w-[85%] flex-col bg-gradient-to-r from-[#000a2e] via-[#000a2e]/95 to-[#000a2e]/85 text-white backdrop-blur-sm" data-testid="sky-list">
             <div className="h-[3px] shrink-0" style={{ background: SPECTRUM }} />
             <div className="flex shrink-0 items-center gap-3 px-5 py-4">
-              <span className="grow truncate text-lg font-bold">{category || "All channels"}</span>
-              <button type="button" className={round} onClick={() => setPanel(false)} aria-label="Close the channel list"><X className="h-4 w-4" /></button>
+              <button type="button" className={round} onClick={() => hop(-1)} title="Group before (←)" aria-label="Group before" data-testid="sky-group-before"><ChevronLeft className="h-5 w-5" /></button>
+              <button type="button" onClick={() => setPicking(!picking)} aria-expanded={picking} title="Choose a group" data-testid="sky-group"
+                className="flex min-w-0 grow items-center justify-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-base font-bold hover:bg-white/20">
+                <span className="truncate">{groupName(category)}</span><ChevronDown className={cn("h-4 w-4 shrink-0 transition-transform", picking && "rotate-180")} />
+              </button>
+              <button type="button" className={round} onClick={() => hop(1)} title="Group after (→)" aria-label="Group after" data-testid="sky-group-after"><ChevronRight className="h-5 w-5" /></button>
+              <button type="button" className={round} onClick={() => { setPanel(false); setPicking(false); }} aria-label="Close the channel list"><X className="h-4 w-4" /></button>
             </div>
+            {picking ? (
+              <ul className="min-h-0 grow space-y-1 overflow-y-auto px-3 pb-4 max-lg:pb-44" data-testid="sky-groups">
+                {groups.map((name) => (
+                  <li key={name}>
+                    <button type="button" onClick={() => regroup(name)} className={cn("flex w-full items-center gap-3 rounded-md px-4 py-2.5 text-left text-sm font-semibold", name === category ? "bg-white text-[#001a57]" : "bg-white/10 hover:bg-white/20")}>
+                      <span className="grow truncate">{groupName(name)}</span>
+                      <span className={cn("num text-xs", name === category ? "text-[#001a57]/70" : "text-white/55")}>{name === "" ? (totals.live ?? "") .toLocaleString() : name === FAVOURITES ? favouriteChannels : name === RECENT ? Math.min(60, recentChannels) : categories.live?.find((c) => c.name === name)?.count.toLocaleString()}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
             <ul className="min-h-0 grow space-y-1 overflow-y-auto px-3 pb-4 max-lg:pb-44">
+              {busy && !listed.length && <li className="flex items-center gap-2 px-3 py-3 text-sm text-white/60"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</li>}
               {listed.map((t, i) => (
                 <li key={t.item.id}>
                   <button type="button" onClick={() => tune(i)} className={cn("flex w-full items-center gap-3 rounded-md px-3 py-2 text-left", i === here ? "bg-white text-[#001a57]" : i === peek ? "bg-white/30" : "bg-white/10 hover:bg-white/20")}>
@@ -443,12 +543,13 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
                 </li>
               ))}
             </ul>
+            )}
           </div>
         )}
         <div className={cn("absolute bottom-16 right-6 z-10 overflow-hidden", panel ? "left-6 lg:left-[28.5rem]" : "left-6", " rounded-xl border border-white/15 bg-[#00103f]/90 text-white shadow-2xl backdrop-blur transition-opacity duration-300", bar || panel || peek !== null ? "opacity-100" : "pointer-events-none opacity-0")} data-testid="sky-banner">
           <div className="h-[3px]" style={{ background: SPECTRUM }} />
           <div className="flex items-center gap-5 px-5 py-3">
-            <span className="num shrink-0 text-3xl font-bold" data-testid="sky-number">{String(Math.max(0, index) + 1).padStart(3, "0")}</span>
+            <span className="num shrink-0 text-3xl font-bold" data-testid="sky-number">{index >= 0 ? String(index + 1).padStart(3, "0") : "···"}</span>
             <Picture src={target.item.image} name={target.item.name} contain className="hidden h-12 w-20 shrink-0 rounded sm:block" />
             <div className="min-w-0 grow">
               <div className="flex items-baseline gap-3">
@@ -456,17 +557,32 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
                 {other && <span className="shrink-0 rounded bg-white/15 px-2 py-0.5 text-xs font-semibold">Press Enter to watch</span>}
               </div>
               {!other && trouble(outcomes[key(target)]) && <div className="mt-1 text-sm font-semibold text-[#ff9a8f]" role="alert">Not available right now. Choose another channel.</div>}
-              {what[0] ? (
+              {old ? (
+                <>
+                  <div className="mt-1 flex items-baseline gap-3"><span className="shrink-0 rounded bg-[#ff0d55] px-1.5 py-0.5 text-[10px] font-bold tracking-wide">CATCH UP</span><span className="truncate font-semibold">{old.title}</span><span className="num shrink-0 text-sm text-white/60">{dayName(old.start)} · {hour(old.start)}–{hour(old.end)}</span></div>
+                  {old.description && <p className="mt-1 line-clamp-2 max-w-3xl text-sm text-white/70" data-testid="sky-description">{old.description}</p>}
+                </>
+              ) : what[0] ? (
                 <>
                   <div className="mt-1 flex items-baseline gap-3"><span className="w-10 shrink-0 text-xs font-bold text-white/55">NOW</span><span className="truncate font-semibold">{what[0].title}</span><span className="num shrink-0 text-sm text-white/60">{hour(what[0].start)}–{hour(what[0].end)}</span></div>
                   <Progress programme={what[0]} now={now} className="mt-1.5 max-w-xl" />
-                  {what[1] && <div className="mt-1.5 flex items-baseline gap-3 text-sm text-white/75"><span className="w-10 shrink-0 text-xs font-bold text-white/55">NEXT</span><span className="truncate">{what[1].title}</span><span className="num shrink-0 text-white/55">{hour(what[1].start)}</span></div>}
+                  {what[0].description && <p className="mt-1.5 line-clamp-2 max-w-3xl text-sm text-white/70" data-testid="sky-description">{what[0].description}</p>}
+                  {what[1] && (
+                    <div className="mt-1.5 flex items-center gap-3 text-sm text-white/75">
+                      <span className="w-10 shrink-0 text-xs font-bold text-white/55">NEXT</span><span className="truncate">{what[1].title}</span><span className="num shrink-0 text-white/55">{hour(what[1].start)}</span>
+                      <button type="button" onClick={() => remind(target.item, what[1])} aria-pressed={reminded(target.item.id, what[1].start)} data-testid="sky-remind"
+                        className={cn("inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold", reminded(target.item.id, what[1].start) ? "bg-[#ffc400] text-[#001a57]" : "bg-white/15 text-white hover:bg-white/30")}>
+                        <Bell className={cn("h-3 w-3", reminded(target.item.id, what[1].start) && "fill-current")} /> {reminded(target.item.id, what[1].start) ? "Reminder set" : "Remind me"}
+                      </button>
+                    </div>
+                  )}
                 </>
               ) : <div className="mt-1 text-sm text-white/55">No programme information</div>}
             </div>
             <div className="flex shrink-0 flex-col items-end gap-2">
               <span className="num text-lg font-semibold">{hour(now)}</span>
               <div className="flex items-center gap-1.5">
+                {old && <button type="button" onClick={() => void watch({ kind: "live", item: current.item }, listed)} className="rounded-full bg-white px-4 py-1.5 text-sm font-bold text-[#001a57] hover:bg-white/85" data-testid="sky-live">Back to live</button>}
                 {other && <button type="button" onClick={() => tune(peek!)} className="rounded-full bg-white px-4 py-1.5 text-sm font-bold text-[#001a57] hover:bg-white/85" data-testid="sky-watch">Watch</button>}
                 <button type="button" className={round} onClick={() => look(Math.max(0, index) - 1)} title="Channel before (↑)" aria-label="Channel before" data-testid="sky-up"><ChevronUp className="h-5 w-5" /></button>
                 <button type="button" className={round} onClick={() => look(Math.max(0, index) + 1)} title="Channel after (↓)" aria-label="Channel after" data-testid="sky-down"><ChevronDown className="h-5 w-5" /></button>
@@ -485,9 +601,6 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
   const rowOf = (of: Vod, name: string, entries: StreamTestItem[]) => entries.length > 0 && (
     <Shelf key={name} shelf={{ name, count: entries.length, items: entries }} plain>{entries.slice(0, 30).map((item) => poster(of, item, "w-[136px] shrink-0"))}</Shelf>
   );
-  const favouriteChannels = library.favourites.filter((e) => e.kind === "live").length;
-  const recentChannels = library.history.filter((e) => e.kind === "live").length;
-  const lists = [...(favouriteChannels ? [FAVOURITES] : []), ...(recentChannels ? [RECENT] : [])];
   const chip = (on: boolean) => cn("shrink-0 whitespace-nowrap rounded-full border px-4 py-1.5 text-sm font-semibold transition-colors",
     on ? "border-white bg-white text-[#001a57] shadow-lg" : "border-white/45 bg-[#0a2f8f] text-white hover:border-white hover:bg-[#1546c4]");
   const group = (on: boolean) => cn("relative flex w-full items-center gap-2.5 rounded-lg py-2.5 pl-4 pr-3 text-left text-sm transition-colors", on ? "bg-white/15 font-semibold text-white" : "font-medium text-white/70 hover:bg-white/10 hover:text-white");
@@ -536,19 +649,42 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
   const stop = () => { setPlaying(null); setCurrent(null); setQueue([]); };
 
   const programmes = current?.kind === "live" ? onNow(guide[current.item.id], now) : [];
-  const title = current ? (current.episode ? `${current.item.name} · S${current.season}E${current.episode.episode}` : playing?.name || current.item.name) : `${section.title} on ${where}`;
-  const sub = current
+  const title = current?.catchup ? current.catchup.title || current.item.name : current ? (current.episode ? `${current.item.name} · S${current.season}E${current.episode.episode}` : playing?.name || current.item.name) : `${section.title} on ${where}`;
+  const sub = current?.catchup ? `${current.item.name} · ${dayName(current.catchup.start)} ${hour(current.catchup.start)}–${hour(current.catchup.end)}` : current
     ? (current.episode ? plainTitle(current.episode) : programmes[0] ? `${programmes[0].title} · ${hour(programmes[0].start)}–${hour(programmes[0].end)}` : current.item.category)
     : `${total >= 0 ? total.toLocaleString() : "…"} ${noun} · choose one to play it`;
-  const about = current?.kind === "live" && programmes.length > 0 ? (
+  const pill = "inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-white/10 px-3 py-1 text-xs font-semibold text-white hover:bg-white/25";
+  const catchUp = current?.kind === "live" && archive[current.item.id] > 0 && (
+    <button type="button" className={cn(pill, "mt-3")} onClick={() => void openReplay(current.item)} data-testid="button-catchup"><RotateCcw className="h-3.5 w-3.5" /> Catch up · last {archive[current.item.id]} days</button>
+  );
+  const length = current?.catchup ? Math.floor((current.catchup.end - current.catchup.start) / 60) : 0;
+  const about = current?.catchup ? (
+    <div className="mt-3 space-y-2" data-testid="catchup-now">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="rounded bg-[#ff0d55] px-1.5 py-0.5 text-[10px] font-bold tracking-wide">CATCH UP</span>
+        <button type="button" className={pill} onClick={() => void watch({ kind: "live", item: current.item }, listed)} data-testid="button-back-live"><Tv className="h-3.5 w-3.5" /> Back to live</button>
+        <button type="button" className={pill} onClick={() => void openReplay(current.item)}><RotateCcw className="h-3.5 w-3.5" /> More catch up</button>
+      </div>
+      {current.catchup.description && <p className="line-clamp-2 text-sm text-white/70">{current.catchup.description}</p>}
+      {length > 10 && (
+        <div className="flex flex-wrap items-center gap-1.5 text-xs text-white/60" data-testid="catchup-skip">Start from
+          {Array.from({ length: Math.min(12, Math.ceil(length / 10)) }, (_, i) => i * 10).map((minute) => (
+            <button key={minute} type="button" disabled={waiting} onClick={() => again(current.item, current.catchup!, minute)}
+              className={cn("num rounded-full px-2.5 py-0.5 font-semibold", (current.skip ?? 0) === minute ? "bg-white text-[#001a57]" : "bg-white/10 text-white hover:bg-white/25")}>{minute === 0 ? "the start" : `${minute} min`}</button>
+          ))}
+        </div>
+      )}
+    </div>
+  ) : current?.kind === "live" && programmes.length > 0 ? (
     <div className="mt-3 space-y-2" data-testid="epg-now">
       <Progress programme={programmes[0]} now={now} />
       {programmes[0].description && <p className="line-clamp-2 text-sm text-white/70">{programmes[0].description}</p>}
       <ul className="space-y-1 text-sm">
         {programmes.slice(1, 4).map((p) => <li key={p.start} className="flex gap-3"><span className="num w-16 shrink-0 text-white/50">{hour(p.start)}</span><span className="truncate text-white/85">{p.title}</span></li>)}
       </ul>
+      {catchUp}
     </div>
-  ) : current?.episode?.plot ? <p className="mt-3 line-clamp-4 text-sm text-white/70">{current.episode.plot}</p> : null;
+  ) : catchUp ? <div>{catchUp}</div> : current?.episode?.plot ? <p className="mt-3 line-clamp-4 text-sm text-white/70">{current.episode.plot}</p> : null;
 
   // The guide's two hours, ruled in half hours from the last one to strike.
   const from = Math.floor(now / SLOT) * SLOT + shift * SLOT;
@@ -575,8 +711,35 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
           <input value={typed} onChange={(e) => setTyped(e.target.value)} maxLength={80} placeholder={section.hint} aria-label={section.hint}
             className={cn("h-9 w-44 border bg-black/30 pl-9 pr-3 text-sm text-white outline-none placeholder:text-white/45 focus:border-white sm:w-56", live ? "rounded-full border-white/25" : "border-white/40")} data-testid={`input-search-${kind}`} />
         </form>
+        {live && (
+          <button type="button" onClick={() => setBell(!bell)} aria-expanded={bell} title="Reminders" aria-label="Reminders" data-testid="button-reminders"
+            className={cn("relative grid h-9 w-9 place-items-center rounded-full hover:bg-white/10 hover:text-white", bell ? "bg-white/15 text-white" : "text-white/70")}>
+            <Bell className="h-5 w-5" />
+            {library.reminders.length > 0 && <span className="num absolute -right-0.5 -top-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-[#ffc400] px-1 text-[10px] font-bold text-[#001a57]">{library.reminders.length}</span>}
+          </button>
+        )}
         {onFull && <button type="button" title="Open as a full page" aria-label="Open as a full page" onClick={onFull} className="grid h-9 w-9 place-items-center rounded-full text-white/70 hover:bg-white/10 hover:text-white" data-testid="button-full-page"><Maximize2 className="h-5 w-5" /></button>}
       </header>
+
+      {live && bell && (
+        <div className="absolute right-4 top-14 z-50 w-80 max-w-[calc(100%-2rem)] overflow-hidden rounded-xl border border-white/15 bg-[#00103f] shadow-2xl" data-testid="reminders-list">
+          <div className="flex items-center gap-2 px-4 py-3"><span className="grow text-sm font-bold">Reminders</span><button type="button" onClick={() => setBell(false)} aria-label="Close" className="grid h-7 w-7 place-items-center rounded-full text-white/70 hover:bg-white/15 hover:text-white"><X className="h-4 w-4" /></button></div>
+          {library.reminders.length === 0 && <p className="px-4 pb-4 text-sm text-white/60">None yet. Choose a programme that is coming up in the guide and press Remind me.</p>}
+          <ul className="max-h-80 overflow-y-auto">
+            {library.reminders.map((r) => (
+              <li key={`${r.id}:${r.start}`} className="flex items-center gap-3 border-t border-white/10 px-4 py-2.5">
+                <Picture src={r.image} name={r.name} contain className="h-8 w-12 shrink-0 rounded" />
+                <span className="min-w-0 grow">
+                  <span className="block truncate text-sm font-semibold">{r.title}</span>
+                  <span className="block truncate text-xs text-white/60">{dayName(r.start)} {hour(r.start)} · {r.name}</span>
+                </span>
+                <button type="button" onClick={() => remind(r, r)} title="Remove this reminder" aria-label="Remove this reminder" className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-white/60 hover:bg-white/15 hover:text-white"><X className="h-4 w-4" /></button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {nudge(false)}
 
       <div className="flex min-h-0 grow">
       <aside className={cn("shrink-0 overflow-hidden transition-[width] duration-200 max-lg:absolute max-lg:inset-y-0 max-lg:left-0 max-lg:z-30 max-lg:shadow-2xl", drawer ? "w-72" : "w-0")}
@@ -657,7 +820,7 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
               <div data-testid="tv-guide">
                 {channels.length > 0 && (
                   <div className="sticky top-0 z-10 flex items-center gap-1 bg-[#00164d] py-2 text-xs shadow-[0_6px_12px_-6px_rgba(0,0,0,.6)]">
-                    <div className="flex w-[21.25rem] shrink-0 items-center gap-2 pl-2 font-semibold text-white/90">
+                    <div className="flex w-[23.5rem] shrink-0 items-center gap-2 pl-2 font-semibold text-white/90">
                       {shift === 0 ? "Today · on now" : "Today"}
                       <span className="ml-auto flex gap-1 pr-1">
                         <button type="button" aria-label="Earlier" disabled={shift <= 0} onClick={() => setShift(shift - 1)} className="grid h-6 w-6 place-items-center rounded-full bg-white/10 hover:bg-white/25 disabled:opacity-30"><ChevronLeft className="h-4 w-4" /></button>
@@ -692,6 +855,10 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
                         </button>
                         <button type="button" onClick={() => love("live", item)} aria-pressed={star} title={star ? "Remove from favourites" : "Add to favourites"} aria-label={star ? "Remove from favourites" : "Add to favourites"} data-testid={`button-star-${item.id}`}
                           className={cn("grid w-8 shrink-0 place-items-center rounded-md bg-white/5 hover:bg-white/20", star ? "text-[#ffc400]" : "text-white/30 hover:text-white")}><Star className={cn("h-4 w-4", star && "fill-current")} /></button>
+                        {archive[item.id] > 0
+                          ? <button type="button" onClick={() => void openReplay(item)} title={`Catch up: the last ${archive[item.id]} days`} aria-label={`Catch up on ${item.name}`} data-testid={`button-catchup-${item.id}`}
+                              className="grid w-8 shrink-0 place-items-center rounded-md bg-[#ff0d55]/25 text-white hover:bg-[#ff0d55]/60"><RotateCcw className="h-4 w-4" /></button>
+                          : <span className="w-8 shrink-0 max-md:hidden" />}
                         <div className="relative hidden min-w-0 grow md:block">
                           {cells.length === 0 && <div className="absolute inset-0 flex items-center rounded-md bg-white/5 px-3 text-xs text-white/35">{guide[item.id] ? "No programme information" : ""}</div>}
                           {cells.map((p) => {
@@ -699,10 +866,10 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
                             const width = Math.min(100, ((Math.min(p.end, from + span) - from) / span) * 100) - left;
                             const airing = p.start <= now && now < p.end;
                             return (
-                              <button key={p.start} type="button" onClick={() => void watch(target, listed)} disabled={waiting} title={`${p.title} · ${hour(p.start)}–${hour(p.end)}${p.description ? `\n${p.description}` : ""}`}
+                              <button key={p.start} type="button" onClick={() => (airing ? void watch(target, listed) : setProgramme({ item, on: p }))} disabled={waiting && airing} title={`${p.title} · ${hour(p.start)}–${hour(p.end)}${p.description ? `\n${p.description}` : ""}`}
                                 style={{ left: `${left}%`, width: `calc(${width}% - 4px)` }} data-testid={airing ? "epg-row" : undefined}
                                 className={cn("absolute inset-y-0 overflow-hidden rounded-md px-3 text-left transition-colors", on && airing ? "bg-white text-[#001a57]" : airing ? "bg-white/25 hover:bg-white/35" : "bg-white/10 hover:bg-white/20")}>
-                                <span className="block truncate text-sm font-medium">{p.title}</span>
+                                <span className="flex items-center gap-1.5 text-sm font-medium">{reminded(item.id, p.start) && <Bell className="h-3 w-3 shrink-0 fill-[#ffc400] text-[#ffc400]" />}<span className="truncate">{p.title}</span></span>
                                 <span className={cn("num block truncate text-[11px]", on && airing ? "text-[#001a57]/65" : "text-white/50")}>{hour(p.start)}–{hour(p.end)}</span>
                               </button>
                             );
@@ -837,6 +1004,7 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
                       )}
                     </>
                   )}
+                  {detail.more === undefined && !detail.problem && <p className="mt-8 flex items-center gap-2 border-t border-white/10 pt-5 text-sm text-white/50"><Loader2 className="h-4 w-4 animate-spin" /> Finding more like this…</p>}
                   {detail.more && detail.more.length > 0 && (
                     <section className="mt-8 border-t border-white/10 pt-5" data-testid="more-like-this">
                       <h4 className="text-lg font-semibold text-white">More like this</h4>
@@ -846,6 +1014,68 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
                     </section>
                   )}
                 </div>
+              </div>
+            </div>
+          )}
+
+          {programme && (
+            <div className="absolute inset-0 z-30 grid place-items-center bg-black/60 p-4 backdrop-blur-sm" onClick={(e) => { if (e.target === e.currentTarget) setProgramme(null); }} data-testid="programme-page">
+              <div className="relative w-full max-w-lg overflow-hidden rounded-xl border border-white/15 bg-[#00103f] shadow-2xl">
+                <div className="h-[3px]" style={{ background: SPECTRUM }} />
+                <button type="button" aria-label="Close" onClick={() => setProgramme(null)} className="absolute right-3 top-4 grid h-8 w-8 place-items-center rounded-full bg-white/10 text-white hover:bg-white/25"><X className="h-4 w-4" /></button>
+                <div className="p-5">
+                  <div className="flex items-center gap-3 pr-10"><Picture src={programme.item.image} name={programme.item.name} contain className="h-9 w-14 shrink-0 rounded" /><span className="truncate text-sm font-semibold text-white/75">{programme.item.name}</span></div>
+                  <h3 className="mt-3 text-2xl font-bold leading-tight">{programme.on.title}</h3>
+                  <p className="num mt-1 text-sm text-white/65">{dayName(programme.on.start)} · {hour(programme.on.start)}–{hour(programme.on.end)}</p>
+                  {programme.on.description && <p className="mt-3 text-sm leading-relaxed text-white/80">{programme.on.description}</p>}
+                  <div className="mt-5 flex flex-wrap gap-2">
+                    <button type="button" onClick={() => remind(programme.item, programme.on)} aria-pressed={reminded(programme.item.id, programme.on.start)} data-testid="button-remind"
+                      className={cn("inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm font-bold", reminded(programme.item.id, programme.on.start) ? "bg-[#ffc400] text-[#001a57]" : "bg-white text-[#001a57] hover:bg-white/85")}>
+                      <Bell className={cn("h-4 w-4", reminded(programme.item.id, programme.on.start) && "fill-current")} /> {reminded(programme.item.id, programme.on.start) ? "Reminder set · remove" : "Remind me"}
+                    </button>
+                    <button type="button" disabled={waiting} onClick={() => { const item = programme.item; setProgramme(null); void watch({ kind: "live", item }, listed); }} className="inline-flex items-center gap-2 rounded-full bg-white/15 px-4 py-2 text-sm font-semibold text-white hover:bg-white/30"><Play className="h-4 w-4 fill-current" /> Watch this channel now</button>
+                  </div>
+                  <p className="mt-3 text-xs text-white/45">A reminder shows on this page a minute before the programme starts, while the player is open.</p>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {replay && (
+            <div className="absolute inset-0 z-30 overflow-y-auto bg-black/60 p-4 backdrop-blur-sm md:p-8" onClick={(e) => { if (e.target === e.currentTarget) setReplay(null); }} data-testid="catchup-page">
+              <div className="relative mx-auto max-w-3xl overflow-hidden rounded-xl border border-white/15 bg-[#00103f] shadow-2xl">
+                <div className="h-[3px]" style={{ background: SPECTRUM }} />
+                <button type="button" aria-label="Close" onClick={() => setReplay(null)} className="absolute right-3 top-4 grid h-8 w-8 place-items-center rounded-full bg-white/10 text-white hover:bg-white/25" data-testid="button-close-catchup"><X className="h-4 w-4" /></button>
+                <div className="flex items-center gap-3 p-5 pr-14">
+                  <Picture src={replay.item.image} name={replay.item.name} contain className="h-11 w-16 shrink-0 rounded" />
+                  <div className="min-w-0"><h3 className="truncate text-xl font-bold">{replay.item.name}</h3><p className="text-sm text-white/65">Catch up{replay.days > 0 ? ` · the last ${replay.days} days` : ""}</p></div>
+                </div>
+                {replay.problem && <p className="px-5 pb-5 text-sm text-[#ff9a8f]" role="alert">{replay.problem}</p>}
+                {!replay.programmes && <p className="flex items-center gap-2 px-5 pb-5 text-sm text-white/60"><Loader2 className="h-4 w-4 animate-spin" /> Looking up what has been kept…</p>}
+                {replay.programmes && !replay.problem && replay.programmes.length === 0 && <p className="px-5 pb-5 text-sm text-white/60">Nothing has been kept for this channel.</p>}
+                {replay.programmes && replay.programmes.length > 0 && (
+                  <>
+                    <div className="flex gap-2 overflow-x-auto px-5 pb-3 [scrollbar-width:thin]" role="tablist" aria-label="Days">
+                      {[...new Set(replay.programmes.map((p) => dayName(p.start)))].map((day) => (
+                        <button key={day} type="button" role="tab" aria-selected={day === replay.day} onClick={() => setReplay({ ...replay, day })} className={chip(day === replay.day)}>{day}</button>
+                      ))}
+                    </div>
+                    <ul className="divide-y divide-white/10 border-t border-white/10">
+                      {replay.programmes.filter((p) => dayName(p.start) === replay.day).map((p) => (
+                        <li key={p.start}>
+                          <button type="button" disabled={waiting} onClick={() => again(replay.item, p)} className="group flex w-full items-center gap-4 px-5 py-3 text-left hover:bg-white/10" data-testid="button-play-catchup">
+                            <span className="num w-36 shrink-0 whitespace-nowrap text-sm text-white/60">{hour(p.start)}–{hour(p.end)}</span>
+                            <span className="min-w-0 grow">
+                              <span className="block truncate font-semibold">{p.title}{p.end > now && <span className="ml-2 rounded bg-white/15 px-1.5 py-0.5 align-middle text-[10px] font-bold">ON NOW · FROM THE START</span>}</span>
+                              {p.description && <span className="mt-0.5 line-clamp-2 text-xs text-white/60">{p.description}</span>}
+                            </span>
+                            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white/15 text-white group-hover:bg-white group-hover:text-[#001a57]"><Play className="h-4 w-4 fill-current" /></span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
               </div>
             </div>
           )}

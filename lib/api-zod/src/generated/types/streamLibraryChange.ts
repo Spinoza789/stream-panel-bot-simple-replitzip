@@ -10,6 +10,13 @@ import type { StreamLibraryChangeKind } from "./streamLibraryChangeKind";
 
 export interface StreamLibraryChange {
   action: StreamLibraryChangeAction;
+  /**
+   * The programme to be reminded of
+   * @maxLength 300
+   */
+  title?: string;
+  start?: number;
+  end?: number;
   kind?: StreamLibraryChangeKind;
   /** @maxLength 40 */
   id?: string;

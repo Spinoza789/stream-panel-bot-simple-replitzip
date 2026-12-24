@@ -498,6 +498,34 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/StreamTestSaved" }
+  /admin/stream-test/catchup:
+    post:
+      operationId: getStreamTestCatchup
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/StreamTestSeriesInput" }
+      responses:
+        "200":
+          description: The programmes a channel's server has kept and can replay
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StreamTestCatchup" }
+  /admin/stream-test/similar:
+    post:
+      operationId: getStreamTestSimilar
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/StreamTestSimilarInput" }
+      responses:
+        "200":
+          description: Films or shows like the one named
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StreamTestSimilar" }
   /admin/stream-test/library:
     get:
       operationId: getStreamLibrary
@@ -1687,6 +1715,31 @@ components:
         kind: { type: string, enum: [live, movie, series, direct] }
         id: { type: string, maxLength: 40 }
         episode: { type: string, maxLength: 40, description: One episode of the show named by id }
+        catchup: { type: integer, description: Replay the programme that started at this Unix time on the channel named by id }
+        skip: { type: integer, minimum: 0, maximum: 1440, description: Minutes into that programme to start from }
+    StreamTestSimilarInput:
+      type: object
+      additionalProperties: false
+      required: [kind, id]
+      properties:
+        link: { type: string, maxLength: 2000, description: An M3U link or a single stream link }
+        server: { type: string, maxLength: 300 }
+        username: { type: string, maxLength: 200 }
+        password: { type: string, maxLength: 200 }
+        saved: { type: boolean, description: Use the owner's saved line instead of a link or login }
+        kind: { type: string, enum: [movie, series] }
+        id: { type: string, maxLength: 40 }
+    StreamTestSimilar:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/StreamTestItem" } }
+    StreamTestCatchup:
+      type: object
+      required: [days, programmes]
+      properties:
+        days: { type: integer, description: How many days back the server keeps this channel; 0 when it keeps none }
+        programmes: { type: array, items: { $ref: "#/components/schemas/StreamTestProgramme" } }
     StreamTestSeriesInput:
       type: object
       additionalProperties: false
@@ -1790,10 +1843,11 @@ components:
         end: { type: integer, description: Unix time }
     StreamTestGuide:
       type: object
-      required: [id, programmes]
+      required: [id, programmes, catchup]
       properties:
         id: { type: string }
         programmes: { type: array, items: { $ref: "#/components/schemas/StreamTestProgramme" } }
+        catchup: { type: integer, description: Days of catch-up this channel has; 0 for none }
     StreamTestEpg:
       type: object
       required: [guides]
@@ -1827,17 +1881,32 @@ components:
         category: { type: string }
         at: { type: integer, description: When it was added or last watched, Unix seconds }
         episodes: { type: array, items: { type: string }, description: The episodes of a show that have been watched }
+    StreamReminder:
+      type: object
+      required: [id, name, image, category, title, start, end]
+      properties:
+        id: { type: string, description: The channel }
+        name: { type: string }
+        image: { type: string }
+        category: { type: string }
+        title: { type: string, description: The programme }
+        start: { type: integer, description: Unix time }
+        end: { type: integer, description: Unix time }
     StreamLibrary:
       type: object
-      required: [favourites, history]
+      required: [favourites, history, reminders]
       properties:
+        reminders: { type: array, items: { $ref: "#/components/schemas/StreamReminder" } }
         favourites: { type: array, items: { $ref: "#/components/schemas/StreamLibraryEntry" } }
         history: { type: array, items: { $ref: "#/components/schemas/StreamLibraryEntry" } }
     StreamLibraryChange:
       type: object
       required: [action]
       properties:
-        action: { type: string, enum: [favourite, unfavourite, watched, forget, clear] }
+        action: { type: string, enum: [favourite, unfavourite, watched, forget, clear, remind, unremind] }
+        title: { type: string, maxLength: 300, description: The programme to be reminded of }
+        start: { type: integer }
+        end: { type: integer }
         kind: { type: string, enum: [live, movie, series] }
         id: { type: string, maxLength: 40 }
         name: { type: string, maxLength: 300 }

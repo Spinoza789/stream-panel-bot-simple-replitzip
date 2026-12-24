@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import {
-  ConfirmTrialRecoveryBody, GetStreamLibraryResponse, ChangeStreamLibraryBody, ChangeStreamLibraryResponse, ResolveAdminOrderBody, ResolveAdminOrderResponse, AllowAnotherTrialResponse, CloseOrderOffPlatformResponse, ChangeOrderPlanBody, ChangeOrderPlanResponse, ConfirmOrderPaymentBody, ConfirmOrderPaymentResponse, GetTelegramAdminResponse, GetPanelAccountResponse, ListSiteLinesQueryParams, ListSiteLinesResponse, OpenStreamTestBody, OpenStreamTestResponse, GetStreamTestSeriesBody, GetStreamTestSeriesResponse, GetStreamTestEpgBody, GetStreamTestEpgResponse, GetStreamTestMovieBody, GetStreamTestMovieResponse, GetStreamTestShelvesBody, GetStreamTestShelvesResponse, GetSavedStreamLineResponse, SaveStreamLineBody, SaveStreamLineResponse, ForgetSavedStreamLineResponse, ListStreamTestBody, ListStreamTestResponse, ProbeStreamTestBody, ProbeStreamTestResponse, PlayStreamTestBody, PlayStreamTestResponse, SetTelegramAdminBody, SetTelegramAdminResponse, GetAdminAccessResponse, GetAdminOverviewResponse,
+  ConfirmTrialRecoveryBody, GetStreamTestCatchupBody, GetStreamTestCatchupResponse, GetStreamTestSimilarBody, GetStreamTestSimilarResponse, GetStreamLibraryResponse, ChangeStreamLibraryBody, ChangeStreamLibraryResponse, ResolveAdminOrderBody, ResolveAdminOrderResponse, AllowAnotherTrialResponse, CloseOrderOffPlatformResponse, ChangeOrderPlanBody, ChangeOrderPlanResponse, ConfirmOrderPaymentBody, ConfirmOrderPaymentResponse, GetTelegramAdminResponse, GetPanelAccountResponse, ListSiteLinesQueryParams, ListSiteLinesResponse, OpenStreamTestBody, OpenStreamTestResponse, GetStreamTestSeriesBody, GetStreamTestSeriesResponse, GetStreamTestEpgBody, GetStreamTestEpgResponse, GetStreamTestMovieBody, GetStreamTestMovieResponse, GetStreamTestShelvesBody, GetStreamTestShelvesResponse, GetSavedStreamLineResponse, SaveStreamLineBody, SaveStreamLineResponse, ForgetSavedStreamLineResponse, ListStreamTestBody, ListStreamTestResponse, ProbeStreamTestBody, ProbeStreamTestResponse, PlayStreamTestBody, PlayStreamTestResponse, SetTelegramAdminBody, SetTelegramAdminResponse, GetAdminAccessResponse, GetAdminOverviewResponse,
   ListAdminOrdersQueryParams, ListAdminOrdersResponse, GetAdminOrderResponse,
   GetAdminStatusResponse, PreviewTrialRecoveryResponse, ConfirmTrialRecoveryResponse,
   ListAdminResellersQueryParams, ListAdminResellersResponse, GetAdminResellerResponse,
@@ -79,7 +79,11 @@ router.get("/stream-test/watch/:ticket", async (req, res) => {
     // ?convert=live|film|sound: the browser cannot decode this one, so it is converted on the way through.
     const convert = req.query.convert;
     if (convert === "live" || convert === "film" || convert === "sound") await relayConverted(data.url, convert, res);
-    else await relayStream(data.url, req, res);
+    else {
+      // ?paced=<seconds>: a recording this long, sent at the speed it plays and not all at once.
+      const paced = typeof req.query.paced === "string" && /^\d{1,6}$/.test(req.query.paced) ? Number(req.query.paced) : 0;
+      await relayStream(data.url, req, res, undefined, paced);
+    }
   } catch {
     if (res.headersSent) res.destroy(); else res.status(502).json({ error: "The stream could not be relayed." });
   }
@@ -174,6 +178,14 @@ router.use(async (req, res) => {
       const parsed = GetStreamTestShelvesBody.safeParse(req.body);
       if (!parsed.success) { res.status(400).json({ error: "Invalid stream test request." }); return; }
       target = req.path; schema = GetStreamTestShelvesResponse; body = parsed.data; slow = true;
+    } else if (req.method === "POST" && req.path === "/stream-test/catchup") {
+      const parsed = GetStreamTestCatchupBody.safeParse(req.body);
+      if (!parsed.success) { res.status(400).json({ error: "Choose a channel." }); return; }
+      target = req.path; schema = GetStreamTestCatchupResponse; body = parsed.data; slow = true;
+    } else if (req.method === "POST" && req.path === "/stream-test/similar") {
+      const parsed = GetStreamTestSimilarBody.safeParse(req.body);
+      if (!parsed.success) { res.status(400).json({ error: "Choose a title." }); return; }
+      target = req.path; schema = GetStreamTestSimilarResponse; body = parsed.data; slow = true;
     } else if (req.method === "POST" && req.path === "/stream-test/epg") {
       const parsed = GetStreamTestEpgBody.safeParse(req.body);
       if (!parsed.success) { res.status(400).json({ error: "Invalid stream test request." }); return; }

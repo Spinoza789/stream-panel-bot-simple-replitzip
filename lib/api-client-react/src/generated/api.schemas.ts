@@ -1163,6 +1163,62 @@ export interface StreamTestProbeInput {
    * @maxLength 40
    */
   episode?: string;
+  /** Replay the programme that started at this Unix time on the channel named by id */
+  catchup?: number;
+}
+
+export type StreamTestSimilarInputKind =
+  (typeof StreamTestSimilarInputKind)[keyof typeof StreamTestSimilarInputKind];
+
+export const StreamTestSimilarInputKind = {
+  movie: "movie",
+  series: "series",
+} as const;
+
+export interface StreamTestSimilarInput {
+  /**
+   * An M3U link or a single stream link
+   * @maxLength 2000
+   */
+  link?: string;
+  /** @maxLength 300 */
+  server?: string;
+  /** @maxLength 200 */
+  username?: string;
+  /** @maxLength 200 */
+  password?: string;
+  /** Use the owner's saved line instead of a link or login */
+  saved?: boolean;
+  kind: StreamTestSimilarInputKind;
+  /** @maxLength 40 */
+  id: string;
+}
+
+export interface StreamTestItem {
+  id: string;
+  name: string;
+  category: string;
+  /** Poster or channel logo address */
+  image?: string;
+}
+
+export interface StreamTestSimilar {
+  items: StreamTestItem[];
+}
+
+export interface StreamTestProgramme {
+  title: string;
+  description: string;
+  /** Unix time */
+  start: number;
+  /** Unix time */
+  end: number;
+}
+
+export interface StreamTestCatchup {
+  /** How many days back the server keeps this channel; 0 when it keeps none */
+  days: number;
+  programmes: StreamTestProgramme[];
 }
 
 export interface StreamTestSeriesInput {
@@ -1254,14 +1310,6 @@ export interface StreamTestShelvesInput {
   limit?: number;
 }
 
-export interface StreamTestItem {
-  id: string;
-  name: string;
-  category: string;
-  /** Poster or channel logo address */
-  image?: string;
-}
-
 export interface StreamTestShelf {
   name: string;
   count: number;
@@ -1301,18 +1349,11 @@ export interface StreamTestSeries {
   seasons: StreamTestSeason[];
 }
 
-export interface StreamTestProgramme {
-  title: string;
-  description: string;
-  /** Unix time */
-  start: number;
-  /** Unix time */
-  end: number;
-}
-
 export interface StreamTestGuide {
   id: string;
   programmes: StreamTestProgramme[];
+  /** Days of catch-up this channel has; 0 for none */
+  catchup: number;
 }
 
 export interface StreamTestEpg {
@@ -1358,7 +1399,22 @@ export interface StreamLibraryEntry {
   episodes: string[];
 }
 
+export interface StreamReminder {
+  /** The channel */
+  id: string;
+  name: string;
+  image: string;
+  category: string;
+  /** The programme */
+  title: string;
+  /** Unix time */
+  start: number;
+  /** Unix time */
+  end: number;
+}
+
 export interface StreamLibrary {
+  reminders: StreamReminder[];
   favourites: StreamLibraryEntry[];
   history: StreamLibraryEntry[];
 }
@@ -1372,6 +1428,8 @@ export const StreamLibraryChangeAction = {
   watched: "watched",
   forget: "forget",
   clear: "clear",
+  remind: "remind",
+  unremind: "unremind",
 } as const;
 
 export type StreamLibraryChangeKind =
@@ -1385,6 +1443,13 @@ export const StreamLibraryChangeKind = {
 
 export interface StreamLibraryChange {
   action: StreamLibraryChangeAction;
+  /**
+   * The programme to be reminded of
+   * @maxLength 300
+   */
+  title?: string;
+  start?: number;
+  end?: number;
   kind?: StreamLibraryChangeKind;
   /** @maxLength 40 */
   id?: string;

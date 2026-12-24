@@ -15,4 +15,6 @@ export const StreamLibraryChangeAction = {
   watched: "watched",
   forget: "forget",
   clear: "clear",
+  remind: "remind",
+  unremind: "unremind",
 } as const;

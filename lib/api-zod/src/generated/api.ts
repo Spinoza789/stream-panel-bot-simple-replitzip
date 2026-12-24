@@ -930,6 +930,13 @@ export const ProbeStreamTestBody = zod.object({
     .max(probeStreamTestBodyEpisodeMax)
     .optional()
     .describe("One episode of the show named by id"),
+  catchup: zod
+    .number()
+    .int()
+    .optional()
+    .describe(
+      "Replay the programme that started at this Unix time on the channel named by id",
+    ),
 });
 
 export const ProbeStreamTestResponse = zod.object({
@@ -983,6 +990,13 @@ export const PlayStreamTestBody = zod.object({
     .max(playStreamTestBodyEpisodeMax)
     .optional()
     .describe("One episode of the show named by id"),
+  catchup: zod
+    .number()
+    .int()
+    .optional()
+    .describe(
+      "Replay the programme that started at this Unix time on the channel named by id",
+    ),
 });
 
 export const PlayStreamTestResponse = zod.object({
@@ -1208,6 +1222,10 @@ export const GetStreamTestEpgResponse = zod.object({
           end: zod.number().int().describe("Unix time"),
         }),
       ),
+      catchup: zod
+        .number()
+        .int()
+        .describe("Days of catch-up this channel has; 0 for none"),
     }),
   ),
 });
@@ -1250,7 +1268,99 @@ export const ForgetSavedStreamLineResponse = zod.object({
   host: zod.string().describe("The saved line's server"),
 });
 
+export const getStreamTestCatchupBodyLinkMax = 2000;
+
+export const getStreamTestCatchupBodyServerMax = 300;
+
+export const getStreamTestCatchupBodyUsernameMax = 200;
+
+export const getStreamTestCatchupBodyPasswordMax = 200;
+
+export const getStreamTestCatchupBodyIdMax = 40;
+
+export const GetStreamTestCatchupBody = zod.object({
+  link: zod
+    .string()
+    .max(getStreamTestCatchupBodyLinkMax)
+    .optional()
+    .describe("An M3U link or a single stream link"),
+  server: zod.string().max(getStreamTestCatchupBodyServerMax).optional(),
+  username: zod.string().max(getStreamTestCatchupBodyUsernameMax).optional(),
+  password: zod.string().max(getStreamTestCatchupBodyPasswordMax).optional(),
+  saved: zod
+    .boolean()
+    .optional()
+    .describe("Use the owner's saved line instead of a link or login"),
+  id: zod.string().max(getStreamTestCatchupBodyIdMax),
+});
+
+export const GetStreamTestCatchupResponse = zod.object({
+  days: zod
+    .number()
+    .int()
+    .describe(
+      "How many days back the server keeps this channel; 0 when it keeps none",
+    ),
+  programmes: zod.array(
+    zod.object({
+      title: zod.string(),
+      description: zod.string(),
+      start: zod.number().int().describe("Unix time"),
+      end: zod.number().int().describe("Unix time"),
+    }),
+  ),
+});
+
+export const getStreamTestSimilarBodyLinkMax = 2000;
+
+export const getStreamTestSimilarBodyServerMax = 300;
+
+export const getStreamTestSimilarBodyUsernameMax = 200;
+
+export const getStreamTestSimilarBodyPasswordMax = 200;
+
+export const getStreamTestSimilarBodyIdMax = 40;
+
+export const GetStreamTestSimilarBody = zod.object({
+  link: zod
+    .string()
+    .max(getStreamTestSimilarBodyLinkMax)
+    .optional()
+    .describe("An M3U link or a single stream link"),
+  server: zod.string().max(getStreamTestSimilarBodyServerMax).optional(),
+  username: zod.string().max(getStreamTestSimilarBodyUsernameMax).optional(),
+  password: zod.string().max(getStreamTestSimilarBodyPasswordMax).optional(),
+  saved: zod
+    .boolean()
+    .optional()
+    .describe("Use the owner's saved line instead of a link or login"),
+  kind: zod.enum(["movie", "series"]),
+  id: zod.string().max(getStreamTestSimilarBodyIdMax),
+});
+
+export const GetStreamTestSimilarResponse = zod.object({
+  items: zod.array(
+    zod.object({
+      id: zod.string(),
+      name: zod.string(),
+      category: zod.string(),
+      image: zod.string().optional().describe("Poster or channel logo address"),
+    }),
+  ),
+});
+
 export const GetStreamLibraryResponse = zod.object({
+  reminders: zod.array(
+    zod.object({
+      id: zod.string().describe("The channel"),
+      name: zod.string(),
+      image: zod.string(),
+      category: zod.string(),
+      title: zod.string().describe("The programme"),
+      start: zod.number().int().describe("Unix time"),
+      end: zod.number().int().describe("Unix time"),
+    }),
+  ),
   favourites: zod.array(
     zod.object({
       kind: zod.enum(["live", "movie", "series"]),
@@ -1279,6 +1389,8 @@ export const GetStreamLibraryResponse = zod.object({
   ),
 });
 
+export const changeStreamLibraryBodyTitleMax = 300;
+
 export const changeStreamLibraryBodyIdMax = 40;
 
 export const changeStreamLibraryBodyNameMax = 300;
@@ -1290,7 +1402,22 @@ export const changeStreamLibraryBodyCategoryMax = 300;
 export const changeStreamLibraryBodyEpisodeMax = 40;
 
 export const ChangeStreamLibraryBody = zod.object({
-  action: zod.enum(["favourite", "unfavourite", "watched", "forget", "clear"]),
+  action: zod.enum([
+    "favourite",
+    "unfavourite",
+    "watched",
+    "forget",
+    "clear",
+    "remind",
+    "unremind",
+  ]),
+  title: zod
+    .string()
+    .max(changeStreamLibraryBodyTitleMax)
+    .optional()
+    .describe("The programme to be reminded of"),
+  start: zod.number().int().optional(),
+  end: zod.number().int().optional(),
   kind: zod.enum(["live", "movie", "series"]).optional(),
   id: zod.string().max(changeStreamLibraryBodyIdMax).optional(),
   name: zod.string().max(changeStreamLibraryBodyNameMax).optional(),
@@ -1300,6 +1427,17 @@ export const ChangeStreamLibraryBody = zod.object({
 });
 
 export const ChangeStreamLibraryResponse = zod.object({
+  reminders: zod.array(
+    zod.object({
+      id: zod.string().describe("The channel"),
+      name: zod.string(),
+      image: zod.string(),
+      category: zod.string(),
+      title: zod.string().describe("The programme"),
+      start: zod.number().int().describe("Unix time"),
+      end: zod.number().int().describe("Unix time"),
+    }),
+  ),
   favourites: zod.array(
     zod.object({
       kind: zod.enum(["live", "movie", "series"]),

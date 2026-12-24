@@ -201,7 +201,7 @@ class StreamTesterTests(unittest.TestCase):
         self.assertEqual(self.tester.open(ADMIN, dict(server='http://other.example', username='alice', password='s3cret'))['host'], 'other.example')  # a custom URL still works
 
     def test_favourites_and_what_has_been_watched_are_remembered(self):
-        self.assertEqual(self.tester.library(ADMIN), dict(favourites=[], history=[]))
+        self.assertEqual(self.tester.library(ADMIN), dict(favourites=[], history=[], reminders=[]))
         with self.assertRaises(CheckoutError): self.tester.library(4242)  # owner only
         dune = dict(kind='movie', id='21', name='Dune', image='https://img.example/dune.jpg', category='Sci-Fi')
         self.tester.library_change(ADMIN, dict(dune, action='favourite'))
@@ -221,6 +221,89 @@ class StreamTesterTests(unittest.TestCase):
         with self.assertRaises(CheckoutError): self.tester.library_change(4242, dict(dune, action='favourite'))
         self.service.config['stream_server_url'] = ''
         with self.assertRaises(CheckoutError): self.tester.open(ADMIN, dict(username='alice', password='s3cret'))
+
+    def test_reminders_are_kept_until_the_programme_is_over(self):
+        now = int(stream_test.time.time())
+        news = dict(action='remind', kind='live', id='12', name='BBC One', image='https://img.example/one.png', category='UK', title='News at Ten', start=now + 3600, end=now + 5400)
+        film = dict(news, id='11', name='Sky Sports F1', title='Qualifying', start=now + 600, end=now + 900)
+        self.tester.library_change(ADMIN, news)
+        self.tester.library_change(ADMIN, news)  # twice is still once
+        kept = self.tester.library_change(ADMIN, film)
+        self.assertEqual([(e['id'], e['title'], e['start']) for e in kept['reminders']], [('11', 'Qualifying', now + 600), ('12', 'News at Ten', now + 3600)])  # soonest first
+        self.assertEqual(kept['reminders'][1], dict(id='12', name='BBC One', image='https://img.example/one.png', category='UK', title='News at Ten', start=now + 3600, end=now + 5400))
+        self.assertEqual((kept['favourites'], kept['history']), ([], []))
+        real = stream_test.time.time
+        stream_test.time.time = lambda: real() + 1000  # the first programme has finished
+        try: self.assertEqual([e['id'] for e in self.tester.library(ADMIN)['reminders']], ['12'])
+        finally: stream_test.time.time = real
+        self.assertEqual(self.tester.library_change(ADMIN, dict(action='unremind', id='12', start=now + 3600))['reminders'][0]['id'], '11')
+        for bad in (dict(news, start=now - 7200, end=now - 3600), dict(news, end=now + 10), dict(news, title=''), dict(news, id=''), dict(news, start='soon'), dict(news, start=now + 40 * 86400, end=now + 41 * 86400)):
+            with self.assertRaises(CheckoutError): self.tester.library_change(ADMIN, bad)
+        with self.assertRaises(CheckoutError): self.tester.library_change(4242, news)
+
+    def test_catch_up_lists_what_the_server_kept_and_replays_it(self):
+        api = BASE + '/player_api.php?' + LOGIN
+        now = int(stream_test.time.time())
+        self.put(api + '&action=get_live_streams', [dict(stream_id=11, name='Sky Sports F1', category_id='2', tv_archive=0, tv_archive_duration=0),
+                                                    dict(stream_id=12, name='BBC One', category_id='1', tv_archive='1', tv_archive_duration='7')])
+        row = lambda title, start, length, kept, stamp: dict(title=title, description='About ' + title, start=stamp, start_timestamp=str(start), stop_timestamp=str(start + length), has_archive=kept)
+        self.put(api + '&action=get_simple_data_table&stream_id=12', dict(epg_listings=[
+            row('Breakfast', now - 7200, 3600, '1', '2026-03-01 06:00:00'), row('Homes', now - 3600, 3000, 1, '2026-03-01 07:00:00'),
+            row('Lost', now - 90000, 3600, '0', '2026-02-28 06:00:00'), row('Odd', now - 80000, 3600, '1', 'yesterday'), row('News', now + 600, 1800, '0', '2026-03-01 09:10:00')]))
+        self.put(api + '&action=get_simple_data_table&stream_id=11', dict(epg_listings=[]))
+        self.put(api + '&action=get_short_epg&stream_id=11&limit=10', dict(epg_listings=[]))
+        guides = {each['id']: each for each in self.tester.epg(ADMIN, dict(self.link, ids=['11', '12']))['guides']}
+        self.assertEqual((guides['11']['catchup'], guides['12']['catchup']), (0, 7))
+        self.assertEqual([p['title'] for p in guides['12']['programmes']], ['News'])  # the guide itself still looks ahead only
+        kept = self.tester.catchup(ADMIN, dict(self.link, id='12'))
+        self.assertEqual(kept['days'], 7)
+        self.assertEqual([(p['title'], p['start']) for p in kept['programmes']], [('Homes', now - 3600), ('Breakfast', now - 7200)])  # newest first; only what was kept
+        self.assertEqual(set(kept['programmes'][0]), {'title', 'description', 'start', 'end'})
+        self.assertEqual(self.tester.catchup(ADMIN, dict(self.link, id='11')), dict(days=0, programmes=[]))
+        with self.assertRaises(CheckoutError): self.tester.catchup(4242, dict(self.link, id='12'))
+        # Replaying asks the server for that programme by its own clock time and length.
+        self.put(BASE + '/timeshift/alice/s3cret/60/2026-03-01:06-00/12.ts', TS, headers={'Content-Type': 'video/mp2t'})
+        played = self.tester.play(ADMIN, dict(self.link, kind='live', id='12', catchup=now - 7200))
+        self.assertEqual((played['ok'], played['name'], bool(played['ticket'])), (True, 'BBC One · Breakfast', True))
+        self.assertEqual(self.tester.ticket(ADMIN, played['ticket'])['url'], BASE + '/timeshift/alice/s3cret/60/2026-03-01:06-00/12.ts')
+        self.put(BASE + '/timeshift/alice/s3cret/35/2026-03-01:06-25/12.ts', TS, headers={'Content-Type': 'video/mp2t'})  # 25 minutes in
+        self.assertTrue(self.tester.play(ADMIN, dict(self.link, kind='live', id='12', catchup=now - 7200, skip=25))['ok'])
+        self.put(BASE + '/streaming/timeshift.php?username=alice&password=s3cret&stream=12&start=2026-03-01:07-00&duration=50', TS, headers={'Content-Type': 'video/mp2t'})
+        self.assertTrue(self.tester.play(ADMIN, dict(self.link, kind='live', id='12', catchup=now - 3600))['ok'])  # the other way servers offer it
+        for bad in (dict(catchup=now - 90000), dict(catchup=now + 600), dict(catchup='x'), dict(catchup=now - 7200, skip=60), dict(catchup=now - 7200, skip=-1)):
+            with self.assertRaises(CheckoutError, msg=bad): self.tester.play(ADMIN, dict(self.link, kind='live', id='12', **bad))
+
+    def test_more_like_this_goes_by_genre_and_people_not_by_shelf(self):
+        api = BASE + '/player_api.php?' + LOGIN
+        film = lambda number, name, category, rating='6': dict(stream_id=number, name=name, container_extension='mp4', category_id=category, rating=rating)
+        self.put(api + '&action=get_vod_categories', [dict(category_id='1', category_name='JUST RELEASED'), dict(category_id='2', category_name='ANIMATION'),
+                                                      dict(category_id='3', category_name='HORROR'), dict(category_id='4', category_name='FAMILY')])
+        self.put(api + '&action=get_vod_streams', [film(1, 'The Cat in the Hat (2026)', '1'), film(2, 'Scary Night (2026)', '1'), film(3, 'Toy Robots (2024)', '2'), film(4, 'Paint Dry - 1990', '2', '2'),
+                                                   film(5, 'Dog Days (2025)', '4'), film(6, 'Chainsaw (2025)', '3'), film(7, 'The Cat in the Hat - 2003', '4'), film(8, 'Toy Robots (2024)', '4')])
+        about = {1: ('Animation, Family, Comedy', 'Bill Hader', 'A'), 3: ('Animation, Family, Comedy', 'Someone', 'B'), 4: ('Animation', '', ''), 5: ('Family, Comedy', 'Bill Hader', 'C'),
+                 7: ('Family, Comedy, Fantasy', 'Mike Myers', 'D'), 8: ('Animation, Family, Comedy', 'Someone', 'B')}
+        for number, (genre, cast, director) in about.items():
+            self.put(api + '&action=get_vod_info&vod_id=%d' % number, dict(info=dict(genre=genre, cast=cast, director=director)))
+        found = self.tester.similar(ADMIN, dict(self.link, kind='movie', id='1'))['items']
+        self.assertEqual([each['name'] for each in found], ['Toy Robots (2024)', 'The Cat in the Hat - 2003', 'Dog Days (2025)', 'Paint Dry - 1990'])  # the same kind of film, then the same story; never the horror shelved beside it
+        self.assertEqual(found[0], dict(id='3', name='Toy Robots (2024)', category='ANIMATION', image=''))  # listed twice, offered once
+        self.assertFalse([url for url in self.server.asked if 'vod_id=2' in url or 'vod_id=6' in url])
+        asked = len(self.server.asked)
+        self.assertEqual(self.tester.similar(ADMIN, dict(self.link, kind='movie', id='1'))['items'], found)
+        self.assertEqual(len(self.server.asked), asked)  # remembered
+        # Shows say their genres and cast in the list itself, so every one is compared and nothing more is asked.
+        show = lambda number, name, genre, cast='', year='2015': dict(series_id=number, name=name, genre=genre, cast=cast, director='', releaseDate=year + '-01-01', rating='8', cover='https://img.example/%d.jpg' % number)
+        self.put(api + '&action=get_series', [show(31, 'Breaking Bad', 'Drama / Crime', 'Bryan Cranston, Aaron Paul', '2008'), show(32, 'Better Call Saul', 'Crime, Drama', 'Bob Odenkirk, Aaron Paul'),
+                                              show(33, 'Peppa Pig', 'Animation / Kids'), show(34, 'Ozark', 'Crime & Drama'), show(35, 'Your Honor', 'Drama', 'Bryan Cranston', '2020'), dict(series_id=36, name='No Details')])
+        asked = len(self.server.asked)
+        shows = self.tester.similar(ADMIN, dict(self.link, kind='series', id='31'))['items']
+        self.assertEqual([each['name'] for each in shows], ['Better Call Saul', 'Ozark', 'Your Honor'])
+        self.assertEqual(shows[0]['image'], 'https://img.example/32.jpg')
+        self.assertEqual(len(self.server.asked) - asked, 2)  # the list and its categories
+        self.assertEqual(self.tester.similar(ADMIN, dict(self.link, kind='series', id='36')), dict(items=[]))
+        self.assertEqual(self.tester.similar(ADMIN, dict(self.link, kind='movie', id='999')), dict(items=[]))
+        with self.assertRaises(CheckoutError): self.tester.similar(ADMIN, dict(self.link, kind='live', id='11'))
+        with self.assertRaises(CheckoutError): self.tester.similar(4242, dict(self.link, kind='movie', id='1'))
 
     def test_wrong_login_and_unreachable_server(self):
         self.put(BASE + '/player_api.php?username=alice&password=wrong', dict(user_info=dict(auth=0)))

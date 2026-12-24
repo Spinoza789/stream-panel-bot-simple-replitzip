@@ -35,7 +35,34 @@ export async function publicHost(hostname: string): Promise<boolean> {
   return addresses.length > 0 && addresses.every(found => !notPublic.check(found.address, found.family === 6 ? "ipv6" : "ipv4"));
 }
 
-export async function relayStream(start: string, req: Request, res: Response, allowed: (hostname: string) => Promise<boolean> = publicHost) {
+/**
+ * Passes a recording on at about the speed it plays. A server hands over an hour of television in seconds, far
+ * more than a browser can hold; sent like this it plays the way a live channel does. A few seconds go at once
+ * so the picture starts promptly, and the rest a little faster than it is watched.
+ */
+async function trickle(body: Readable, res: Response, bytesPerSecond: number) {
+  const rate = Math.max(16_000, bytesPerSecond * 1.1);
+  const most = rate * 12;
+  let allowance = most;
+  let last = Date.now();
+  const gone = () => res.destroyed || res.writableEnded;
+  try {
+    for await (const chunk of body as AsyncIterable<Buffer>) {
+      for (let at = 0; at < chunk.length;) {
+        if (gone()) { body.destroy(); return; }
+        const now = Date.now();
+        allowance = Math.min(most, allowance + ((now - last) / 1000) * rate); last = now;
+        if (allowance < 1) { await new Promise((done) => setTimeout(done, 100)); continue; }
+        const part = chunk.subarray(at, at + Math.min(chunk.length - at, Math.ceil(allowance)));
+        allowance -= part.length; at += part.length;
+        if (!res.write(part)) await new Promise<void>((done) => { const on = () => { res.off("drain", on); res.off("close", on); done(); }; res.on("drain", on); res.on("close", on); });
+      }
+    }
+    if (!gone()) res.end();
+  } catch { res.destroy(); }  // the viewer left, or the server stopped sending
+}
+
+export async function relayStream(start: string, req: Request, res: Response, allowed: (hostname: string) => Promise<boolean> = publicHost, paced = 0) {
   const stop = new AbortController();
   res.on("close", () => stop.abort()); // the viewer closed the player: stop pulling from the server
   const headers: Record<string, string> = { "User-Agent": PLAYER, Accept: "*/*", "Accept-Encoding": "identity" };
@@ -66,7 +93,11 @@ export async function relayStream(start: string, req: Request, res: Response, al
     res.setHeader("Cache-Control", "no-store");
     const body = Readable.fromWeb(upstream.body as Parameters<typeof Readable.fromWeb>[0]);
     body.on("error", () => res.destroy());
-    body.pipe(res);
+    const size = Number(upstream.headers.get("content-length") || 0);
+    if (paced > 0 && size > 0 && upstream.status === 200) {
+      res.removeHeader("Content-Length"); res.removeHeader("Accept-Ranges");
+      void trickle(body, res, size / paced);
+    } else body.pipe(res);
     return;
   }
   res.status(502).json({ error: "The streaming server kept redirecting." });

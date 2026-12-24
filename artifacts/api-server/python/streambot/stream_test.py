@@ -9,10 +9,12 @@ The lists of channels, movies and shows can be large, so each is fetched once an
 for a few minutes (names and stream numbers only) while the owner searches and tests.
 """
 import array
+from datetime import datetime, timedelta
 import base64
 import hashlib
 import ipaddress
 import json
+import math
 import os
 import random
 import re
@@ -70,6 +72,13 @@ EPG_WINDOW = 8 * 3600    # how far ahead the page is given
 EPG_SHOWN = 30
 EPG_WAIT = 25
 EPG_RETRY = 600          # a channel whose guide could not be fetched is left alone this long
+REMINDERS = 50
+REMIND_AHEAD = 14 * 86400
+ARCHIVE_SECONDS = 300    # how long a channel's list of past programmes is kept
+ARCHIVE_ROWS = 500
+ALIKE = 12               # titles offered as "more like this"
+ALIKE_LOOKED_AT = 40     # films whose details are read to find them
+ALIKE_WAIT = 12
 
 
 def _public(host):
@@ -120,10 +129,50 @@ def _number(value):
     except (TypeError, ValueError): return 0
 
 
+def _tags(value):
+    """Genres as plain words, however the server punctuates them: "Sci-Fi & Fantasy" and "Science Fiction, Fantasy" agree."""
+    parts = re.split('[,/|&]', str(value or '').casefold().replace('science fiction', 'scifi').replace('sci-fi', 'scifi'))
+    return frozenset(filter(None, (re.sub('[^a-z]', '', part) for part in parts)))
+
+
+def _people(value):
+    return frozenset(list(filter(None, (part.strip().casefold()[:60] for part in str(value or '').split(','))))[:12])
+
+
+def _year(*values):
+    """The year a title came out: from a release date, or the "(1988)" or "- 1988" that ends its name."""
+    for value in values:
+        found = re.search(r'^((?:19|20)\d{2})\b|[(\-–]\s*((?:19|20)\d{2})\)?\s*$', str(value or '').strip())
+        if found: return int(found.group(1) or found.group(2))
+    return 0
+
+
+def _rating(value):
+    try: return max(0.0, min(10.0, float(value)))
+    except (TypeError, ValueError): return 0.0
+
+
+def _stem(name):
+    """A title without its year, number or part: "Short Circuit 2 (1988)" and "Short Circuit" share one."""
+    plain = re.sub(r'\s*[(\-–]\s*(?:19|20)\d{2}\)?\s*$', '', str(name).casefold())
+    return re.sub(r'[\s:]+(?:\d{1,2}|ii|iii|iv|part .*|chapter .*)$', '', plain).strip()
+
+
+def _alike(mine, other):
+    """How alike two titles are, from (genres, cast, director, year, rating): shared genres count most."""
+    genres, cast, director, year, _ = mine
+    theirs, their_cast, their_director, their_year, their_rating = other
+    score = 3 * len(genres & theirs) / len(genres | theirs) if genres and theirs else 0
+    score += 0.5 * min(3, len(cast & their_cast)) + (1 if director and director == their_director else 0)
+    if score <= 0: return 0
+    return score - (min(30, abs(year - their_year)) / 30 if year and their_year else 0.5) + their_rating / 10
+
+
 class _Listed:
     """Channels, movies or shows as the server's own list gave them: number -> (name, where to find it, category, picture)."""
-    def __init__(self, items, order=()):
+    def __init__(self, items, order=(), more=None):
         self.items = items
+        self.more = more or {}  # what else the list said: a channel's days of catch-up, a title's rating, a show's genres and cast
         counts = {}
         for entry in items.values(): counts[entry[2]] = counts.get(entry[2], 0) + 1
         names = [name for name in order if name in counts] + sorted(name for name in counts if name not in order)
@@ -258,6 +307,9 @@ class StreamTester:
         self._tables = {}
         self._guide_failed = {}
         self._tickets = {}
+        self._archives = {}
+        self._abouts = {}
+        self._likes = {}
         self._lock = threading.Lock()
 
     # ---- what the owner gave -----------------------------------------------------------
@@ -335,7 +387,9 @@ class StreamTester:
         try: kept = json.loads(self.service.store.metadata(LIBRARY_KEY) or '{}')
         except ValueError: kept = {}
         if not isinstance(kept, dict): kept = {}
-        return dict(favourites=[e for e in kept.get('favourites', []) if isinstance(e, dict)], history=[e for e in kept.get('history', []) if isinstance(e, dict)])
+        now = time.time()
+        return dict(favourites=[e for e in kept.get('favourites', []) if isinstance(e, dict)], history=[e for e in kept.get('history', []) if isinstance(e, dict)],
+                    reminders=[e for e in kept.get('reminders', []) if isinstance(e, dict) and _number(e.get('end')) > now])
 
     def library(self, actor):
         self.service.accounts.admin(actor)
@@ -346,11 +400,21 @@ class StreamTester:
         self.service.accounts.admin(actor)
         if not isinstance(data, dict): raise CheckoutError('Invalid request.')
         action = data.get('action')
-        if action not in ('favourite', 'unfavourite', 'watched', 'forget', 'clear'): raise CheckoutError('Invalid request.')
+        if action not in ('favourite', 'unfavourite', 'watched', 'forget', 'clear', 'remind', 'unremind'): raise CheckoutError('Invalid request.')
         with self._lock:
             kept = self._library()
             if action == 'clear':
                 kept['history'] = []
+            elif action in ('remind', 'unremind'):  # a programme on a channel, to be told about when it starts
+                number, start = _text(data.get('id'), 40), data.get('start')
+                if not number or type(start) is not int: raise CheckoutError('Invalid request.')
+                kept['reminders'] = [e for e in kept['reminders'] if not (e.get('id') == number and e.get('start') == start)]
+                if action == 'remind':
+                    name, title, end = _cut(data.get('name'), 200), _cut(data.get('title'), 200), data.get('end')
+                    now = time.time()
+                    if not name or not title or type(end) is not int or not start < end or end <= now or start > now + REMIND_AHEAD: raise CheckoutError('That programme has already finished.')
+                    entry = dict(id=number, name=name, image=_picture(data.get('image')), category=_cut(data.get('category'), 120), title=title, start=start, end=end)
+                    kept['reminders'] = sorted(kept['reminders'] + [entry], key=lambda e: e['start'])[:REMINDERS]
             else:
                 kind, number = data.get('kind'), _text(data.get('id'), 40)
                 if kind not in ('live', 'movie', 'series') or not number: raise CheckoutError('Invalid request.')
@@ -529,16 +593,23 @@ class StreamTester:
                     groups[str(row['category_id'])] = str(row.get('category_name') or '').strip()[:200]
         except (CheckoutError, TypeError):
             groups = {}
-        items = {}
+        items, more = {}, {}
         for row in rows:
             if not isinstance(row, dict): continue
             number = str(row.get('series_id' if kind == 'series' else 'stream_id') or '')
             if not re.fullmatch('[0-9]{1,12}', number): continue
+            if kind == 'live':
+                if str(row.get('tv_archive')) == '1' and _number(row.get('tv_archive_duration')) > 0: more[number] = min(60, _number(row.get('tv_archive_duration')))
+            elif kind == 'movie':
+                more[number] = _rating(row.get('rating'))
+            else:
+                more[number] = (_tags(row.get('genre')), _people(row.get('cast')), str(row.get('director') or '').strip().casefold()[:80],
+                                _year(row.get('releaseDate'), row.get('release_date'), row.get('name')), _rating(row.get('rating')))
             extension = re.sub('[^a-z0-9]', '', str(row.get('container_extension') or '').lower())[:5]
             ref = ('series', number) if kind == 'series' else ('movie', number, extension or 'mp4') if kind == 'movie' else ('live', number)
             items[number] = (str(row.get('name') or number).strip()[:200], ref, groups.get(str(row.get('category_id') or ''), ''),
                              _picture(row.get('cover' if kind == 'series' else 'stream_icon')))
-        return self._keep(key, _Listed(items, list(groups.values())))
+        return self._keep(key, _Listed(items, list(groups.values()), more))
 
     def list(self, actor, data):
         self.service.accounts.admin(actor)
@@ -654,15 +725,132 @@ class StreamTester:
 
     # ---- what is on: the programme guide ------------------------------------------------
 
-    def _listings(self, src, action, **extra):
+    def _listings(self, src, action, archive=False, **extra):
         rows = self._api(src, action, **extra)
         rows = rows.get('epg_listings') if isinstance(rows, dict) else None
         found = []
         for row in rows if isinstance(rows, list) else []:
             if not isinstance(row, dict): continue
             start, end = _number(row.get('start_timestamp')), _number(row.get('stop_timestamp'))
-            if start and end > start: found.append(dict(title=_words(row.get('title'), 200), description=_words(row.get('description'), EPG_BLURB), start=start, end=end))
+            if not start or end <= start: continue
+            each = dict(title=_words(row.get('title'), 200), description=_words(row.get('description'), EPG_BLURB), start=start, end=end)
+            if archive:  # the server's own clock time for the programme is what it wants back to replay it
+                stamp = str(row.get('start') or '')
+                each.update(kept=str(row.get('has_archive')) == '1', stamp=stamp if re.fullmatch(r'\d{4}-\d\d-\d\d \d\d:\d\d(:\d\d)?', stamp) else '')
+            found.append(each)
         return found
+
+    # ---- catch-up: programmes the server has kept -----------------------------------------
+
+    def _archive(self, src, number):
+        key = self._key(src, 'archive:' + number)
+        with self._lock:
+            kept = self._archives.get(key)
+            if kept and time.time() - kept[0] <= ARCHIVE_SECONDS: return kept[1]
+        rows = [each for each in self._listings(src, 'get_simple_data_table', archive=True, stream_id=number) if each['kept'] and each['stamp']]
+        rows = sorted({each['start']: each for each in rows}.values(), key=lambda each: -each['start'])[:ARCHIVE_ROWS]
+        with self._lock:
+            while len(self._archives) >= 20: del self._archives[min(self._archives, key=lambda k: self._archives[k][0])]
+            self._archives[key] = (time.time(), rows)
+        return rows
+
+    def catchup(self, actor, data):
+        """The programmes a channel's server has kept and can play again, newest first."""
+        self.service.accounts.admin(actor)
+        src = self.source(data)
+        number = _text(data.get('id'), 40)
+        channels = self._catalog(src, 'live') if src['mode'] == 'xtream' and not self._recall(self._key(src, 'file-only')) else None
+        days = getattr(channels, 'more', {}).get(number, 0)
+        if not days: return dict(days=0, programmes=[])
+        now = time.time()
+        return dict(days=days, programmes=[{key: each[key] for key in ('title', 'description', 'start', 'end')} for each in self._archive(src, number) if each['start'] < now])
+
+    # ---- more like this -----------------------------------------------------------------
+
+    def _film(self, src, number):
+        """A film's genres, cast and director, which the server only gives one film at a time. Kept, as they do not change."""
+        key = self._key(src, 'about:' + number)
+        with self._lock:
+            if key in self._abouts: return self._abouts[key]
+            page = self._shows.get(self._key(src, 'film:' + number))
+        if page: info = dict(genre=page[1]['genre'], cast=page[1]['cast'], director=page[1]['director'], releasedate=page[1]['year'])
+        else:
+            try:
+                info = self._api(src, 'get_vod_info', vod_id=number)
+                info = info.get('info') if isinstance(info, dict) and isinstance(info.get('info'), dict) else {}
+            except (CheckoutError, requests.RequestException, ValueError, TypeError):
+                return None
+        about = (_tags(info.get('genre')), _people(info.get('cast') or info.get('actors')), str(info.get('director') or '').strip().casefold()[:80], _year(info.get('releasedate'), info.get('release_date')))
+        with self._lock:
+            if len(self._abouts) >= 5000: self._abouts.clear()
+            self._abouts[key] = about
+        return about
+
+    def similar(self, actor, data):
+        """Titles like this one: the same kinds of story first, then the same people in them.
+
+        A show's genres, cast and director come with the list of shows, so every show is compared. Films are listed
+        with a category only, so the likeliest few (from the categories named after this film's genres, of about
+        the same age) have their details read and are then compared the same way.
+        """
+        self.service.accounts.admin(actor)
+        src = self.source(data)
+        kind, number = data.get('kind'), _text(data.get('id'), 40)
+        if kind not in ('movie', 'series'): raise CheckoutError('Invalid request.')
+        entries = self._catalog(src, kind)
+        item = entries.items.get(number) if isinstance(entries, _Listed) else None
+        if not item: return dict(items=[])
+        key = self._key(src, 'like:' + kind + number)
+        with self._lock:
+            kept = self._likes.get(key)
+            if kept and time.time() - kept[0] <= KEEP_SECONDS: return kept[1]
+        name, stem = item[0], _stem(item[0])
+        related = lambda other: len(stem) >= 5 and len(_stem(other)) >= 5 and (_stem(other).startswith(stem) or stem.startswith(_stem(other)))
+        others = [(each, entry) for each, entry in entries.items.items() if each != number and entry[0].casefold() != name.casefold()]
+        scored = []
+        if kind == 'series':
+            mine = entries.more.get(number)
+            for each, entry in others:
+                theirs = entries.more.get(each)
+                score = (_alike(mine, theirs) if mine and theirs else 0) + (2 if related(entry[0]) else 0)
+                if score > 0: scored.append((score, each, entry))
+        else:
+            mine = self._film(src, item[1][1])
+            if mine:
+                year = mine[3] or _year(name)
+                mine = mine[:3] + (year, 0)
+                wanted = mine[0] | ({'kids'} if mine[0] & {'family', 'animation'} else set())
+                sizes = dict(entries.categories)
+                likely = []
+                for each, entry in others:
+                    if related(entry[0]): likely.append((99, each, entry)); continue
+                    if not _tags(entry[2]) & wanted and not (not mine[0] and entry[2] == item[2]): continue
+                    their_year = _year(entry[0])
+                    # A smaller category says more about a film than a huge one; then films of about the same age, and well liked.
+                    likely.append((math.log(max(2, len(entries)) / max(1, sizes.get(entry[2], 1))) - (min(30, abs(year - their_year)) / 10 if year and their_year else 1.5) + entries.more.get(each, 0) / 10, each, entry))
+                likely = sorted(likely, key=lambda found: -found[0])[:ALIKE_LOOKED_AT]
+                pool = ThreadPoolExecutor(max_workers=4)
+                jobs = {pool.submit(self._film, src, entry[1][1]): (each, entry) for _, each, entry in likely}
+                done, _ = wait(jobs, timeout=ALIKE_WAIT)
+                pool.shutdown(wait=False, cancel_futures=True)
+                for job in done:
+                    each, entry = jobs[job]
+                    theirs = job.result()
+                    score = (_alike(mine, theirs[:3] + (theirs[3] or _year(entry[0]), entries.more.get(each, 0))) if theirs else 0) + (2 if related(entry[0]) else 0)
+                    if score > 0: scored.append((score, each, entry))
+        seen, items = set(), []
+        for _, each, entry in sorted(scored, key=lambda found: -found[0]):
+            if entry[0].casefold() in seen: continue  # the same title is often listed twice
+            seen.add(entry[0].casefold())
+            items.append(dict(id=each, name=entry[0], category=entry[2], image=entry[3]))
+            if len(items) >= ALIKE: break
+        result = dict(items=items)
+        with self._lock:
+            while len(self._likes) >= 200: del self._likes[min(self._likes, key=lambda k: self._likes[k][0])]
+            self._likes[key] = (time.time(), result)
+        return result
+
+    # ---- the guide, saved day by day ---------------------------------------------------------
 
     def _fetch_guide(self, src, number):
         """A channel's programmes for the day ahead, straight from the server; None when it could not be asked."""
@@ -730,7 +918,8 @@ class StreamTester:
             for each, found in guides.items(): self._guides[prefix + each] = found
         now = time.time()
         shown = lambda found: [each for each in found if each['end'] > now and each['start'] < now + EPG_WINDOW][:EPG_SHOWN]
-        return dict(guides=[dict(id=each, programmes=shown(guides.get(each, []))) for each in wanted if each in guides or each in failed])
+        kept = getattr(channels, 'more', {})  # how many days of catch-up each channel has
+        return dict(guides=[dict(id=each, programmes=shown(guides.get(each, [])), catchup=kept.get(each, 0)) for each in wanted if each in guides or each in failed])
 
 
     # ---- testing one stream ------------------------------------------------------------
@@ -748,6 +937,17 @@ class StreamTester:
                 return name, [], self._result(name, False, 'This playlist has no stream address for this entry, only "%s"' % ref[1][:60])
             return name, [ref[1]], None
         who = '/' + quote(src['username'], safe='') + '/' + quote(src['password'], safe='') + '/'
+        if ref[0] == 'live' and data.get('catchup') is not None:  # a programme that has been on, replayed from the server's recording
+            at = data.get('catchup')
+            row = next((each for each in self._archive(src, ref[1]) if each['start'] == at), None) if type(at) is int else None
+            if not row: raise CheckoutError('That programme is no longer kept by the server.')
+            minutes, skip = max(1, (row['end'] - row['start']) // 60), data.get('skip', 0)
+            if type(skip) is not int or not 0 <= skip < minutes: raise CheckoutError('Invalid request.')
+            begin = datetime.strptime(row['stamp'][:16], '%Y-%m-%d %H:%M') + timedelta(minutes=skip)  # in the server's own clock time, as it gave it
+            minutes, stamp = minutes - skip, begin.strftime('%Y-%m-%d:%H-%M')
+            return name + ' · ' + row['title'], [
+                src['base'] + '/timeshift' + who + '%d/%s/%s.ts' % (minutes, stamp, ref[1]),
+                src['base'] + '/streaming/timeshift.php?username=' + quote(src['username'], safe='') + '&password=' + quote(src['password'], safe='') + '&stream=%s&start=%s&duration=%d' % (ref[1], stamp, minutes)], None
         if ref[0] == 'live':
             return name, [src['base'] + '/live' + who + ref[1] + '.ts', src['base'] + who + ref[1]], None
         if ref[0] == 'movie':

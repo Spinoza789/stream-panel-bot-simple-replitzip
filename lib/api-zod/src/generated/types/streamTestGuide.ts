@@ -10,4 +10,6 @@ import type { StreamTestProgramme } from "./streamTestProgramme";
 export interface StreamTestGuide {
   id: string;
   programmes: StreamTestProgramme[];
+  /** Days of catch-up this channel has; 0 for none */
+  catchup: number;
 }

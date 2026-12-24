@@ -3,7 +3,7 @@ import type { StreamTestPlay } from "@workspace/api-client-react";
 import { AlertTriangle, Loader2, Maximize, Minimize, MonitorPlay, Pause, PictureInPicture2, Play, RotateCcw, RotateCw, SkipBack, SkipForward, Volume1, Volume2, VolumeX } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-export type NowPlaying = StreamTestPlay & { live: boolean };
+export type NowPlaying = StreamTestPlay & { live: boolean; paced?: number }; // paced: a recording this many seconds long, sent at the speed it plays
 
 // mpegts.js (Apache-2.0) turns a live MPEG-TS stream into something a browser's <video> can play.
 // It is only needed while the player is open, so it is loaded on demand from this site's own files.
@@ -127,7 +127,7 @@ export function StreamScreen({ playing, waiting, title, sub, onPrev, onNext, idl
     const first = conversion(playing);
     const convert = again ? second.mode : first;
     const whole = playing.live ? "live" as const : "film" as const;
-    const address = new URL(`/api/admin/stream-test/watch/${ticket}${convert ? `?convert=${convert}` : ""}`, window.location.href).href;
+    const address = new URL(`/api/admin/stream-test/watch/${ticket}${convert ? `?convert=${convert}` : playing.paced ? `?paced=${Math.round(playing.paced)}` : ""}`, window.location.href).href;
     let closed = false;
     let ts: TsPlayer | null = null;
     const fail = (message: string, decoding = false, server = false) => {
@@ -152,7 +152,7 @@ export function StreamScreen({ playing, waiting, title, sub, onPrev, onNext, idl
       loadTsLibrary().then((mpegts) => {
         if (closed) return;
         if (!mpegts.isSupported() || !mpegts.getFeatureList().mseLivePlayback) { fail("This browser cannot play live streams in the page."); return; }
-        ts = mpegts.createPlayer({ type: "mpegts", isLive: playing.live || Boolean(convert), url: address }, { enableWorker: false, lazyLoad: false, stashInitialSize: 128 * 1024 });
+        ts = mpegts.createPlayer({ type: "mpegts", isLive: playing.live || Boolean(convert) || Boolean(playing.paced), url: address }, { enableWorker: false, lazyLoad: false, stashInitialSize: 128 * 1024 });
         ts.on(mpegts.Events.ERROR, (kind, detail) => fail(
           kind === "NetworkError" ? (convert ? "The server could not convert this stream for this browser." : "The stream stopped arriving.")
             : `This browser could not play the stream${typeof detail === "string" ? ` (${detail})` : ""}.`, kind === "MediaError", kind === "NetworkError" && Boolean(convert)));
