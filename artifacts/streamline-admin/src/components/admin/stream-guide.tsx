@@ -4,7 +4,7 @@ import {
   type StreamTestSource, type StreamTestOpened, type StreamTestItem, type StreamTestResult, type StreamTestListInputKind, type StreamTestCategory,
   type StreamTestSeries, type StreamTestTitle, type StreamTestEpisode, type StreamTestProgramme, type StreamTestShelf,
 } from "@workspace/api-client-react";
-import { ArrowLeft, Check, ChevronLeft, ChevronRight, Copy, Download, FlaskConical, Info, Loader2, Maximize2, Play, Search, Shuffle, Square, Star, X } from "lucide-react";
+import { ArrowLeft, Check, ChevronLeft, ChevronRight, Copy, Download, FlaskConical, Info, Loader2, Maximize2, Play, ListFilter, PanelLeftClose, Search, Square, Star, X } from "lucide-react";
 import { StreamScreen, browserTrouble, saveForVlc, type NowPlaying } from "@/components/admin/stream-player";
 import { cn } from "@/lib/utils";
 import { errorMessage } from "@/lib/format";
@@ -85,26 +85,26 @@ function Elsewhere({ playing }: { playing: NowPlaying }) {
 }
 
 /** The screen with what is on it beside it: name, test result, the guide or the blurb, and the ways to watch it elsewhere. */
-export function NowShowing({ playing, waiting, title, sub, outcome, onStop, onPrev, onNext, children, about, idle }: {
+export function NowShowing({ playing, waiting, title, sub, outcome, onStop, onPrev, onNext, children, about, idle, compact }: {
   playing: NowPlaying | null; waiting: boolean; title: string; sub?: string; outcome?: Outcome; onStop: () => void; onPrev?: () => void; onNext?: () => void;
-  children?: ReactNode; about?: ReactNode; idle?: ReactNode;
+  children?: ReactNode; about?: ReactNode; idle?: ReactNode; compact?: boolean; // compact: a small screen above the guide, with only what is on
 }) {
   const notes = playing ? browserTrouble(playing) : [];
   return (
-    <div className="grid shrink-0 gap-4 md:grid-cols-[minmax(0,11fr)_minmax(0,9fr)]">
+    <div className={cn("grid shrink-0 gap-4", compact ? "md:grid-cols-[minmax(0,24rem)_minmax(0,1fr)]" : "md:grid-cols-[minmax(0,11fr)_minmax(0,9fr)]")}>
       <StreamScreen playing={playing} waiting={waiting} title={title} sub={sub} onPrev={onPrev} onNext={onNext} idle={idle} />
-      <div className="flex min-h-0 min-w-0 flex-col md:max-h-[42vh] md:overflow-y-auto">
-        <h2 className="truncate text-2xl font-semibold tracking-tight text-white" data-testid="text-player-title">{title}</h2>
-        {sub && <p className="mt-0.5 truncate text-sm text-white/65">{sub}</p>}
-        <div className="mt-2"><Verdict outcome={outcome} full /></div>
+      <div className={cn("min-h-0 min-w-0 md:overflow-y-auto", compact ? "md:max-h-[13.5rem]" : "md:max-h-[42vh]")}>
+        <h2 className="line-clamp-2 text-2xl font-semibold leading-tight tracking-tight text-white" data-testid="text-player-title">{title}</h2>
+        {sub && <p className="mt-1 truncate text-sm text-white/65">{sub}</p>}
+        {(!compact || outcome === "running" || (outcome && ("failed" in outcome || !outcome.ok))) && <div className="mt-2"><Verdict outcome={outcome} full /></div>}
         {about}
         {notes.length > 0 && <ul className="mt-2 space-y-1 text-xs text-white/55">{notes.map((note) => <li key={note}>{note}</li>)}</ul>}
-        <div className="mt-3 flex flex-wrap gap-2">
+        {!compact && <div className="mt-3 flex flex-wrap gap-2">
           {children}
           {playing && <Elsewhere playing={playing} />}
           {(playing || outcome) && <button type="button" className={ghost} onClick={onStop} data-testid="button-stop-stream"><Square className="h-3.5 w-3.5" /> {playing ? "Stop" : "Close"}</button>}
-        </div>
-        {playing && <p className="mt-3 text-xs text-white/45">Playing here uses one connection on the line until you stop it. Keys: space, ← →, ↑ ↓, M, F, N, P.</p>}
+        </div>}
+        {playing && !compact && <p className="mt-3 text-xs text-white/45">Playing here uses one connection on the line until you stop it. Keys: space, ← →, ↑ ↓, M, F, N, P.</p>}
       </div>
     </div>
   );
@@ -181,6 +181,8 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
   const [detail, setDetail] = useState<Detail | null>(null);
   const [queue, setQueue] = useState<Current[]>([]);
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
+  const [drawer, setDrawer] = useState(() => { try { return window.localStorage.getItem("stream-guide-groups") === "1"; } catch { return false; } });
+  const [sift, setSift] = useState("");
   const latest = useRef(0);
   const section = SECTIONS.find((s) => s.kind === kind)!;
   const rich = opened.mode === "xtream"; // a plain playlist file has no guide, artwork details or seasons
@@ -294,12 +296,6 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
   };
   // Tests run one after another: each one uses a connection on the line for a few seconds.
   const testThese = async (these: Current[]) => { setBusy(true); try { for (const target of these) await test(target); } finally { setBusy(false); } };
-  const testRandom = async () => {
-    const of = kind; setDetail(null);
-    const these = await fetchItems(of, category, "", false, true);
-    setTyped(""); setAsked("");
-    if (these.length) await testThese(these.map((item) => ({ kind: of, item })));
-  };
 
   const season = seasons(detail?.info ?? null).find((s) => s.season === detail?.season);
   const episodes: Current[] = detail && season ? season.episodes.map((episode) => ({ kind: "series" as Kind, item: detail.item, episode, season: season.season })) : [];
@@ -317,7 +313,12 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
   const total = totals[kind] ?? opened.counts[section.count];
   const noun = kind === "live" ? "channels" : kind === "movie" ? "movies" : "shows";
   const live = kind === "live";
-  const chip = (on: boolean) => cn("shrink-0 whitespace-nowrap rounded-full px-3.5 py-1.5 text-sm transition-colors", on ? "bg-white font-semibold text-[#001a57] shadow" : "bg-white/10 text-white/85 hover:bg-white/20");
+  const chip = (on: boolean) => cn("shrink-0 whitespace-nowrap rounded-full border px-4 py-1.5 text-sm font-semibold transition-colors",
+    on ? "border-white bg-white text-[#001a57] shadow-lg" : "border-white/45 bg-[#0a2f8f] text-white hover:border-white hover:bg-[#1546c4]");
+  const group = (on: boolean) => cn("flex w-full items-center justify-between gap-2 rounded-md px-3 py-2 text-left text-sm", on ? "bg-white font-semibold text-[#001a57]" : "font-medium text-white/90 hover:bg-white/15");
+  const shown = known?.filter((c) => c.name.toLowerCase().includes(sift.trim().toLowerCase()));
+  const toggleDrawer = () => setDrawer((open) => { try { window.localStorage.setItem("stream-guide-groups", open ? "0" : "1"); } catch { /* private browsing */ } return !open; });
+  const choose = (name: string) => { browse(kind, name); if (window.innerWidth < 1024) setDrawer(false); };
   const stop = () => { setPlaying(null); setCurrent(null); setQueue([]); };
 
   const programmes = current?.kind === "live" ? onNow(guide[current.item.id], now) : [];
@@ -328,9 +329,9 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
   const about = current?.kind === "live" && programmes.length > 0 ? (
     <div className="mt-3 space-y-2" data-testid="epg-now">
       <Progress programme={programmes[0]} now={now} />
-      {programmes[0].description && <p className="line-clamp-3 text-sm text-white/70">{programmes[0].description}</p>}
+      {programmes[0].description && <p className="line-clamp-2 text-sm text-white/70">{programmes[0].description}</p>}
       <ul className="space-y-1 text-sm">
-        {programmes.slice(1, 6).map((p) => <li key={p.start} className="flex gap-3"><span className="num w-16 shrink-0 text-white/50">{hour(p.start)}</span><span className="truncate text-white/85">{p.title}</span></li>)}
+        {programmes.slice(1, 4).map((p) => <li key={p.start} className="flex gap-3"><span className="num w-16 shrink-0 text-white/50">{hour(p.start)}</span><span className="truncate text-white/85">{p.title}</span></li>)}
       </ul>
     </div>
   ) : current?.episode?.plot ? <p className="mt-3 line-clamp-4 text-sm text-white/70">{current.episode.plot}</p> : null;
@@ -369,14 +370,38 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
         {onFull && <button type="button" title="Open as a full page" aria-label="Open as a full page" onClick={onFull} className="grid h-9 w-9 place-items-center rounded-full text-white/70 hover:bg-white/10 hover:text-white" data-testid="button-full-page"><Maximize2 className="h-5 w-5" /></button>}
       </header>
 
+      <div className="flex min-h-0 grow">
+      {live && (
+        <aside className={cn("shrink-0 overflow-hidden transition-[width] duration-200 max-lg:absolute max-lg:inset-y-0 max-lg:left-0 max-lg:z-20 max-lg:bg-[#000a2e] max-lg:shadow-2xl", drawer ? "w-64 border-r border-white/15" : "w-0")}
+          aria-label="Channel groups" aria-hidden={!drawer} data-testid="groups-drawer">
+          <div className="flex h-full w-64 flex-col bg-black/25">
+            <div className="flex shrink-0 items-center gap-2 px-3 pb-2 pt-3">
+              <span className="grow text-sm font-bold uppercase tracking-wide text-white/80">Groups</span>
+              <button type="button" onClick={toggleDrawer} tabIndex={drawer ? 0 : -1} title="Hide groups" aria-label="Hide groups" className="grid h-8 w-8 place-items-center rounded-full text-white/70 hover:bg-white/15 hover:text-white" data-testid="button-hide-groups"><PanelLeftClose className="h-4 w-4" /></button>
+            </div>
+            <input value={sift} onChange={(e) => setSift(e.target.value)} tabIndex={drawer ? 0 : -1} placeholder="Find a group" aria-label="Find a group" maxLength={60}
+              className="mx-3 mb-2 h-8 shrink-0 rounded-md border border-white/25 bg-black/30 px-2.5 text-sm text-white outline-none placeholder:text-white/45 focus:border-white" />
+            <div className="min-h-0 grow space-y-0.5 overflow-y-auto px-2 pb-3">
+              {!sift.trim() && <button type="button" tabIndex={drawer ? 0 : -1} className={group(!category)} onClick={() => choose("")}>{section.all}</button>}
+              {shown?.map((c) => (
+                <button key={c.name} type="button" tabIndex={drawer ? 0 : -1} className={group(category === c.name)} onClick={() => choose(c.name)}>
+                  <span className="truncate">{c.name}</span><span className={cn("num shrink-0 text-xs font-normal", category === c.name ? "opacity-60" : "text-white/45")}>{c.count.toLocaleString()}</span>
+                </button>
+              ))}
+              {shown?.length === 0 && <p className="px-3 py-2 text-sm text-white/55">No group by that name.</p>}
+            </div>
+          </div>
+        </aside>
+      )}
       <div className="flex min-h-0 min-w-0 grow flex-col px-4 pb-4 pt-2">
           {live && (
-            <NowShowing playing={playing} waiting={waiting} onStop={stop} onPrev={step(-1)} onNext={step(1)}
+            <NowShowing compact playing={playing} waiting={waiting} onStop={stop} onPrev={step(-1)} onNext={step(1)}
               title={title} sub={sub} about={about} outcome={current ? outcomes[key(current)] : undefined} />
           )}
 
           {live && (
-            <div className="mt-3 flex shrink-0 gap-1.5 overflow-x-auto pb-1 [scrollbar-width:thin]" role="tablist" aria-label="Channel categories" data-testid="category-chips">
+            <div className="mt-3 flex shrink-0 gap-2 overflow-x-auto pb-1.5 [scrollbar-width:thin]" role="tablist" aria-label="Channel categories" data-testid="category-chips">
+              {!drawer && <button type="button" onClick={toggleDrawer} className="sticky left-0 z-[1] inline-flex shrink-0 items-center gap-1.5 rounded-full px-4 py-1.5 text-sm font-bold text-white shadow-lg" style={{ background: SPECTRUM }} data-testid="button-show-groups"><ListFilter className="h-4 w-4" /> Groups</button>}
               <button type="button" role="tab" aria-selected={!category} className={chip(!category)} onClick={() => browse(kind, "")} data-testid="button-category-all">{section.all}</button>
               {known?.map((c) => <button key={c.name} type="button" role="tab" aria-selected={category === c.name} className={chip(category === c.name)} onClick={() => browse(kind, c.name)}>{c.name}</button>)}
             </div>
@@ -389,8 +414,6 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
               ) : <span className="font-semibold text-white" data-testid={`text-count-${kind}`}>{live ? category || section.all : `${total >= 0 ? total.toLocaleString() : "…"} ${noun}`}</span>}
               <span className="text-white/55"> · {home ? `${(board?.total ?? 0).toLocaleString()} categories` : random ? `${items.length} picked at random` : `${matched.toLocaleString()} ${asked ? (matched === 1 ? "match" : "matches") : matched === 1 ? noun.slice(0, -1) : noun}`}{done.length > 0 && ` · ${passed} of ${done.length} played`}</span>
             </div>
-            <button type="button" className={ghost} disabled={busy} onClick={() => void testRandom()} data-testid={`button-random-${kind}`}><Shuffle className="h-3.5 w-3.5" /> Test 5 at random</button>
-            {!home && <button type="button" className={ghost} disabled={busy || !listed.length} onClick={() => void testThese(listed)} data-testid={`button-test-all-${kind}`}><FlaskConical className="h-3.5 w-3.5" /> Test all shown</button>}
           </div>
           <div className="min-h-[320px] grow overflow-y-auto overflow-x-hidden pt-2 lg:min-h-0">
             {problem && <p className="py-4 text-sm text-[#ff9a8f]" role="alert">{problem}</p>}
@@ -427,10 +450,10 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
                           <span className={cn("num w-8 shrink-0 text-right text-sm", on ? "text-[#001a57]/70" : "text-white/55")}>{String(index + 1).padStart(3, "0")}</span>
                           <Picture src={item.image} name={item.name} contain className="h-9 w-14 shrink-0 rounded" />
                           <span className="min-w-0 grow">
-                            <span className="block truncate text-sm font-semibold">{item.name}</span>
+                            <span className="line-clamp-2 text-sm font-semibold leading-tight" title={item.name}>{item.name}</span>
                             <span className={cn("block truncate text-[11px] md:hidden", on ? "text-[#001a57]/70" : "text-white/55")}>{what[0]?.title}</span>
-                            <span className="hidden md:block"><Verdict outcome={outcome} dot /></span>
                           </span>
+                          {outcome && outcome !== "running" && ("failed" in outcome || !outcome.ok) && <span className="hidden shrink-0 md:block"><Verdict outcome={outcome} dot /></span>}
                           {on && <Play className="h-3.5 w-3.5 shrink-0 fill-current" />}
                         </button>
                         <div className="relative hidden min-w-0 grow md:block">
@@ -611,6 +634,7 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
               {playing && browserTrouble(playing).length > 0 && <p className="shrink-0 px-4 pb-3 text-center text-xs text-white/50">{browserTrouble(playing).join(" ")}</p>}
             </div>
           )}
+      </div>
       </div>
     </div>
   );
