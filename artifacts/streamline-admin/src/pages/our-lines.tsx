@@ -78,7 +78,7 @@ function RowActions({ line, panelUrl }: { line: SiteLine; panelUrl: string }) {
   );
 }
 
-export default function OurLinesPage() {
+function OurLines() {
   usePageMeta("Our lines", "Every subscription and trial sold through this site.");
   const ready = useAdminReady();
   const [typed, setTyped] = useState("");
@@ -92,7 +92,7 @@ export default function OurLinesPage() {
   const filtered = Boolean(view.q || view.kind || view.state);
 
   return (
-    <AdminShell>
+    <>
       <PageHeader
         title="Our lines"
         description="Every subscription and trial sold through this site, taken from this site's own records."
@@ -186,6 +186,11 @@ export default function OurLinesPage() {
           )}
         </Panel>
       )}
-    </AdminShell>
+    </>
   );
+}
+
+// The list is a child of AdminShell: "owner access confirmed" is only known inside it.
+export default function OurLinesPage() {
+  return <AdminShell><OurLines /></AdminShell>;
 }
