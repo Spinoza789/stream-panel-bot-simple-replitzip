@@ -7,7 +7,7 @@
 // browser never supplies one.
 import { lookup } from "node:dns/promises";
 import { BlockList, isIP } from "node:net";
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { Readable } from "node:stream";
 import type { Request, Response } from "express";
 
@@ -114,7 +114,49 @@ export async function relayPicture(start: string, res: Response, allowed: (hostn
 // the gateway fetches the stream itself, with the same public-host checks as above, and feeds it in.
 
 const FFMPEG = process.env.FFMPEG_PATH || "ffmpeg";
+const FFPROBE = process.env.FFPROBE_PATH || FFMPEG.replace(/ffmpeg(?=[^/\\]*$)/, "ffprobe");
+const OPENING = 1_000_000; // how much of a channel is looked at before converting it
+
+/**
+ * What is wrong with a channel's sound, judged from its opening. Some channels announce a sound track that never
+ * arrives ("absent"), and a converter waiting for it never starts; some clock their sound hours away from their
+ * picture ("apart"), and the converted sound then freezes after a moment. Anything unclear counts as fine.
+ */
+function soundTrouble(opening: Buffer): Promise<"" | "absent" | "apart"> {
+  return new Promise((resolve) => {
+    let out = "";
+    const probe = spawn(FFPROBE, ["-v", "error", "-protocol_whitelist", "pipe,fd", "-show_entries", "stream=codec_type,start_time,sample_rate", "-of", "json", "-i", "pipe:0"],
+      { stdio: ["pipe", "pipe", "ignore"] });
+    const timer = setTimeout(() => probe.kill("SIGKILL"), 6000);
+    probe.on("error", () => { clearTimeout(timer); resolve(""); });
+    probe.stdout?.on("data", (chunk: Buffer) => { out += chunk.toString("utf8"); });
+    probe.on("close", () => {
+      clearTimeout(timer);
+      try {
+        const streams = (JSON.parse(out) as { streams?: { codec_type?: string; start_time?: string; sample_rate?: string }[] }).streams ?? [];
+        const video = streams.find((stream) => stream.codec_type === "video");
+        const audio = streams.find((stream) => stream.codec_type === "audio");
+        if (!video || !audio) resolve("");
+        else if (!Number(audio.sample_rate)) resolve("absent");
+        else resolve(Math.abs(Number(audio.start_time) - Number(video.start_time)) > 10 ? "apart" : "");
+      } catch { resolve(""); }
+    });
+    probe.stdin?.on("error", () => undefined);
+    probe.stdin?.end(opening);
+  });
+}
 let converting: { stop: () => void } | null = null; // one conversion at a time: it is heavy, and there is one viewer
+let lastTrouble = ""; // what ffmpeg said the last time a conversion produced nothing
+
+/** Whether this server can convert at all, and why the last conversion failed: shown to the owner under a stream that would not play. */
+export function converterState(): Promise<{ available: boolean; version: string; problem: string }> {
+  return new Promise((resolve) => {
+    execFile(FFMPEG, ["-hide_banner", "-version"], { timeout: 8000 }, (error, out) => {
+      const version = /ffmpeg version (\S+)/.exec(String(out || ""))?.[1] ?? "";
+      resolve({ available: !error && Boolean(version), version, problem: lastTrouble });
+    });
+  });
+}
 
 async function openUpstream(start: string, signal: AbortSignal, allowed: (hostname: string) => Promise<boolean>) {
   let url = start;
@@ -150,25 +192,49 @@ export async function relayConverted(start: string, mode: "live" | "film" | "sou
   res.on("close", session.stop); // the viewer closed the player: stop pulling and stop converting
   const upstream = await openUpstream(start, abort.signal, allowed);
   if (typeof upstream === "string") { session.stop(); res.status(502).json({ error: upstream }); return; }
-  ffmpeg = spawn(FFMPEG, [
-    "-hide_banner", "-loglevel", "error", "-nostdin", "-protocol_whitelist", "pipe", "-fflags", "+genpts+discardcorrupt",
-    ...(mode === "film" ? ["-re"] : []), "-i", "pipe:0",
-    "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn",
-    ...(mode === "sound" ? ["-c:v", "copy"] : [
-      "-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency", "-crf", "23", "-maxrate", "3500k", "-bufsize", "7000k",
-      "-vf", "scale=-2:'min(720,ih)'", "-pix_fmt", "yuv420p", "-g", "50"]),
-    "-c:a", "aac", "-ac", "2", "-b:a", "128k", "-f", "mpegts", "pipe:1",
-  ], { stdio: ["pipe", "pipe", "ignore"] });
   const source = Readable.fromWeb(upstream.body as Parameters<typeof Readable.fromWeb>[0]);
+  // A channel's opening is looked at first, so sound that would stall the conversion is dropped or re-clocked.
+  const opening: Buffer[] = [];
+  let held = 0;
+  if (mode !== "film") {
+    await new Promise<void>((done) => {
+      const take = (chunk: Buffer) => { opening.push(chunk); held += chunk.length; if (held >= OPENING) finish(); };
+      const finish = () => { clearTimeout(timer); source.off("data", take); source.off("end", finish); source.off("error", finish); source.pause(); done(); };
+      const timer = setTimeout(finish, 4000);
+      source.on("data", take); source.once("end", finish); source.once("error", finish);
+    });
+    if (abort.signal.aborted) return;
+  }
+  const sound = held ? await soundTrouble(Buffer.concat(opening)) : "";
+  if (abort.signal.aborted) return;
+  ffmpeg = spawn(FFMPEG, [
+    "-hide_banner", "-loglevel", "error", "-nostdin", "-protocol_whitelist", "pipe,fd", "-fflags", "+genpts+discardcorrupt",
+    ...(mode === "film" ? ["-re"] : []), "-i", "pipe:0",
+    "-map", "0:v:0", ...(sound === "absent" ? ["-an"] : ["-map", "0:a:0?"]), "-sn", "-dn",
+    ...(mode === "sound" ? ["-c:v", "copy"] : [
+      // The lightest settings that still look right: a small server has to decode HEVC and encode this in real time.
+      "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-crf", "26", "-maxrate", "3000k", "-bufsize", "6000k",
+      "-vf", "scale=-2:'min(720,ih)'", "-pix_fmt", "yuv420p", "-g", "50"]),
+    // Sound clocked apart from the picture is given new times from its own samples.
+    ...(sound === "absent" ? [] : [...(sound === "apart" ? ["-af", "asetpts=N/SR/TB"] : []), "-c:a", "aac", "-ac", "2", "-b:a", "128k"]), "-f", "mpegts", "pipe:1",
+  ], { stdio: ["pipe", "pipe", "pipe"] });
+  let said = "";
+  ffmpeg.stderr?.on("data", (chunk: Buffer) => { said = (said + chunk.toString("utf8")).slice(-600); });
   let sent = false;
   ffmpeg.on("error", () => { // ffmpeg is not installed on this server
+    lastTrouble = "ffmpeg could not be started.";
     session.stop();
     if (!res.headersSent) res.status(501).json({ error: "This server cannot convert streams yet: ffmpeg is not installed." }); else res.destroy();
   });
-  ffmpeg.on("exit", () => { session.stop(); if (!sent && !res.headersSent) res.status(502).json({ error: "This stream could not be converted." }); else res.end(); });
+  ffmpeg.on("exit", () => {
+    // Its own words, minus any address, for the owner to read.
+    if (!sent) lastTrouble = said.replace(/https?:\/\/\S+/g, "[address]").replace(/\s+/g, " ").trim().slice(-300) || "ffmpeg stopped without producing any video.";
+    else lastTrouble = "";
+    session.stop(); if (!sent && !res.headersSent) res.status(502).json({ error: "This stream could not be converted." }); else res.end(); });
   source.on("error", () => ffmpeg?.stdin?.destroy());
   ffmpeg.stdin?.on("error", () => source.destroy()); // ffmpeg stopped reading
-  source.pipe(ffmpeg.stdin!);
+  for (const chunk of opening) ffmpeg.stdin!.write(chunk);
+  if (source.readableEnded || source.destroyed) ffmpeg.stdin!.end(); else source.pipe(ffmpeg.stdin!);
   ffmpeg.stdout?.once("data", (first: Buffer) => {
     sent = true;
     res.status(200);

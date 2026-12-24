@@ -14,7 +14,7 @@ import {
 } from "@workspace/api-zod";
 import { authConfigured, sessionActor, ownerState, requireOwner } from "../lib/admin-auth";
 import { adminRequest } from "../lib/python-bridge";
-import { relayConverted, relayPicture, relayStream } from "../lib/stream-relay";
+import { converterState, relayConverted, relayPicture, relayStream } from "../lib/stream-relay";
 import {
   GetAdminNotificationsResponse, PreviewAdminNotificationBody, PreviewAdminNotificationResponse,
   SendAdminNotificationBody, SendAdminNotificationResponse, CancelAdminNotificationResponse,
@@ -84,6 +84,8 @@ router.get("/stream-test/watch/:ticket", async (req, res) => {
     if (res.headersSent) res.destroy(); else res.status(502).json({ error: "The stream could not be relayed." });
   }
 });
+// Whether this server can convert streams, and what went wrong the last time it tried.
+router.get("/stream-test/converter", async (_req, res) => { res.json(await converterState()); });
 // Posters and channel logos for the stream tester. They sit on other people's servers, often over plain http,
 // so the gateway fetches them: only pictures, only from public hosts, and only up to a few megabytes.
 router.get("/stream-test/picture", async (req, res) => {

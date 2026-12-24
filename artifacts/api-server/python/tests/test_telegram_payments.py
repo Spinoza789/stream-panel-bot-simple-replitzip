@@ -338,6 +338,17 @@ class TelegramPaymentTests(unittest.TestCase):
         self.service.verify_order(order_id=theirs['id'])
         self.assertEqual(self.store.get(theirs['id'])['status'], 'paid')
 
+    def test_a_plan_bought_from_the_plans_screen_keeps_the_trial_login(self):
+        trial = self.service.create_trial(42)
+        self.store.update(trial['id'], status='fulfilled', credentials={'username': 'trial-user', 'password': 'trial-pass', 'panel_id': '777', 'expires_at': int(time.time()) - 120})
+        # The ordinary button, as a trial reminder's "Membership plans" leads to, still extends the trial's own line.
+        self.assertIn('trial upgrade', self.click('pay:quote:month-1:usdc-ethereum')['text'])
+        order = self.store.telegram_orders(42)[0]
+        self.assertEqual((order['plan'].get('renew_of'), order['plan'].get('renew_panel_id')), (trial['id'], '777'))
+        # A two-device plan cannot be put on a one-device trial line, so it is a new line as before.
+        self.click('pay:quote:month-1-2:usdc-ethereum', callback_id='second')
+        self.assertTrue(any(o['plan']['id'] == 'month-1-2' and not o['plan'].get('renew_of') for o in self.store.telegram_orders(42)))
+
     def test_trial_login_can_be_upgraded_to_a_paid_membership(self):
         # No trial yet: the upgrade entry is refused and the main menu does not offer it.
         self.assertIn('No trial login to upgrade', self.click('pay:upgrade')['text'])

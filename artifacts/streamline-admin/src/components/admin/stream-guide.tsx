@@ -4,7 +4,7 @@ import {
   type StreamTestSource, type StreamTestOpened, type StreamTestItem, type StreamTestResult, type StreamTestListInputKind, type StreamTestCategory,
   type StreamTestSeries, type StreamTestTitle, type StreamTestEpisode, type StreamTestProgramme, type StreamTestShelf,
 } from "@workspace/api-client-react";
-import { ArrowLeft, Check, ChevronLeft, ChevronRight, Copy, Download, Film, FlaskConical, Info, Loader2, Maximize2, Play, Radio, Search, Shuffle, Square, Star, Tv, X } from "lucide-react";
+import { ArrowLeft, Check, ChevronLeft, ChevronRight, Copy, Download, FlaskConical, Info, Loader2, Maximize2, Play, Search, Shuffle, Square, Star, X } from "lucide-react";
 import { StreamScreen, browserTrouble, saveForVlc, type NowPlaying } from "@/components/admin/stream-player";
 import { cn } from "@/lib/utils";
 import { errorMessage } from "@/lib/format";
@@ -15,10 +15,10 @@ export type Outcome = StreamTestResult | { failed: string } | "running";
 type Current = { kind: Kind; item: StreamTestItem; episode?: StreamTestEpisode; season?: string };
 type Detail = { kind: Vod; item: StreamTestItem; info: StreamTestTitle | StreamTestSeries | null; season: string; problem?: string };
 
-const SECTIONS: { kind: Kind; title: string; all: string; count: "live" | "movies" | "series"; icon: typeof Tv; hint: string }[] = [
-  { kind: "live", title: "TV Guide", all: "All channels", count: "live", icon: Radio, hint: "Search channels" },
-  { kind: "movie", title: "Movies", all: "Home", count: "movies", icon: Film, hint: "Search movies" },
-  { kind: "series", title: "TV Shows", all: "Home", count: "series", icon: Tv, hint: "Search shows" },
+const SECTIONS: { kind: Kind; title: string; all: string; count: "live" | "movies" | "series"; hint: string }[] = [
+  { kind: "live", title: "TV Guide", all: "All channels", count: "live", hint: "Search channels" },
+  { kind: "movie", title: "Movies", all: "Home", count: "movies", hint: "Search movies" },
+  { kind: "series", title: "TV Shows", all: "Home", count: "series", hint: "Search shows" },
 ];
 const PAGE = 50;
 const SLOT = 1800;      // the guide is ruled in half hours
@@ -72,16 +72,23 @@ function Progress({ programme, now, className }: { programme: StreamTestProgramm
 const plainTitle = (episode: StreamTestEpisode) => episode.title.replace(/^.*?\bS\d{1,3}\s?E\d{1,4}\b\s*[-–:.]?\s*/i, "").trim() || episode.title || `Episode ${episode.episode}`;
 const onNow = (programmes: StreamTestProgramme[] | undefined, now: number) => programmes?.filter((p) => p.end > now) ?? [];
 
+/** The two ways to watch a stream outside this page. */
+function Elsewhere({ playing }: { playing: NowPlaying }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () => void navigator.clipboard.writeText(playing.link).then(() => { setCopied(true); window.setTimeout(() => setCopied(false), 1800); }).catch(() => undefined);
+  return (
+    <>
+      <button type="button" className={ghost} onClick={() => saveForVlc(playing)} data-testid="button-open-vlc"><Download className="h-3.5 w-3.5" /> Open in VLC</button>
+      <button type="button" className={ghost} onClick={copy} data-testid="button-copy-stream-link">{copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />} Copy link</button>
+    </>
+  );
+}
+
 /** The screen with what is on it beside it: name, test result, the guide or the blurb, and the ways to watch it elsewhere. */
 export function NowShowing({ playing, waiting, title, sub, outcome, onStop, onPrev, onNext, children, about, idle }: {
   playing: NowPlaying | null; waiting: boolean; title: string; sub?: string; outcome?: Outcome; onStop: () => void; onPrev?: () => void; onNext?: () => void;
   children?: ReactNode; about?: ReactNode; idle?: ReactNode;
 }) {
-  const [copied, setCopied] = useState(false);
-  const copy = () => {
-    if (!playing) return;
-    void navigator.clipboard.writeText(playing.link).then(() => { setCopied(true); window.setTimeout(() => setCopied(false), 1800); }).catch(() => undefined);
-  };
   const notes = playing ? browserTrouble(playing) : [];
   return (
     <div className="grid shrink-0 gap-4 md:grid-cols-[minmax(0,11fr)_minmax(0,9fr)]">
@@ -94,12 +101,7 @@ export function NowShowing({ playing, waiting, title, sub, outcome, onStop, onPr
         {notes.length > 0 && <ul className="mt-2 space-y-1 text-xs text-white/55">{notes.map((note) => <li key={note}>{note}</li>)}</ul>}
         <div className="mt-3 flex flex-wrap gap-2">
           {children}
-          {playing && (
-            <>
-              <button type="button" className={ghost} onClick={() => saveForVlc(playing)} data-testid="button-open-vlc"><Download className="h-3.5 w-3.5" /> Open in VLC</button>
-              <button type="button" className={ghost} onClick={copy} data-testid="button-copy-stream-link">{copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />} Copy link</button>
-            </>
-          )}
+          {playing && <Elsewhere playing={playing} />}
           {(playing || outcome) && <button type="button" className={ghost} onClick={onStop} data-testid="button-stop-stream"><Square className="h-3.5 w-3.5" /> {playing ? "Stop" : "Close"}</button>}
         </div>
         {playing && <p className="mt-3 text-xs text-white/45">Playing here uses one connection on the line until you stop it. Keys: space, ← →, ↑ ↓, M, F, N, P.</p>}
@@ -148,7 +150,7 @@ function Shelf({ shelf, children, onAll }: { shelf: StreamTestShelf; children: R
   );
 }
 
-/** The line laid out like a TV service: a programme guide for live channels, and walls of posters for films and shows. */
+/** The line laid out like a TV service: a programme guide under a small screen for live channels; rows of posters, title pages and a full-size screen for films and shows. */
 export function StreamGuide({ source, opened, full, onFull, onExit }: { source: StreamTestSource; opened: StreamTestOpened; full?: boolean; onFull?: () => void; onExit?: () => void }) {
   const list = useListStreamTest();
   const probe = useProbeStreamTest();
@@ -180,7 +182,6 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
   const [queue, setQueue] = useState<Current[]>([]);
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
   const latest = useRef(0);
-  const searchBox = useRef<HTMLInputElement>(null);
   const section = SECTIONS.find((s) => s.kind === kind)!;
   const rich = opened.mode === "xtream"; // a plain playlist file has no guide, artwork details or seasons
   const where = opened.host || "your line";
@@ -241,6 +242,7 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
   useEffect(() => { void fetchItems("live", "", ""); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const browse = (of: Kind, within: string, q = "") => {
+    if (of !== "live" && current?.kind === "live") stop(); // films and shows have no screen in the corner to keep a channel on
     setKind(of); setCategory(within); setTyped(q); setAsked(q); setItems([]); setDetail(null); setRandom(false); setProblem(""); setShift(0);
     if (of !== "live" && !within && !q) {  // the front page; the list call still runs once, quietly, for the categories and totals
       latest.current += 1; setBusy(false);
@@ -265,7 +267,8 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
   };
   // Playing tests the stream first, so a broken one shows its reason instead of an empty screen.
   const watch = async (target: Current, among: Current[] = []) => {
-    setCurrent(target); setPlaying(null); setWaiting(true); setDetail(null); setQueue(among);
+    setCurrent(target); setPlaying(null); setWaiting(true); setQueue(among);
+    if (target.kind === "live") setDetail(null); // a film or episode plays over its page, which is still there on the way back
     setOutcomes((old) => ({ ...old, [key(target)]: "running" }));
     if (target.kind === "live") void fetchGuide([target.item.id]);
     try {
@@ -314,8 +317,8 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
   const total = totals[kind] ?? opened.counts[section.count];
   const noun = kind === "live" ? "channels" : kind === "movie" ? "movies" : "shows";
   const live = kind === "live";
-  const pill = (on: boolean) => cn("flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-[15px] transition-colors",
-    on ? (live ? "bg-white font-semibold text-[#001a57] shadow-lg" : "bg-white font-semibold text-black shadow-lg") : "text-white/85 hover:bg-white/10");
+  const chip = (on: boolean) => cn("shrink-0 whitespace-nowrap rounded-full px-3.5 py-1.5 text-sm transition-colors", on ? "bg-white font-semibold text-[#001a57] shadow" : "bg-white/10 text-white/85 hover:bg-white/20");
+  const stop = () => { setPlaying(null); setCurrent(null); setQueue([]); };
 
   const programmes = current?.kind === "live" ? onNow(guide[current.item.id], now) : [];
   const title = current ? (current.episode ? `${current.item.name} · S${current.season}E${current.episode.episode}` : playing?.name || current.item.name) : `${section.title} on ${where}`;
@@ -341,61 +344,54 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
     <div className={cn("relative flex flex-col overflow-hidden text-white transition-[background] [color-scheme:dark]", full ? "h-[100dvh]" : "rounded-2xl lg:h-[calc(100vh-9rem)] lg:min-h-[680px]")}
       style={{ background: live ? SKY : CINEMA }} data-testid="stream-guide">
       <div className="h-[3px] shrink-0" style={{ background: SPECTRUM }} />
-      <div className="min-h-0 grow lg:grid lg:grid-cols-[76px_250px_minmax(0,1fr)]">
-        <nav className="flex items-center gap-1 bg-black/25 p-2 lg:flex-col lg:justify-center lg:gap-2" aria-label="Sections">
-          {onExit && <button type="button" title="Back to the admin" aria-label="Back to the admin" onClick={onExit} className="grid h-11 w-11 place-items-center rounded-xl text-white/60 hover:bg-white/10 hover:text-white lg:absolute lg:top-4" data-testid="button-exit-full"><ArrowLeft className="h-5 w-5" /></button>}
-          <button type="button" title="Search" aria-label="Search" onClick={() => searchBox.current?.focus()} className="grid h-11 w-11 place-items-center rounded-xl text-white/60 hover:bg-white/10 hover:text-white"><Search className="h-5 w-5" /></button>
+      <header className={cn("flex shrink-0 flex-wrap items-center gap-x-2 gap-y-2 px-4 py-2", live ? "bg-black/20" : "bg-gradient-to-b from-black/70 to-transparent")}>
+        {onExit && <button type="button" title="Back to the admin" aria-label="Back to the admin" onClick={onExit} className="grid h-9 w-9 place-items-center rounded-full text-white/70 hover:bg-white/10 hover:text-white" data-testid="button-exit-full"><ArrowLeft className="h-5 w-5" /></button>}
+        <nav className="flex items-center gap-1" aria-label="Sections">
           {SECTIONS.map((s) => (
             <button key={s.kind} type="button" aria-pressed={kind === s.kind} onClick={() => browse(s.kind, "")} data-testid={`tab-kind-${s.kind}`}
-              className={cn("flex h-14 w-16 flex-col items-center justify-center gap-1 rounded-xl text-[10px] font-medium", kind === s.kind ? "bg-white text-[#001a57] shadow-lg" : "text-white/60 hover:bg-white/10 hover:text-white")}>
-              <s.icon className="h-5 w-5" />{s.title}
+              className={cn("relative px-3 py-2 text-[15px] transition-colors", kind === s.kind ? "font-bold text-white" : "font-medium text-white/65 hover:text-white")}>
+              {s.title}
+              {kind === s.kind && live && <span className="absolute inset-x-3 -bottom-0.5 h-[3px] rounded-full" style={{ background: SPECTRUM }} />}
             </button>
           ))}
-          {onFull && <button type="button" title="Open as a full page" aria-label="Open as a full page" onClick={onFull} className="ml-auto grid h-11 w-11 place-items-center rounded-xl text-white/60 hover:bg-white/10 hover:text-white lg:absolute lg:bottom-4 lg:ml-0" data-testid="button-full-page"><Maximize2 className="h-5 w-5" /></button>}
         </nav>
+        {!live && (
+          <select value={category} onChange={(e) => browse(kind, e.target.value)} aria-label="Genres" className="ml-2 h-8 min-w-0 max-w-[14rem] border border-white/60 bg-black px-2 text-sm text-white" data-testid={`select-category-${kind}`}>
+            <option value="">Genres</option>
+            {known?.map((c) => <option key={c.name} value={c.name}>{c.name} ({c.count.toLocaleString()})</option>)}
+          </select>
+        )}
+        <form onSubmit={search} className="relative ml-auto">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-white/50" />
+          <input value={typed} onChange={(e) => setTyped(e.target.value)} maxLength={80} placeholder={section.hint} aria-label={section.hint}
+            className={cn("h-9 w-44 border bg-black/30 pl-9 pr-3 text-sm text-white outline-none placeholder:text-white/45 focus:border-white sm:w-56", live ? "rounded-full border-white/25" : "border-white/40")} data-testid={`input-search-${kind}`} />
+        </form>
+        {onFull && <button type="button" title="Open as a full page" aria-label="Open as a full page" onClick={onFull} className="grid h-9 w-9 place-items-center rounded-full text-white/70 hover:bg-white/10 hover:text-white" data-testid="button-full-page"><Maximize2 className="h-5 w-5" /></button>}
+      </header>
 
-        <aside className="hidden min-h-0 flex-col border-r border-white/10 lg:flex">
-          <div className="px-4 pb-2 pt-4">
-            <div className="truncate text-[15px] font-semibold">{section.title}</div>
-            <div className="text-xs text-white/55" data-testid={`text-count-${kind}`}>{total >= 0 ? `${total.toLocaleString()} ${noun}` : " "}</div>
-          </div>
-          <div className="min-h-0 grow space-y-0.5 overflow-y-auto px-2 pb-3">
-            <button type="button" className={pill(!category)} onClick={() => browse(kind, "")} data-testid="button-category-all">{section.all}</button>
-            {known?.map((c) => (
-              <button key={c.name} type="button" className={pill(category === c.name)} onClick={() => browse(kind, c.name)}>
-                <span className="truncate">{c.name}</span><span className={cn("num shrink-0 text-xs", category === c.name ? "opacity-60" : "text-white/40")}>{c.count.toLocaleString()}</span>
-              </button>
-            ))}
-            {!known && <p className="flex items-center gap-2 px-3 py-2 text-sm text-white/55"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>}
-          </div>
-        </aside>
-
-        <div className="relative flex min-h-0 min-w-0 flex-col p-4">
-          {(live || current) && (
-            <NowShowing playing={playing} waiting={waiting} onStop={() => { setPlaying(null); setCurrent(null); setQueue([]); }} onPrev={step(-1)} onNext={step(1)}
+      <div className="flex min-h-0 min-w-0 grow flex-col px-4 pb-4 pt-2">
+          {live && (
+            <NowShowing playing={playing} waiting={waiting} onStop={stop} onPrev={step(-1)} onNext={step(1)}
               title={title} sub={sub} about={about} outcome={current ? outcomes[key(current)] : undefined} />
           )}
 
-          <div className={cn("flex shrink-0 flex-wrap items-center gap-2 border-b border-white/15 pb-3", (live || current) && "mt-4")}>
-            <select value={category} onChange={(e) => browse(kind, e.target.value)} aria-label="Category" className="h-9 min-w-0 max-w-full rounded-full border border-white/20 bg-black/40 px-3 text-sm text-white lg:hidden" data-testid={`select-category-${kind}`}>
-              <option value="">{section.all}</option>
-              {known?.map((c) => <option key={c.name} value={c.name}>{c.name} ({c.count.toLocaleString()})</option>)}
-            </select>
+          {live && (
+            <div className="mt-3 flex shrink-0 gap-1.5 overflow-x-auto pb-1 [scrollbar-width:thin]" role="tablist" aria-label="Channel categories" data-testid="category-chips">
+              <button type="button" role="tab" aria-selected={!category} className={chip(!category)} onClick={() => browse(kind, "")} data-testid="button-category-all">{section.all}</button>
+              {known?.map((c) => <button key={c.name} type="button" role="tab" aria-selected={category === c.name} className={chip(category === c.name)} onClick={() => browse(kind, c.name)}>{c.name}</button>)}
+            </div>
+          )}
+
+          <div className={cn("flex shrink-0 flex-wrap items-center gap-2 pb-2", live ? "mt-2 border-b border-white/15" : "mt-1")}>
             <div className="mr-auto min-w-0 text-sm">
               {!home && !live ? (
-                <button type="button" className="inline-flex items-center gap-1 font-semibold text-white hover:underline" onClick={() => browse(kind, "")} data-testid="button-back-home"><ChevronLeft className="h-4 w-4" /> {category || (asked ? `Search: ${asked}` : "Picked at random")}</button>
-              ) : <span className="font-semibold text-white">{live ? category || section.all : section.title}</span>}
+                <button type="button" className="inline-flex items-center gap-1 text-lg font-bold text-white hover:underline" onClick={() => browse(kind, "")} data-testid="button-back-home"><ChevronLeft className="h-5 w-5" /> {category || (asked ? `Search: ${asked}` : "Picked at random")}</button>
+              ) : <span className="font-semibold text-white" data-testid={`text-count-${kind}`}>{live ? category || section.all : `${total >= 0 ? total.toLocaleString() : "…"} ${noun}`}</span>}
               <span className="text-white/55"> · {home ? `${(board?.total ?? 0).toLocaleString()} categories` : random ? `${items.length} picked at random` : `${matched.toLocaleString()} ${asked ? (matched === 1 ? "match" : "matches") : matched === 1 ? noun.slice(0, -1) : noun}`}{done.length > 0 && ` · ${passed} of ${done.length} played`}</span>
             </div>
-            <form onSubmit={search} className="relative">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-white/50" />
-              <input ref={searchBox} value={typed} onChange={(e) => setTyped(e.target.value)} maxLength={80} placeholder={section.hint} aria-label={section.hint}
-                className="h-9 w-44 rounded-full border border-white/20 bg-white/10 pl-9 pr-3 text-sm text-white outline-none placeholder:text-white/45 focus:border-white" data-testid={`input-search-${kind}`} />
-            </form>
             <button type="button" className={ghost} disabled={busy} onClick={() => void testRandom()} data-testid={`button-random-${kind}`}><Shuffle className="h-3.5 w-3.5" /> Test 5 at random</button>
             {!home && <button type="button" className={ghost} disabled={busy || !listed.length} onClick={() => void testThese(listed)} data-testid={`button-test-all-${kind}`}><FlaskConical className="h-3.5 w-3.5" /> Test all shown</button>}
           </div>
-
           <div className="min-h-[320px] grow overflow-y-auto overflow-x-hidden pt-2 lg:min-h-0">
             {problem && <p className="py-4 text-sm text-[#ff9a8f]" role="alert">{problem}</p>}
             {busy && !items.length && !problem && <p className="flex items-center gap-2 py-4 text-sm text-white/60"><Loader2 className="h-4 w-4 animate-spin" /> Reading the list from the server…</p>}
@@ -597,7 +593,24 @@ export function StreamGuide({ source, opened, full, onFull, onExit }: { source: 
               </div>
             </div>
           )}
-        </div>
+
+          {current && current.kind !== "live" && (
+            <div className="absolute inset-0 z-40 flex flex-col bg-black" data-testid="theatre">
+              <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
+                <button type="button" onClick={stop} className="inline-flex items-center gap-2 rounded-full px-2 py-1.5 text-sm font-semibold text-white hover:bg-white/15" data-testid="button-stop-stream"><ArrowLeft className="h-5 w-5" /> Back</button>
+                <div className="min-w-0 grow">
+                  <div className="truncate text-lg font-bold" data-testid="text-player-title">{title}</div>
+                  {sub && <div className="truncate text-xs text-white/60">{sub}</div>}
+                </div>
+                <Verdict outcome={outcomes[key(current)]} full />
+                {playing && <Elsewhere playing={playing} />}
+              </div>
+              <div className="grid min-h-0 grow place-items-center px-4 pb-3">
+                <StreamScreen playing={playing} waiting={waiting} title={title} sub={sub} onPrev={step(-1)} onNext={step(1)} className="mx-auto max-h-full max-w-full lg:h-full lg:w-auto" />
+              </div>
+              {playing && browserTrouble(playing).length > 0 && <p className="shrink-0 px-4 pb-3 text-center text-xs text-white/50">{browserTrouble(playing).join(" ")}</p>}
+            </div>
+          )}
       </div>
     </div>
   );

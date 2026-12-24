@@ -37,8 +37,33 @@ const hardSound = (playing: StreamTestPlay) => ["E-AC-3", "AC-3", "DTS"].find((n
  * file); a live channel whose only problem is its sound keeps its picture and has the sound re-encoded ("sound").
  */
 export function conversion(playing: StreamTestPlay & { live?: boolean }): "" | "live" | "film" | "sound" {
-  if (playing.tracks.includes("HEVC video")) return playing.live ? "live" : "film";
-  return playing.live && hardSound(playing) ? "sound" : "";
+  if (playing.tracks.includes("HEVC video") && !browserPlays("HEVC")) return playing.live ? "live" : "film";
+  const sound = hardSound(playing);
+  return playing.live && sound && !browserPlays(sound) ? "sound" : "";
+}
+
+// What this browser says it can decode. A stream it can play is always played as it is: conversion costs
+// the server a lot and loses picture quality, so it is kept for the browsers that need it.
+const CODECS: Record<string, string[]> = {
+  HEVC: ['video/mp4; codecs="hvc1.1.6.L123.B0"', 'video/mp4; codecs="hev1.1.6.L123.B0"'],
+  "E-AC-3": ['audio/mp4; codecs="ec-3"'], "AC-3": ['audio/mp4; codecs="ac-3"'], DTS: ['audio/mp4; codecs="dtsc"'],
+};
+const asked: Record<string, boolean> = {};
+function browserPlays(codec: string) {
+  if (!(codec in asked)) {
+    try { asked[codec] = typeof MediaSource !== "undefined" && (CODECS[codec] ?? []).some((type) => MediaSource.isTypeSupported(type)); }
+    catch { asked[codec] = false; }
+  }
+  return asked[codec];
+}
+
+// Why the server's converter failed, in its own words, for the message under a stream that would not convert.
+async function converterTrouble() {
+  try {
+    const found = await (await fetch("/api/admin/stream-test/converter", { credentials: "include" })).json() as { available?: boolean; version?: string; problem?: string };
+    if (!found.available) return "ffmpeg is not installed on the server, or it would not start.";
+    return found.problem ? `ffmpeg ${found.version ?? ""} said: ${found.problem}` : "";
+  } catch { return ""; }
 }
 
 export function browserTrouble(playing: StreamTestPlay & { live?: boolean }) {
@@ -47,7 +72,7 @@ export function browserTrouble(playing: StreamTestPlay & { live?: boolean }) {
   const mode = conversion(playing);
   if (mode === "sound") return [`The sound is ${sound}, so it is being converted on the server for this browser. The picture is untouched.`];
   if (mode) return [`The picture is HEVC, so it is being converted on the server for this browser: up to 720p${playing.live ? "" : ", and without seeking"}.`];
-  if (sound) notes.push(`The sound is ${sound}, which most browsers cannot play, so it may be silent here.`);
+  if (sound && !browserPlays(sound)) notes.push(`The sound is ${sound}, which most browsers cannot play, so it may be silent here.`);
   if (["MKV", "AVI", "FLV"].includes(playing.format)) notes.push(`${playing.format} files are not made for browsers and may not start.`);
   return notes;
 }
@@ -87,20 +112,29 @@ export function StreamScreen({ playing, waiting, title, sub, onPrev, onNext, idl
   const [problem, setProblem] = useState("");
   const [started, setStarted] = useState(false);
   const ticket = playing?.ticket ?? "";
-  const [forced, setForced] = useState("");
+  const [second, setSecond] = useState<{ ticket: string; mode: "" | "live" | "film" | "sound" } | null>(null);
 
   useEffect(() => {
     setProblem(""); setStarted(false);
     if (!playing || !ticket || !el) return;
-    // A stream the browser turned out not to manage gets one more go, fully converted.
-    const convert = conversion(playing) || (forced === ticket ? (playing.live ? "live" : "film") : "");
+    // Every stream gets two goes. One the browser says it can play goes straight to it, and is converted on the
+    // server only if that fails; one it says it cannot play is converted first, and tried as it is if the server fails.
+    const again = second?.ticket === ticket;
+    const first = conversion(playing);
+    const convert = again ? second.mode : first;
+    const whole = playing.live ? "live" as const : "film" as const;
     const address = new URL(`/api/admin/stream-test/watch/${ticket}${convert ? `?convert=${convert}` : ""}`, window.location.href).href;
     let closed = false;
     let ts: TsPlayer | null = null;
-    const fail = (message: string, decoding = false) => {
+    const fail = (message: string, decoding = false, server = false) => {
       if (closed) return;
-      if (decoding && convert !== "live" && convert !== "film" && forced !== ticket) { setForced(ticket); return; }
-      setProblem(message);
+      if (!again && (decoding || server)) {
+        if (convert === whole) { setSecond({ ticket, mode: "" }); return; }
+        if (decoding) { setSecond({ ticket, mode: whole }); return; }
+      }
+      const told = again && (first || convert) ? "This browser could not play the stream itself, and the server could not convert it for it." : message;
+      setProblem(told);
+      if (first || convert) void converterTrouble().then((why) => { if (why && !closed) setProblem(`${told} ${why}`); });
       // Stop pulling a stream that cannot be shown, once the library has finished reporting the error.
       const broken = ts; ts = null;
       window.setTimeout(() => { try { broken?.destroy(); } catch { /* already torn down */ } }, 0);
@@ -109,15 +143,15 @@ export function StreamScreen({ playing, waiting, title, sub, onPrev, onNext, idl
     const onError = () => fail("This browser could not play the stream.", true);
     el.addEventListener("playing", onPlaying);
     // Nothing on screen after a while almost always means a format the browser cannot decode.
-    const patience = window.setTimeout(() => { if (!closed && el.readyState < 2) fail("Nothing has started playing. This browser probably cannot decode this stream.", true); }, convert ? 40_000 : 20_000);
+    const patience = window.setTimeout(() => { if (!closed && (el.readyState < 2 || (!el.paused && el.currentTime < 1))) fail("Nothing has started playing. This browser probably cannot decode this stream.", true); }, convert ? 40_000 : 15_000);
     if (convert || playing.format === "MPEG-TS") {
       loadTsLibrary().then((mpegts) => {
         if (closed) return;
         if (!mpegts.isSupported() || !mpegts.getFeatureList().mseLivePlayback) { fail("This browser cannot play live streams in the page."); return; }
         ts = mpegts.createPlayer({ type: "mpegts", isLive: playing.live || Boolean(convert), url: address }, { enableWorker: false, lazyLoad: false });
         ts.on(mpegts.Events.ERROR, (kind, detail) => fail(
-          kind === "NetworkError" ? (convert ? "The converted stream stopped arriving. The server may not have ffmpeg installed, or the stream could not be converted." : "The stream stopped arriving.")
-            : `This browser could not play the stream${typeof detail === "string" ? ` (${detail})` : ""}.`, kind === "MediaError"));
+          kind === "NetworkError" ? (convert ? "The server could not convert this stream for this browser." : "The stream stopped arriving.")
+            : `This browser could not play the stream${typeof detail === "string" ? ` (${detail})` : ""}.`, kind === "MediaError", kind === "NetworkError" && Boolean(convert)));
         ts.attachMediaElement(el);
         ts.load();
         void Promise.resolve(ts.play()).catch(() => { /* autoplay refused: the controls still work */ });
@@ -135,7 +169,7 @@ export function StreamScreen({ playing, waiting, title, sub, onPrev, onNext, idl
       try { ts?.destroy(); } catch { /* already torn down */ }
       el.pause(); el.removeAttribute("src"); el.load(); // stops the relay pulling from the server
     };
-  }, [ticket, el, forced]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ticket, el, second]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const frame = useRef<HTMLDivElement>(null);
   const hide = useRef(0);
@@ -273,7 +307,7 @@ export function StreamScreen({ playing, waiting, title, sub, onPrev, onNext, idl
               {live
                 ? (playing.live
                   ? <span className="ml-2 flex items-center gap-1.5 rounded bg-[#e4002b] px-1.5 py-0.5 text-[11px] font-bold tracking-wide text-white"><span className="h-1.5 w-1.5 rounded-full bg-white" /> LIVE</span>
-                  : <span className="num ml-2 whitespace-nowrap text-xs text-white/85">{clock(time)}{conversion(playing) || forced === ticket ? " · converted" : ""}</span>)
+                  : <span className="num ml-2 whitespace-nowrap text-xs text-white/85">{clock(time)}{(second?.ticket === ticket ? second.mode : conversion(playing)) ? " · converted" : ""}</span>)
                 : <span className="num ml-2 whitespace-nowrap text-xs text-white/85" data-testid="player-time">{clock(time)} / {clock(length)}</span>}
               <span className="grow" />
               {"pictureInPictureEnabled" in document && <button type="button" className={control} onClick={small} title="Picture in picture" aria-label="Picture in picture"><PictureInPicture2 className="h-4 w-4" /></button>}

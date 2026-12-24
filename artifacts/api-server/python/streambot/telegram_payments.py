@@ -270,8 +270,13 @@ class TelegramCheckout:
                 self.show_order(uid, result['order'])
             elif len(parts) == 4 and parts[1] == 'quote':
                 self.clear_session(uid)
-                result = self.service.create_order(parts[2], parts[3], owner_telegram_id=uid,
-                                                   request_key='tg_quote:' + digest(f'{uid}:{callback_id}'))
+                key = 'tg_quote:' + digest(f'{uid}:{callback_id}')
+                # Reminders and the plans screen lead here too. A one-device plan bought by someone whose trial
+                # login can still be extended keeps that login, instead of quietly making a second line.
+                if self.service.trial_upgrade_target(uid) and any(p['id'] == parts[2] for p in self.service.trial_upgrade_plans()):
+                    result = self.service.upgrade_trial_order(uid, parts[2], parts[3], request_key=key)
+                else:
+                    result = self.service.create_order(parts[2], parts[3], owner_telegram_id=uid, request_key=key)
                 self.show_order(uid, result['order'])
             elif len(parts) == 3 and parts[1] in ('status', 'tx', 'demo', 'details'):
                 order = self.service.telegram_order(uid, parts[2])
