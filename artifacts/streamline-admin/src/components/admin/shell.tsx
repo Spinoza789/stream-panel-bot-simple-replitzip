@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import { useAuth, displayName } from "@/lib/auth";
 import { useGetAdminOverview, getGetAdminOverviewQueryKey, useGetPanelAccount, getGetPanelAccountQueryKey } from "@workspace/api-client-react";
-import { Activity, Contact, BarChart3, Home, Hourglass, LifeBuoy, LogOut, Megaphone, Menu, MonitorPlay, Moon, Package, ListChecks, ScrollText, Search, Settings2, Sun, Tv, Users, X } from "lucide-react";
+import { Activity, Contact, BarChart3, Home, Hourglass, LifeBuoy, LogOut, Megaphone, Menu, MonitorPlay, Moon, Package, ListChecks, ScrollText, Search, Settings2, Smartphone, Sun, Tv, Users, X } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "@/lib/utils";
 import { prefetchLikelyScreens, prefetchScreen } from "@/lib/prefetch";
@@ -125,6 +125,7 @@ function Nav({ onNavigate }: { onNavigate: () => void }) {
     { href: "/subscriptions", label: "Subscriptions", icon: Tv, count: undefined, hot: false },
     { href: "/lines", label: "Our lines", icon: ListChecks, count: undefined, hot: false },
     { href: "/stream-tester", label: "Stream player", icon: MonitorPlay, count: undefined, hot: false },
+    { href: "/tv-app", label: "TV app", icon: Smartphone, count: undefined, hot: false },
     { href: "/resellers", label: "Resellers", icon: Users, count: ov.data?.activeResellers, hot: false },
     { href: "/tickets", label: "Tickets", icon: LifeBuoy, count: ov.data?.openTickets, hot: true },
     { href: "/notifications", label: "Notifications", icon: Megaphone, count: undefined, hot: false },

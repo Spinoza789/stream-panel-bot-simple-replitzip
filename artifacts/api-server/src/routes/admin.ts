@@ -21,6 +21,7 @@ import {
   RequestAdminNotificationImageBody,
   SearchAdminNotificationRecipientsQueryParams, SearchAdminNotificationRecipientsResponse,
 } from "@workspace/api-zod";
+import { changeTvAppNotes, checkTvApp, listTvApp, requestTvAppUpload, tvAppAnswer, withdrawTvApp } from "../lib/tv-app";
 import { requestNotificationUpload, completeNotificationUpload, requireNotificationImage } from "../lib/notification-images";
 
 const router: IRouter = Router();
@@ -93,6 +94,13 @@ router.get("/stream-test/watch/:ticket", async (req, res) => {
     if (res.headersSent) res.destroy(); else res.status(502).json({ error: "The stream could not be relayed." });
   }
 });
+// The TV app: the owner uploads each new version here and the site keeps the log of them.
+router.get("/tv-app", tvAppAnswer(req => listTvApp(req)));
+router.post("/tv-app/upload", tvAppAnswer(req => requestTvAppUpload(req.body?.size)));
+router.post("/tv-app/check", tvAppAnswer(req => checkTvApp(req.body?.uploadId, "", false)));
+router.post("/tv-app/publish", tvAppAnswer(req => checkTvApp(req.body?.uploadId, req.body?.notes, true)));
+router.post("/tv-app/notes", tvAppAnswer(req => changeTvAppNotes(req.body?.versionCode, req.body?.notes)));
+router.post("/tv-app/withdraw", tvAppAnswer(req => withdrawTvApp(req.body?.versionCode)));
 // Whether this server can convert streams, and what went wrong the last time it tried.
 router.get("/stream-test/converter", async (_req, res) => { res.json(await converterState()); });
 // Posters and channel logos for the stream tester. They sit on other people's servers, often over plain http,

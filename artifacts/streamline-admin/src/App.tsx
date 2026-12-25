@@ -22,6 +22,7 @@ import Operations from '@/pages/operations';
 import ReportsPage from '@/pages/reports';
 import TicketsPage from '@/pages/tickets';
 import NotificationsPage from '@/pages/notifications';
+import TvAppPage from '@/pages/tv-app';
 import { SetupPage, SignInPage, SignUpRedirect } from '@/pages/auth';
 import { Bar, Logo } from '@/components/admin/bits';
 import { AuthProvider, useAuth } from '@/lib/auth';
@@ -89,6 +90,7 @@ function Routes() {
         <Route path="/logs"><Protected><LogsPage /></Protected></Route>
         <Route path="/tickets"><Protected><TicketsPage /></Protected></Route>
         <Route path="/notifications"><Protected><NotificationsPage /></Protected></Route>
+        <Route path="/tv-app"><Protected><TvAppPage /></Protected></Route>
         <Route path="/settings"><Protected><SettingsPage /></Protected></Route>
         <Route component={NotFound} />
       </Switch>
