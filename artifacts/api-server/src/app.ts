@@ -7,6 +7,7 @@ import adminRouter from "./routes/admin";
 import { legacyProxy } from "./lib/python-bridge";
 import { logger } from "./lib/logger";
 import { serveNotificationImage } from "./lib/notification-images";
+import { serveTvApp, serveTvVersion } from "./lib/tv-app";
 
 const app: Express = express();
 app.disable("x-powered-by");
@@ -24,6 +25,9 @@ app.use((req, res, next) => {
 });
 // Existing checkout stays byte-for-byte proxied BEFORE body parsing.
 app.get("/api/notification-images/:imageId", serveNotificationImage);
+// The TV app looks here for a new version of itself; both files live in App Storage.
+app.get("/api/tv/version", serveTvVersion);
+app.get("/api/tv/app", serveTvApp);
 app.use((req, res, next) => {
   if (req.path === "/api/admin" || req.path.startsWith("/api/admin/") ||
       req.path.startsWith("/api/auth/") ||
