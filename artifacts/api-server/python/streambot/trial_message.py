@@ -1,7 +1,12 @@
 """Customer-facing setup instructions shared by trials and memberships.
 
 Every builder here returns Telegram HTML (parse_mode='HTML'); dynamic values are escaped."""
+import copy
+import json
+import time
 from html import escape
+
+KEY = 'app_guide'   # where the owner's own list of apps, codes and links is kept
 
 APP_GUIDE = {
     # Pictures are real screenshots: Fire TV ones from AFTVnews (the Downloader developer), app ones from the App Store listings.
@@ -56,7 +61,42 @@ APP_GUIDE = {
 }
 
 
-def _telegram_guide():
+_store = None
+_kept = [0.0, None]   # when the owner's list was last read, and the guide made from it
+
+
+def use(store):
+    """The database the owner's list is read from. Without one, the list in this file is used."""
+    global _store
+    _store = store; forget()
+
+
+def forget(): _kept[0] = 0.0; _kept[1] = None
+
+
+def guide():
+    """The set-up guide as it stands: APP_GUIDE with the owner's apps, codes and links in place of its own.
+    Read again every 20 seconds, as the bot and the website may be separate processes."""
+    now = time.monotonic()
+    if _kept[1] is not None and now - _kept[0] < 20: return _kept[1]
+    made = copy.deepcopy(APP_GUIDE)
+    try:
+        own = json.loads(_store.metadata(KEY) or 'null') if _store is not None else None
+        if isinstance(own, dict):
+            icons = {app['name']: app['icon'] for app in APP_GUIDE['android']['apps'] if app.get('icon')}
+            fire = [dict(name=str(app['name']), codes=[str(c) for c in app['codes']]) for app in own['firestick']['apps']]
+            android = [dict(name=str(app['name']), url=str(app['url']), **({'icon': icons[app['name']]} if app['name'] in icons else {})) for app in own['android']['apps']]
+            site, code, note = str(own['apple']['site']), str(own['apple']['url_code']), str(own['firestick'].get('note') or '')
+            made['firestick']['apps'] = fire; made['firestick']['note'] = note
+            made['apple']['site'] = site; made['apple']['url_code'] = code
+            made['android']['apps'] = android
+    except Exception:
+        made = copy.deepcopy(APP_GUIDE)   # a list that cannot be read is not used: the one in this file is
+    _kept[0] = now; _kept[1] = made
+    return made
+
+
+def _telegram_guide(APP_GUIDE=APP_GUIDE):
     fire = APP_GUIDE['firestick']
     lines = ['<b>APP DOWNLOAD CODES</b>', '', 'Enter a code in the Downloader app (Firestick):']
     for app in fire['apps']:
@@ -71,7 +111,10 @@ def _telegram_guide():
     return '\n'.join(lines)
 
 
-APP_DOWNLOAD_GUIDE = _telegram_guide()
+APP_DOWNLOAD_GUIDE = _telegram_guide()   # as this file has it; what is sent is download_guide()
+
+
+def download_guide(): return _telegram_guide(guide())
 
 
 def trial_ready_text(credentials):
@@ -88,7 +131,7 @@ def account_ready_text(heading,credentials):
     # The heading and login details sit in one quoted box above the shared guide.
     return ('<blockquote>'+heading+'\n\n'
             '<b>Username: '+escape(credentials['username'])+'</b>\n'
-            '<b>Password: '+escape(credentials['password'])+'</b></blockquote>\n\n'+APP_DOWNLOAD_GUIDE)
+            '<b>Password: '+escape(credentials['password'])+'</b></blockquote>\n\n'+download_guide())
 
 
 WATCH_DEVICES = (('firestick', '🔥 Fire Stick / Fire TV'), ('apple', '🍏 iPhone, iPad, Apple TV'), ('android', '🤖 Android phone, tablet, TV box'))
@@ -101,18 +144,18 @@ def watch_menu_text():
 
 def watch_text(device):
     """Step-by-step setup for one device family, with its app codes or links."""
-    guide = APP_GUIDE.get(device) if device in dict(WATCH_DEVICES) else None
-    if not guide: return None
-    lines = ['<b>📲 ' + escape(guide['title']) + '</b>', '']
-    lines += [str(n) + '. ' + escape(step['text']) for n, step in enumerate(guide['steps'], 1)]
+    guide_ = guide().get(device) if device in dict(WATCH_DEVICES) else None
+    if not guide_: return None
+    lines = ['<b>📲 ' + escape(guide_['title']) + '</b>', '']
+    lines += [str(n) + '. ' + escape(step['text']) for n, step in enumerate(guide_['steps'], 1)]
     if device == 'firestick':
         lines += ['', '<b>Downloader codes</b> (tap a code to copy it)']
-        for app in guide['apps']:
+        for app in guide_['apps']:
             lines.append('<b>' + escape(app['name']) + '</b>: ' + ' • '.join('<code>' + escape(c) + '</code>' for c in app['codes']))
-        lines += ['', escape(guide['note'])]
+        if guide_['note']: lines += ['', escape(guide_['note'])]
     elif device == 'apple':
-        lines += ['', 'App: ' + escape(guide['site']), 'URL code: <code>' + escape(guide['url_code']) + '</code>']
+        lines += ['', 'App: ' + escape(guide_['site']), 'URL code: <code>' + escape(guide_['url_code']) + '</code>']
     else:
-        lines += ['', '<b>App links</b>'] + [escape(app['name']) + ': ' + escape(app['url']) for app in guide['apps']]
+        lines += ['', '<b>App links</b>'] + [escape(app['name']) + ': ' + escape(app['url']) for app in guide_['apps']]
     lines += ['', '🔑 Need your username and password? Tap Show my login.']
     return '\n'.join(lines)

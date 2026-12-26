@@ -111,6 +111,17 @@ class TelegramBot:
         log.warning('Telegram handler failed (stage=handle_update, error=%s); update skipped.',type(exc).__name__)
 
     def call(self,method,payload):
+        # What goes out is in the owner's own wording where they have set any. Should Telegram refuse a reworded
+        # message as badly formed, it is sent as the code wrote it: wording must never stop a login being delivered.
+        wording=getattr(self.service,'wording',None)
+        own=wording.rewrite(payload) if wording else payload
+        try:
+            return self.post(method,own)
+        except TelegramError as exc:
+            if own==payload or exc.code!=400 or 'parse' not in exc.description.lower(): raise
+            return self.post(method,payload)
+
+    def post(self,method,payload):
         # Do not log URLs: Telegram's bot token is part of the URL.
         try:
             response=self.http.post('https://api.telegram.org/bot'+self.service.config['bot_token']+'/'+method,json=payload,timeout=35)

@@ -459,6 +459,23 @@ def register_admin(app, service):
         data = request.get_json(silent=True) or {}
         return jsonify(items=service.faq.save(request.admin_actor, data.get('items')))
 
+    @routes.get('/wording')
+    def get_wording():
+        return jsonify(service.wording.listing(request.admin_actor))
+
+    @routes.post('/wording')
+    def update_wording():
+        data = request.get_json(silent=True) or {}
+        return jsonify(service.wording.save(request.admin_actor, data.get('id'), data.get('text')))
+
+    @routes.get('/app-guide')
+    def get_app_guide():
+        return jsonify(service.guide.get(request.admin_actor))
+
+    @routes.post('/app-guide')
+    def update_app_guide():
+        return jsonify(service.guide.save(request.admin_actor, request.get_json(silent=True) or {}))
+
     @routes.get('/ratecard')
     def get_rate_card():
         finance().admin(request.admin_actor)

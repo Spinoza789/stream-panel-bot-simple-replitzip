@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 from .reseller_ledger import now
 from .service import CheckoutError
 from html import escape
-from .trial_message import APP_DOWNLOAD_GUIDE
+from .trial_message import download_guide
 
 log=logging.getLogger(__name__)
 
@@ -146,7 +146,7 @@ class ResellerBot:
 
     def apps_text(self):
         return ('<b>📲 CUSTOMER SETUP GUIDE</b>\nSend customers this page together with their login:\n'+escape(self.install_url())+
-                '\n\nOr forward the codes below.\n\n'+APP_DOWNLOAD_GUIDE)
+                '\n\nOr forward the codes below.\n\n'+download_guide())
 
     def onboard_if_due(self,uid):
         """Three-step walkthrough, once, after the first credit pack activates the account."""
@@ -200,7 +200,7 @@ class ResellerBot:
               '\n\n<b>Username: '+e(record['credentials']['username'])+'</b>\n<b>Password: '+e(record['credentials']['password'])+'</b>')
         if record['credentials'].get('server_url'):text+='\nServer: '+e(record['credentials']['server_url'])
         if warning:text+='\n\n'+e(warning)
-        text+='\n\n'+APP_DOWNLOAD_GUIDE
+        text+='\n\n'+download_guide()
         if extensions:
             text+=e('\n\nRecent extensions:\n'+'\n'.join(date(x['created_at'])+' · '+str(x['months'])+' months · '+str(x['credits'])+' credits' for x in extensions[:5]))
             text+='\nAll extension dates, durations and charges are in Transaction History.'

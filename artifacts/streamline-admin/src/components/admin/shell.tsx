@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import { useAuth, displayName } from "@/lib/auth";
 import { useGetAdminOverview, getGetAdminOverviewQueryKey, useGetPanelAccount, getGetPanelAccountQueryKey } from "@workspace/api-client-react";
-import { Activity, Contact, BarChart3, Home, Hourglass, LifeBuoy, LogOut, Megaphone, Menu, MonitorPlay, Moon, Package, ListChecks, ScrollText, Search, Settings2, Smartphone, Sun, Tv, Users, X } from "lucide-react";
+import { Activity, Contact, BarChart3, Home, Hourglass, LifeBuoy, LogOut, Megaphone, Menu, MessageSquareText, MonitorPlay, Moon, Package, ListChecks, ScrollText, Search, Settings2, Smartphone, Sun, Tv, Users, X } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "@/lib/utils";
 import { prefetchLikelyScreens, prefetchScreen } from "@/lib/prefetch";
@@ -129,6 +129,7 @@ function Nav({ onNavigate }: { onNavigate: () => void }) {
     { href: "/resellers", label: "Resellers", icon: Users, count: ov.data?.activeResellers, hot: false },
     { href: "/tickets", label: "Tickets", icon: LifeBuoy, count: ov.data?.openTickets, hot: true },
     { href: "/notifications", label: "Notifications", icon: Megaphone, count: undefined, hot: false },
+    { href: "/bot-wording", label: "Bot wording", icon: MessageSquareText, count: undefined, hot: false },
     { href: "/customers", label: "Customers", icon: Contact, count: undefined, hot: false },
     { href: "/operations", label: "Operations", icon: Activity, count: undefined, hot: false },
     { href: "/reports", label: "Sales & reports", icon: BarChart3, count: undefined, hot: false },

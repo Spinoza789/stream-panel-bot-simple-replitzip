@@ -1,4 +1,4 @@
-import { Router, type IRouter } from "express";
+import { Router, type IRouter, type Request, type Response } from "express";
 import {
   ConfirmTrialRecoveryBody, GetStreamTestCatchupBody, GetStreamTestCatchupResponse, GetStreamTestSimilarBody, GetStreamTestSimilarResponse, GetStreamLibraryResponse, ChangeStreamLibraryBody, ChangeStreamLibraryResponse, ResolveAdminOrderBody, ResolveAdminOrderResponse, AllowAnotherTrialResponse, CloseOrderOffPlatformResponse, ChangeOrderPlanBody, ChangeOrderPlanResponse, ConfirmOrderPaymentBody, ConfirmOrderPaymentResponse, GetTelegramAdminResponse, GetPanelAccountResponse, ListSiteLinesQueryParams, ListSiteLinesResponse, OpenStreamTestBody, OpenStreamTestResponse, GetStreamTestSeriesBody, GetStreamTestSeriesResponse, GetStreamTestEpgBody, GetStreamTestEpgResponse, GetStreamTestMovieBody, GetStreamTestMovieResponse, GetStreamTestShelvesBody, GetStreamTestShelvesResponse, GetSavedStreamLineResponse, SaveStreamLineBody, SaveStreamLineResponse, ForgetSavedStreamLineResponse, ListStreamTestBody, ListStreamTestResponse, ProbeStreamTestBody, ProbeStreamTestResponse, PlayStreamTestBody, PlayStreamTestResponse, SetTelegramAdminBody, SetTelegramAdminResponse, GetAdminAccessResponse, GetAdminOverviewResponse,
   ListAdminOrdersQueryParams, ListAdminOrdersResponse, GetAdminOrderResponse,
@@ -117,6 +117,31 @@ router.post("/notifications/test", async (req, res) => {
   const upstream = await adminRequest(res.locals.adminActor, "POST", "/api/_admin/notifications/test", parsed.data);
   res.status(upstream.status).json(await upstream.json());
 });
+
+// What the Telegram bot says, and the apps, codes and links it gives out: the owner's own in place of the code's.
+// The bot's side checks every value; here only the shape is checked, and only its own errors are passed on.
+const wordingAnswer = (path: string, body: (req: Request) => unknown | null) => async (req: Request, res: Response) => {
+  try {
+    const sent = req.method === "POST" ? body(req) : undefined;
+    if (sent === null) { res.status(400).json({ error: "Nothing was sent to save." }); return; }
+    const upstream = await adminRequest(res.locals.adminActor, req.method, "/api/_admin" + path, sent);
+    const data: unknown = await upstream.json();
+    if (!upstream.ok) {
+      const error = data && typeof data === "object" && "error" in data ? (data as { error: unknown }).error : null;
+      res.status(upstream.status).json({ error: typeof error === "string" ? error : "Operation unavailable." }); return;
+    }
+    res.json(data);
+  } catch { res.status(503).json({ error: "Authentication or operations are temporarily unavailable." }); }
+};
+const wordingChange = (req: Request) => {
+  const { id, text } = (req.body ?? {}) as { id?: unknown; text?: unknown };
+  return typeof id === "string" && /^[a-f0-9]{12}$/.test(id) && typeof text === "string" && text.length <= 4000 ? { id, text } : null;
+};
+const guideChange = (req: Request) => (req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body as unknown : null);
+router.get("/wording", wordingAnswer("/wording", () => undefined));
+router.post("/wording", wordingAnswer("/wording", wordingChange));
+router.get("/app-guide", wordingAnswer("/app-guide", () => undefined));
+router.post("/app-guide", wordingAnswer("/app-guide", guideChange));
 
 // All downstream paths are fixed allowlisted routes; no caller controls a target URL.
 router.use(async (req, res) => {

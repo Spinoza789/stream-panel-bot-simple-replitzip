@@ -15,7 +15,7 @@ from flask import Blueprint, Response, jsonify, request, send_from_directory
 
 from .service import CheckoutError
 from .tickets import TOPICS
-from .trial_message import APP_GUIDE
+from .trial_message import guide as app_guide
 
 COOKIE = 'rs_session'
 PORTAL = Path(__file__).resolve().parents[3] / 'streamline' / 'reseller'
@@ -286,7 +286,7 @@ def register_reseller_web(app, service):
     @routes.get('/apps')
     def apps():
         current_uid()
-        return jsonify(brand=config['brand'], guide=APP_GUIDE)
+        return jsonify(brand=config['brand'], guide=app_guide())
 
     # ---- credits ---------------------------------------------------------------------------
     @routes.get('/statement')
@@ -348,7 +348,7 @@ def register_reseller_web(app, service):
 def install_html(brand, base):
     """Server-rendered install guide. Only static text from APP_GUIDE is interpolated, all HTML-escaped."""
     from html import escape as e
-    g = APP_GUIDE
+    g = app_guide()
     def steps(section):
         items = []
         for i, step in enumerate(section['steps']):

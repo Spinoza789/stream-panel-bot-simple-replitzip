@@ -27,6 +27,9 @@ class CheckoutService:
         self.pricing=Pricing(self)
         from .faq import Faq
         self.faq=Faq(self)
+        from .wording import Wording, Guide
+        from . import trial_message
+        self.wording=Wording(self); self.guide=Guide(self); trial_message.use(store)
         from .admin_subscriptions import AdminSubscriptions
         self.accounts=AdminSubscriptions(self)
         from .admin_logs import AdminLogs
