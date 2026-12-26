@@ -476,6 +476,10 @@ def register_admin(app, service):
     def update_app_guide():
         return jsonify(service.guide.save(request.admin_actor, request.get_json(silent=True) or {}))
 
+    @routes.post('/app-guide/test')
+    def test_app_guide():
+        return jsonify(service.guide.test(request.admin_actor, request.get_json(silent=True) or {}))
+
     @routes.get('/ratecard')
     def get_rate_card():
         finance().admin(request.admin_actor)

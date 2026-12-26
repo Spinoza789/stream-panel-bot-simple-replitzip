@@ -142,6 +142,7 @@ router.get("/wording", wordingAnswer("/wording", () => undefined));
 router.post("/wording", wordingAnswer("/wording", wordingChange));
 router.get("/app-guide", wordingAnswer("/app-guide", () => undefined));
 router.post("/app-guide", wordingAnswer("/app-guide", guideChange));
+router.post("/app-guide/test", wordingAnswer("/app-guide/test", guideChange));
 
 // All downstream paths are fixed allowlisted routes; no caller controls a target URL.
 router.use(async (req, res) => {

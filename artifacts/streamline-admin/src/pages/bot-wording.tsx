@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { MessageSquareText, Plus, RotateCcw, Search, Trash2 } from "lucide-react";
+import { Bold, Copy, Italic, MessageSquareText, Plus, RotateCcw, Search, Send, Trash2, Underline } from "lucide-react";
 import { AdminShell } from "@/components/admin/shell";
 import { useAdminReady } from "@/components/admin/access";
 import { Bar, EmptyState, ErrorState, PageHeader, Panel } from "@/components/admin/bits";
@@ -16,7 +16,7 @@ type Piece = { id: string; area: string; original: string; text: string; placeho
 type Listing = { areas: string[]; pieces: Piece[]; unused: { id: string; original: string; text: string }[]; changed: number };
 type FireApp = { name: string; codes: string[] };
 type LinkApp = { name: string; url: string };
-type Guide = { firestick: { apps: FireApp[]; note: string }; apple: { site: string; urlCode: string }; android: { apps: LinkApp[] }; changed: boolean; message: string };
+type Guide = { firestick: { apps: FireApp[]; note: string }; apple: { site: string; urlCode: string }; android: { apps: LinkApp[] }; changed: boolean; message: string; own: string; automatic: string };
 
 const WORDING = ["bot-wording"], GUIDE = ["bot-app-guide"];
 const PAGE = 40;
@@ -32,8 +32,70 @@ async function ask<T>(path: string, body?: unknown): Promise<T> {
   return said;
 }
 
-/** A Telegram message as the customer reads it: its formatting tags taken out, its line breaks kept. */
-const plain = (html: string) => html.replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
+const escaped = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const MARKS: Record<string, string> = { B: "b", STRONG: "b", I: "i", EM: "i", U: "u", INS: "u", CODE: "code" };
+
+/** What is in the editor, as the message Telegram is sent: bold, italic, underline and tap-to-copy only, everything else as plain words. */
+function telegram(node: Node): string {
+  let out = "";
+  node.childNodes.forEach((child) => {
+    if (child.nodeType === Node.TEXT_NODE) { out += escaped(child.textContent ?? ""); return; }
+    if (!(child instanceof HTMLElement)) return;
+    if (child.tagName === "BR") { out += "\n"; return; }
+    const mark = MARKS[child.tagName];
+    const inner = mark === "code" ? escaped(child.textContent ?? "") : telegram(child);
+    if (child.tagName === "DIV" || child.tagName === "P") { out += (out && !out.endsWith("\n") ? "\n" : "") + inner; return; }
+    out += mark && inner.trim() ? `<${mark}>${inner}</${mark}>` : inner;
+  });
+  return out;
+}
+/** A message from the server made safe to show: read as a page, then written out again with only the marks above. */
+function shown(html: string): string {
+  const holder = document.createElement("template");
+  holder.innerHTML = html;
+  return telegram(holder.content).replace(/\n+$/, "");
+}
+const MARKED = "[&_b]:font-bold [&_strong]:font-bold [&_code]:rounded [&_code]:bg-primary/10 [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[0.92em] [&_code]:text-primary";
+
+/** The message, written the way it will look: no tags to type. `version` changes when the message is replaced from outside. */
+function MessageEditor({ html, version, onChange }: { html: string; version: number; onChange: (html: string) => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (box.current) box.current.innerHTML = shown(html); }, [version]); // eslint-disable-line react-hooks/exhaustive-deps
+  const changed = () => { if (box.current) onChange(telegram(box.current).replace(/\n+$/, "")); };
+  const mark = (command: "bold" | "italic" | "underline") => { box.current?.focus(); document.execCommand("styleWithCSS", false, "false"); document.execCommand(command); changed(); };
+  const code = () => {
+    const el = box.current, picked = window.getSelection();
+    if (!el || !picked || !picked.rangeCount) return;
+    const range = picked.getRangeAt(0);
+    if (!el.contains(range.commonAncestorContainer)) return;
+    const at = range.commonAncestorContainer;
+    const inside = (at instanceof HTMLElement ? at : at.parentElement)?.closest("code");
+    if (inside && el.contains(inside)) inside.replaceWith(document.createTextNode(inside.textContent ?? ""));
+    else if (!range.collapsed) {
+      const made = document.createElement("code");
+      made.textContent = range.toString();
+      range.deleteContents(); range.insertNode(made);
+      picked.removeAllRanges(); const after = document.createRange(); after.setStartAfter(made); after.collapse(true); picked.addRange(after);
+    } else return;
+    changed();
+  };
+  const tool = "inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs font-medium hover:bg-muted";
+  return (
+    <div className="rounded-lg border border-border">
+      <div className="flex flex-wrap items-center gap-1.5 border-b border-border p-1.5" onMouseDown={(e) => e.preventDefault()}>
+        <button type="button" className={tool} onClick={() => mark("bold")} title="Bold" data-testid="tool-bold"><Bold className="h-3.5 w-3.5" /> Bold</button>
+        <button type="button" className={tool} onClick={() => mark("italic")} title="Italic" aria-label="Italic"><Italic className="h-3.5 w-3.5" /></button>
+        <button type="button" className={tool} onClick={() => mark("underline")} title="Underline" aria-label="Underline"><Underline className="h-3.5 w-3.5" /></button>
+        <button type="button" className={tool} onClick={code} title="The customer taps it and it is copied" data-testid="tool-code"><Copy className="h-3.5 w-3.5" /> Tap-to-copy code</button>
+      </div>
+      <div ref={box} contentEditable suppressContentEditableWarning role="textbox" aria-multiline aria-label="The message sent with every login" data-testid="input-guide-message"
+        className={cn("max-h-[26rem] min-h-[14rem] overflow-auto whitespace-pre-wrap break-words p-3 text-sm leading-relaxed outline-none focus:ring-2 focus:ring-ring", MARKED)}
+        onInput={changed}
+        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); document.execCommand("insertLineBreak"); changed(); } }}
+        onPaste={(e) => { e.preventDefault(); document.execCommand("insertText", false, e.clipboardData.getData("text/plain")); changed(); }} />
+    </div>
+  );
+}
 
 function AppsPanel() {
   const ready = useAdminReady();
@@ -45,8 +107,15 @@ function AppsPanel() {
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
+  const [message, setMessage] = useState("");          // the whole message, as it is being written
+  const [version, setVersion] = useState(0);           // goes up when the editor is to be filled again
+  const [testing, setTesting] = useState(false);
+  const [writing, setWriting] = useState(false);
+  const [messageBusy, setMessageBusy] = useState(false);
+  const [messageProblem, setMessageProblem] = useState("");
   const take = (g: Guide) => { setDraft(g); setCodes(g.firestick.apps.map((app) => app.codes.join(", "))); setDirty(false); setProblem(""); };
   useEffect(() => { if (guide.data && !dirty) take(guide.data); }, [guide.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (guide.data && !writing) { setMessage(guide.data.own || guide.data.automatic); setVersion((old) => old + 1); } }, [guide.data, writing]);
   if (guide.isError) return <Panel title="Apps, codes and links"><ErrorState message={errorMessage(guide.error)} onRetry={() => guide.refetch()} /></Panel>;
   if (!draft) return <Panel title="Apps, codes and links"><Bar className="h-40" /></Panel>;
 
@@ -63,11 +132,23 @@ function AppsPanel() {
     firestick: { apps: draft.firestick.apps.map((app, i) => ({ name: app.name, codes: (codes[i] ?? "").split(/[\s,•]+/).filter(Boolean) })), note: draft.firestick.note },
     apple: draft.apple, android: draft.android,
   }, "Apps and codes saved");
+  const sendMessage = async (value: string, done: string) => {
+    setMessageBusy(true); setMessageProblem("");
+    try { const saved = await ask<Guide>("app-guide", { message: value }); qc.setQueryData(GUIDE, saved); if (!dirty) take(saved); else setDraft({ ...draft, own: saved.own, automatic: saved.automatic, message: saved.message }); setWriting(false); toast({ title: done, description: "The bot uses it within half a minute." }); }
+    catch (error) { setMessageProblem(errorMessage(error)); }
+    finally { setMessageBusy(false); }
+  };
+  const test = async () => {
+    setTesting(true); setMessageProblem("");
+    try { await ask<{ sent: boolean }>("app-guide/test", { message }); toast({ title: "Test sent", description: "Look in your Telegram chat with the bot. Nothing was saved." }); }
+    catch (error) { setMessageProblem(errorMessage(error)); }
+    finally { setTesting(false); }
+  };
   const heading = "text-xs font-semibold uppercase tracking-wide text-muted-foreground";
 
   return (
     <Panel title="Apps, codes and links" aside={<span className="text-xs text-muted-foreground">{draft.changed ? "Your own list" : "The built-in list"}</span>}>
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
         <div className="space-y-5 text-sm">
           <p className="text-xs text-muted-foreground">Sent with every trial and subscription login, shown under How to watch in the bot, and on the public install page. Any one code is enough for a customer, so list the best one first.</p>
           <section className="space-y-2">
@@ -107,10 +188,26 @@ function AppsPanel() {
           </div>
           {problem && <p className="text-xs text-destructive" role="alert">{problem}</p>}
         </div>
-        <div>
-          <h3 className={heading}>What the bot sends now</h3>
-          <pre className="mt-2 max-h-[28rem] overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-muted/40 p-3 text-xs leading-relaxed" data-testid="text-guide-message">{plain(draft.message)}</pre>
-          {dirty && <p className="mt-1 text-[11px] text-muted-foreground">Save to see your changes here.</p>}
+        <div className="space-y-2 text-sm">
+          <h3 className={heading}>The message sent with every login</h3>
+          <p className="text-xs text-muted-foreground">{draft.own ? "This is your own message. The lists on the left no longer change it; they still fill How to watch in the bot and the install page." : "Made from the lists on the left. Type here to write the whole message yourself."}</p>
+          <MessageEditor html={message} version={version} onChange={(html) => { setMessage(html); setWriting(true); }} />
+          <p className="text-[11px] text-muted-foreground">Type the message as you want it read. To make words bold, or a code the customer can tap to copy, select them and press the button. <span className={cn("tabular-nums", message.length > 3000 && "text-destructive")}>{message.length} / 3000</span></p>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="button" size="sm" disabled={!writing || messageBusy || !message.trim() || message.length > 3000} onClick={() => void sendMessage(message, "Message saved")} data-testid="button-message-save">{messageBusy ? "Saving…" : "Save message"}</Button>
+            <Button type="button" size="sm" variant="outline" disabled={testing || !message.trim() || message.length > 3000} onClick={() => void test()} data-testid="button-message-test"><Send className="mr-1 h-3.5 w-3.5" />{testing ? "Sending…" : "Send me a test"}</Button>
+            {writing && <Button type="button" size="sm" variant="ghost" disabled={messageBusy} onClick={() => { setWriting(false); setMessageProblem(""); }}>Discard changes</Button>}
+            {draft.own && !writing && <Button type="button" size="sm" variant="ghost" disabled={messageBusy} onClick={() => { if (window.confirm("Go back to the message made from the lists? Your own message is removed.")) void sendMessage("", "Back to the automatic message"); }} data-testid="button-message-reset"><RotateCcw className="mr-1 h-3.5 w-3.5" />Use the automatic message</Button>}
+          </div>
+          {messageProblem && <p className="text-xs text-destructive" role="alert" data-testid="text-message-problem">{messageProblem}</p>}
+          <h3 className={cn(heading, "pt-2")}>Preview: how the customer sees it</h3>
+          <div className="rounded-xl bg-[#0e1621] p-3" data-testid="preview-guide-message">
+            <div className="max-h-[24rem] overflow-auto rounded-2xl rounded-bl-sm bg-[#182533] p-3 text-[13px] leading-relaxed text-[#f5f5f5]">
+              <div className="mb-2 rounded-md border-l-[3px] border-[#6ab3f3] bg-[#6ab3f3]/10 px-2.5 py-1.5"><u>24 Hour Trial</u><br /><br /><b>Username: example-user</b><br /><b>Password: example-pass</b></div>
+              <div className="whitespace-pre-wrap break-words [&_b]:font-bold [&_code]:font-mono [&_code]:text-[#6ab3f3]" data-testid="text-guide-message" dangerouslySetInnerHTML={{ __html: shown(writing ? message : draft.message) }} />
+            </div>
+          </div>
+          <p className="text-[11px] text-muted-foreground">The login above is an example. "Send me a test" sends exactly this to your own Telegram, saved or not.</p>
         </div>
       </div>
     </Panel>

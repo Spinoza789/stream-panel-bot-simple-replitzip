@@ -112,6 +112,37 @@ class WordingTests(unittest.TestCase):
         with self.assertRaises(CheckoutError): self.service.guide.save(77, new)
         self.assertEqual(self.service.guide.save(ADMIN, {'reset': True})['message'], trial_message.APP_DOWNLOAD_GUIDE)
 
+    def test_the_owner_writes_the_whole_message_of_codes(self):
+        before = self.service.guide.get(ADMIN)
+        self.assertEqual((before['own'], before['automatic']), ('', trial_message.APP_DOWNLOAD_GUIDE))
+        mine = '<b>YOUR APPS</b>\r\nFire Stick & Android: <code>123456</code>  \n\nAny trouble, message us.'
+        after = self.service.guide.save(ADMIN, {'message': mine})
+        self.assertEqual(after['own'], '<b>YOUR APPS</b>\nFire Stick &amp; Android: <code>123456</code>\n\nAny trouble, message us.')
+        self.assertEqual(after['message'], after['own']); self.assertEqual(after['automatic'], trial_message.APP_DOWNLOAD_GUIDE)
+        self.assertTrue(trial_message.trial_ready_text({'username': 'u', 'password': 'p'}).endswith('</blockquote>\n\n' + after['own']))
+        self.assertIn('<code>2976199</code>', trial_message.watch_text('firestick'))   # How to watch still comes from the list
+        for bad in ('<b>open', 'closed</b>', '<b><i>crossed</b></i>', 'a < b', '<script>x</script>', 'x' * 3001):
+            with self.assertRaises(CheckoutError): self.service.guide.save(ADMIN, {'message': bad})
+        with self.assertRaises(CheckoutError): self.service.guide.save(77, {'message': 'hello there'})
+        self.assertEqual(self.service.guide.save(ADMIN, {'message': '  '})['message'], trial_message.APP_DOWNLOAD_GUIDE)
+
+    def test_the_owner_is_sent_a_test_of_the_message(self):
+        sent = []
+        self.service.guide.bot = Mock(api=lambda method, payload: sent.append((method, payload)))
+        with self.assertRaises(CheckoutError): self.service.guide.test(ADMIN, {})   # Telegram is not connected
+        self.service.config.update(telegram_enabled=True, bot_token='1:x')
+        self.assertEqual(self.service.guide.test(ADMIN, {'message': '<b>Mine</b> & <code>123456</code>'}), {'sent': True})
+        method, payload = sent[-1]
+        self.assertEqual((method, payload['chat_id'], payload['parse_mode']), ('sendMessage', ADMIN, 'HTML'))
+        self.assertTrue(payload['text'].endswith('</blockquote>\n\n<b>Mine</b> &amp; <code>123456</code>')); self.assertIn('example-user', payload['text'])
+        self.assertEqual(self.service.guide.get(ADMIN)['own'], '')   # a test saves nothing
+        self.service.guide.test(ADMIN, {})
+        self.assertTrue(sent[-1][1]['text'].endswith(trial_message.APP_DOWNLOAD_GUIDE))   # nothing written: the message as it stands
+        with self.assertRaises(CheckoutError): self.service.guide.test(ADMIN, {'message': '<b>open'})
+        with self.assertRaises(CheckoutError): self.service.guide.test(77, {})
+        for _ in range(3): self.service.guide.test(ADMIN, {})
+        with self.assertRaises(CheckoutError): self.service.guide.test(ADMIN, {})   # five a minute
+
 
 if __name__ == '__main__':
     unittest.main()

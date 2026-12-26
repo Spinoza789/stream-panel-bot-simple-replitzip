@@ -7,6 +7,7 @@ import time
 from html import escape
 
 KEY = 'app_guide'   # where the owner's own list of apps, codes and links is kept
+KEY_MESSAGE = 'app_guide_message'   # and the owner's own message of codes, written out whole, in place of the one made from the list
 
 APP_GUIDE = {
     # Pictures are real screenshots: Fire TV ones from AFTVnews (the Downloader developer), app ones from the App Store listings.
@@ -62,7 +63,7 @@ APP_GUIDE = {
 
 
 _store = None
-_kept = [0.0, None]   # when the owner's list was last read, and the guide made from it
+_kept = [0.0, None, '']   # when the owner's list was last read, the guide made from it, and the owner's own message
 
 
 def use(store):
@@ -71,7 +72,7 @@ def use(store):
     _store = store; forget()
 
 
-def forget(): _kept[0] = 0.0; _kept[1] = None
+def forget(): _kept[0] = 0.0; _kept[1] = None; _kept[2] = ''
 
 
 def guide():
@@ -92,7 +93,9 @@ def guide():
             made['android']['apps'] = android
     except Exception:
         made = copy.deepcopy(APP_GUIDE)   # a list that cannot be read is not used: the one in this file is
-    _kept[0] = now; _kept[1] = made
+    try: message = (_store.metadata(KEY_MESSAGE) or '') if _store is not None else ''
+    except Exception: message = ''
+    _kept[0] = now; _kept[1] = made; _kept[2] = message if isinstance(message, str) else ''
     return made
 
 
@@ -114,7 +117,13 @@ def _telegram_guide(APP_GUIDE=APP_GUIDE):
 APP_DOWNLOAD_GUIDE = _telegram_guide()   # as this file has it; what is sent is download_guide()
 
 
-def download_guide(): return _telegram_guide(guide())
+def automatic_guide(): return _telegram_guide(guide())
+
+
+def download_guide():
+    """The message of codes sent with every login: the owner's own where they have written one, else made from the list."""
+    made = guide()
+    return _kept[2] or _telegram_guide(made)
 
 
 def trial_ready_text(credentials):

@@ -217,6 +217,7 @@ class Guide:
 
     def __init__(self, service):
         self.service = service; self.store = service.store
+        self.bot = None   # tests put their own here
 
     def view(self):
         from . import trial_message
@@ -225,7 +226,28 @@ class Guide:
                     apple=dict(site=guide['apple']['site'], urlCode=guide['apple']['url_code']),
                     android=dict(apps=[dict(name=app['name'], url=app['url']) for app in guide['android']['apps']]),
                     changed=bool(self.store.metadata(trial_message.KEY)),
+                    own=self.store.metadata(trial_message.KEY_MESSAGE) or '', automatic=trial_message.automatic_guide(),
                     message=self.service.wording.rewrite(dict(text=trial_message.download_guide(), parse_mode='HTML'))['text'])   # as it is sent: reworded too
+
+    MAX_MESSAGE = 3000   # Telegram takes 4096 characters, and the login sits above this in the same message
+
+    def message(self, value):
+        """The owner's whole message, as Telegram HTML that cannot be refused: known tags only, each one closed, in order."""
+        if not isinstance(value, str): raise CheckoutError('Enter the message.')
+        value = '\n'.join(line.rstrip() for line in value.replace('\r\n', '\n').strip().split('\n'))
+        if any(ord(c) < 32 and c != '\n' for c in value): raise CheckoutError('The message has a character that cannot be sent.')
+        value = re.sub(r'&(?!(?:amp|lt|gt|quot|#\d{1,7});)', '&amp;', value)
+        if len(value) > self.MAX_MESSAGE: raise CheckoutError('Keep the message to %d characters or fewer.' % self.MAX_MESSAGE)
+        rest = TAG.sub('', value)
+        if '<' in rest or '>' in rest:
+            raise CheckoutError('Only <b>bold</b>, <i>italic</i>, <u>underline</u> and <code>tap to copy</code> can be used. Write &lt; and &gt; for the < and > signs themselves.')
+        open_ = []
+        for tag in TAG.findall(value):
+            name = re.match(r'</?([a-z-]+)', tag).group(1)
+            if not tag.startswith('</'): open_.append(name)
+            elif not open_ or open_.pop() != name: raise CheckoutError('A </%s> has no <%s> before it, or closes in the wrong order.' % (name, name))
+        if open_: raise CheckoutError('A <%s> is never closed with </%s>.' % (open_[-1], open_[-1]))
+        return value
 
     def get(self, actor):
         self.service.resellers.finance.admin(actor)
@@ -241,10 +263,33 @@ class Guide:
             raise CheckoutError('List between 1 and 12 apps.')
         return value
 
+    def test(self, actor, data):
+        """Send the owner the message as a customer would get it: under a made-up login, in the owner's own Telegram chat.
+        The message is the one being written, saved or not; nothing is saved here."""
+        from . import trial_message
+        from .bot import TelegramBot, TelegramError
+        self.service.resellers.finance.admin(actor)
+        config = self.service.config
+        uid = config.get('support_admin_id')
+        if not uid or not config.get('telegram_enabled') or not config.get('bot_token'):
+            raise CheckoutError('Connect Telegram and configure the support administrator first.')
+        written = data.get('message') if isinstance(data, dict) else None
+        message = self.message(written) if isinstance(written, str) and written.strip() else trial_message.download_guide()
+        if not self.store.limit('owner_test', 5, 60): raise CheckoutError('Wait a minute before another test.')
+        text = ('<blockquote><u>TEST — how a customer sees it</u>\n\n<b>Username: example-user</b>\n<b>Password: example-pass</b></blockquote>\n\n' + message)
+        try: (self.bot or TelegramBot(self.service)).api('sendMessage', {'chat_id': uid, 'text': text, 'parse_mode': 'HTML', 'link_preview_options': {'is_disabled': True}})
+        except TelegramError as exc:
+            raise CheckoutError('Telegram would not take the message. Open the bot in Telegram and press Start first, then try again.' if exc.code == 403 else 'Telegram could not send the test just now. Try again in a moment.') from None
+        return dict(sent=True)
+
     def save(self, actor, data):
         from . import trial_message
         self.service.resellers.finance.admin(actor)
         if not isinstance(data, dict): raise CheckoutError('Nothing was sent to save.')
+        if 'message' in data:   # the whole message written out; empty goes back to the one made from the list
+            self.store.metadata(trial_message.KEY_MESSAGE, self.message(data['message']) if isinstance(data['message'], str) and data['message'].strip() else '')
+            trial_message.forget()
+            return self.view()
         if data.get('reset') is True:
             self.store.metadata(trial_message.KEY, ''); trial_message.forget()
             return self.view()
